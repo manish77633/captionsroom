@@ -1,0 +1,18 @@
+{
+  "name": "worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx --watch --env-file-if-exists=.env src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^2",
+    "@aws-sdk/client-s3": "^3",
+    "@aws-sdk/lib-storage": "^3",
+    "bullmq": "^5",
+    "mongoose": "^9",
+    "pino": "^10",
+    "zod": "^4"
+  }
+}

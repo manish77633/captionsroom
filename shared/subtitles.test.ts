@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest';
+import { defaultStyle, editorSchema, estimateWordTimings, exportedTemplates, splitCaption, splitCaptionAt, templates, type Caption, type Editor } from './editor.js';
+import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, outputDimensions, subtitleFile } from './subtitles.js';
+
+it('attributes rendered captions to their project or caption template after style edits',()=>{
+  const captions:Caption[]=[
+    {id:'one',start:0,end:1,text:'One'},
+    {id:'two',start:1,end:2,text:'Two',builtInTemplate:'Soft headline',style:{color:'#ffffff'}},
+    {id:'three',start:2,end:3,text:'Three',builtInTemplate:null},
+    {id:'four',start:3,end:4,text:' ',builtInTemplate:'Backdrop ghost'},
+  ];
+  const editor=editorSchema.parse({style:{...defaultStyle,color:'#123456'},builtInTemplate:'Reading focus',captions});
+  expect(exportedTemplates(editor)).toEqual(['Reading focus','Soft headline']);
+  expect(exportedTemplates({...editor,captions:captions.slice(2)})).toEqual([]);
+});
+
+const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world> {\\pos(0,0)}'};
+const editor:Editor = {style:defaultStyle,captions:[caption]};
+
+describe('subtitle serialization', ()=>{
+  it('rolls timestamp rounding across minutes', ()=>{
+    expect(subtitleFile('srt',editor,1080,1920)).toContain('00:01:00,000 --> 00:01:01,250');
+  });
+  it('preserves Hindi and encodes VTT markup as text', ()=>{
+    const file=subtitleFile('vtt',editor,1080,1920);
+    expect(file).toMatch(/^WEBVTT\n\n/);
+    expect(file).toContain('नमस्ते &lt;world&gt;');
+  });
+  it('adds the intended ASS anchor and neutralizes caption override text', ()=>{
+    const file=subtitleFile('ass',editor,1080,1920);
+    const layout=captionPresentation(defaultStyle,caption,1080,1920);
+    expect(file).toContain('PlayResY: 1920');
+    expect(file).toContain('{\\pos(540,'+Math.round(layout.y-(layout.lines.length-1)/2*layout.lineHeight)+')}नमस्ते');
+    expect(file).not.toContain('{\\pos(0,0)}');
+  });
+  it('keeps portrait and landscape output dimensions proportional and encoder-compatible', ()=>{
+    expect(outputDimensions(1080,1920,'720')).toEqual([720,1280]);
+    expect(outputDimensions(1920,1080,'720')).toEqual([1280,720]);
+    expect(outputDimensions(701,501,'original')).toEqual([702,502]);
+    expect(outputDimensions(100,4000,'1080')).toEqual([192,7680]);
+  });
+  it('serializes editable project data to a versioned JSON document',()=>{
+    expect(JSON.parse(subtitleFile('json',editor,1080,1920))).toEqual({
+      version:1,width:1080,height:1920,...editor,
+    });
+  });
+  it('rejects overlapping sequences and duplicate IDs', ()=>{
+    expect(editorSchema.safeParse({...editor,captions:[caption,{...caption,id:'b',start:60,end:65}]}).success).toBe(false);
+    expect(editorSchema.safeParse({...editor,captions:[caption,{...caption,start:62,end:65}]}).success).toBe(false);
+    expect(editorSchema.safeParse(editor).success).toBe(true);
+  });
+  it('uses the same explicit line breaks and per-caption anchor for mixed script',()=>{
+    const cue={id:'mixed',start:0,end:4,text:'Hello नमस्ते\nKal phir milte hain',style:{x:.33,y:.4,alignment:'left' as const}};
+    const layout=captionPresentation(defaultStyle,cue,360,640);
+    const exported=subtitleFile('ass',{style:defaultStyle,captions:[cue]},360,640);
+    layout.lines.forEach((line,index)=>{
+      const y=Math.round(layout.y+(index-(layout.lines.length-1)/2)*layout.lineHeight);
+      expect(exported).toContain('{\\pos(119,'+y+')}'+line.map(word=>word.text).join(' '));
+    });
+  });
+  it('highlights at measured word boundaries and leaves gaps unhighlighted',()=>{
+    const timed:Caption={id:'mixed',start:0,end:2.5,text:'Hello नमस्ते',timingSource:'manual',
+      words:[{text:'Hello',start:.25,end:1},{text:'नमस्ते',start:1.25,end:2}],
+      style:{highlightColor:'#00ff00',font:'DejaVu Sans'}};
+    expect(activeWordIndex(timed,1)).toBe(-1);
+    expect(activeWordIndex(timed,1.25)).toBe(1);
+    const events=subtitleFile('ass',{style:defaultStyle,captions:[timed]},720,1280).split('\n').filter(line=>line.startsWith('Dialogue:'));
+    expect(events).toHaveLength(5);
+    expect(events[1]).toContain('{\\1c&H00FF00&}Hello');
+    expect(events[2]).not.toContain('\\1c');
+    expect(events[3]).toMatch(/\{\\1c&H00FF00&\}\{\\fnNoto Sans Devanagari\\fs[\d.]+\}नमस्ते/);
+  });
+  it('shares word reveal and single-word intervals between playback and ASS',()=>{
+    const cue:Caption={id:'appear',start:0,end:2,text:'Hello नमस्ते',timingSource:'manual',
+      words:[{text:'Hello',start:.25,end:1},{text:'नमस्ते',start:1.25,end:1.75}]};
+    const style={...defaultStyle,appearance:'reveal' as const};
+    const {lines}=captionPresentation(style,cue,720,1280);
+    const words=captionPlaybackWords(cue,style);
+    expect(captionPlayback(cue,style,lines,words,.2,1280).revealed).toBe(-1);
+    expect(captionPlayback(cue,style,lines,words,1.1,1280).revealed).toBe(0);
+    const reveal=subtitleFile('ass',{style,captions:[cue]},720,1280);
+    expect(reveal).toContain('00:00:00.25,00:00:01.25');
+    expect(reveal).toContain('Hello {\\alpha&HFF&}नमस्ते');
+    const single={...style,appearance:'word' as const};
+    expect(captionPlayback(cue,single,lines,words,1.1,1280).lines).toEqual([]);
+    expect(captionPlayback(cue,single,lines,words,1.25,1280).lines.flat().map(run=>run.text)).toEqual(['नमस्ते']);
+    const events=subtitleFile('ass',{style:single,captions:[cue]},720,1280).split('\n').filter(line=>line.startsWith('Dialogue:'));
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatch(/00:00:00\.25,00:00:01\.00.*Hello$/);
+    expect(events[1]).toMatch(/00:00:01\.25,00:00:01\.75.*नमस्ते$/);
+    expect(captionPlaybackWords({...cue,words:undefined},single).map(word=>word.start)).toEqual([0,1]);
+  });
+  it('preserves editable text and timing when styling word case, underline, and emphasis font',()=>{
+    const cue:Caption={id:'type',start:0,end:2,text:'Hello नमस्ते',timingSource:'manual',
+      words:[{text:'Hello',start:.1,end:.75},{text:'नमस्ते',start:1,end:1.75}]};
+    const style={...defaultStyle,textCase:'uppercase' as const,underline:true,highlightColor:'#00ff00',emphasisFont:'DejaVu Serif' as const};
+    const runs=captionPresentation(style,cue,720,1280).lines.flat();
+    expect(runs.map(({text,index})=>[text,index])).toEqual([['HELLO',0],['नमस्ते',1]]);
+    expect(captionRunFont(runs[0].text,style,true)).toBe('DejaVu Serif');
+    expect(captionRunFont(runs[1].text,style,true)).toBe('Noto Sans Devanagari');
+    const ass=subtitleFile('ass',{style,captions:[cue]},720,1280);
+    expect(ass).toMatch(/00:00:00\.10,00:00:00\.75.*\{\\fnDejaVu Serif\\fs[\d.]+\}\{\\u1\}HELLO\{\\u0\}/);
+    expect(subtitleFile('srt',{style,captions:[cue]},720,1280)).toContain('Hello नमस्ते');
+  });
+  it('splits by word limit without losing manual timings or style',()=>{
+    const cue:Caption={id:'c',start:0,end:5,text:'Hello दोस्त see you',style:{color:'#00ff00'},timingSource:'manual',
+      words:[{text:'Hello',start:.2,end:.5},{text:'दोस्त',start:.6,end:1.1},{text:'see',start:3,end:3.5},{text:'you',start:4,end:4.5}]};
+    const grouped=splitCaption(cue,{maxWords:2},()=> 'd');
+    expect(grouped.map(({id,start,end,text,style})=>({id,start,end,text,style}))).toEqual([
+      {id:'c',start:0,end:1.1,text:'Hello दोस्त',style:cue.style},
+      {id:'d',start:3,end:5,text:'see you',style:cue.style},
+    ]);
+    const pasted=splitCaptionAt(cue,2,()=> 'e');
+    expect(pasted.map(({start,end})=>[start,end])).toEqual([[0,2],[2,5]]);
+    expect(editorSchema.safeParse({style:defaultStyle,captions:pasted}).success).toBe(true);
+  });
+  it('validates word boundaries against editable text and cue timing',()=>{
+    const caption:Caption={id:'a',start:0,end:.1,text:'A B C',timingSource:'estimated',
+      words:estimateWordTimings({start:0,end:.1,text:'A B C'})};
+    expect(editorSchema.safeParse({style:defaultStyle,captions:[caption]}).success).toBe(true);
+    expect(editorSchema.safeParse({style:defaultStyle,captions:[{...caption,text:'A B D'}]}).success).toBe(false);
+    expect(splitCaption(caption,{maxWords:1},()=> 'b')).toHaveLength(1);
+  });
+  it('supports wordPill active-word pill tags and wordZoom scale playback in ASS',()=>{
+    const cue:Caption={id:'motion',start:0,end:2,text:'Every word',timingSource:'manual',
+      words:[{text:'Every',start:.1,end:.9},{text:'word',start:1,end:1.8}]};
+    const pillStyle={...defaultStyle,appearance:'wordPill' as const,background:'#48a680',backgroundOpacity:.96};
+    const pillAss=subtitleFile('ass',{style:pillStyle,captions:[cue]},720,1280);
+    expect(pillAss).toContain('Style: Caption0,Noto Sans Devanagari,');
+    expect(pillAss).toContain(',0,0,1,');
+    expect(pillAss).toContain('{\\3c&H80A648&\\bord');
+
+    const zoomStyle={...defaultStyle,appearance:'wordZoom' as const};
+    const {lines}=captionPresentation(zoomStyle,cue,720,1280);
+    const words=captionPlaybackWords(cue,zoomStyle);
+    expect(captionPlayback(cue,zoomStyle,lines,words,.1,1280).scale).toBeCloseTo(.72);
+    expect(captionPlayback(cue,zoomStyle,lines,words,.25,1280).scale).toBeCloseTo(1);
+    const zoomAss=subtitleFile('ass',{style:zoomStyle,captions:[cue]},720,1280);
+    expect(zoomAss).toContain('{\\fscx72\\fscy72\\t(0,120,\\fscx100\\fscy100)}');
+
+    expect(editorSchema.safeParse({style:templates['Backdrop ghost'],captions:[cue]}).success).toBe(true);
+    const backdropAss=subtitleFile('ass',{style:templates['Backdrop ghost'],captions:[cue]},720,1280);
+    expect(backdropAss).toContain('Style: Caption0,Barlow Condensed ExtraBold,');
+    expect(backdropAss).toContain('&H8CFFFFFF');
+    expect(backdropAss).toContain('{\\pos(360,458)}');
+  });
+});

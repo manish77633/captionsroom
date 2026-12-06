@@ -1,0 +1,110 @@
+import { spawn } from 'node:child_process';
+import { createWriteStream, createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
+import type { Readable } from 'node:stream';
+import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { Upload } from '@aws-sdk/lib-storage';
+import { clipMask, hasVideoTransform, type VideoClip } from '../../shared/video-clip.js';
+
+export const videoInputOptions=[
+  '-protocol_whitelist','file,pipe',
+  '-format_whitelist','mov,mp4,m4a,3gp,3g2,mj2,matroska,webm',
+];
+export const speechCleanupFilter='highpass=f=75,afftdn=nf=-28:tn=1,acompressor=threshold=0.125:ratio=2.5:attack=12:release=150';
+
+function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
+  const {x,y,w,h,radius,feather}=clipMask(clip,width,height);
+  const filters:string[]=[];
+  let mask='';
+  if(clip.left || clip.right || clip.top || clip.bottom || feather || radius){
+    const dx=`abs(X-${x+w/2})-${w/2-radius}`,dy=`abs(Y-${y+h/2})-${h/2-radius}`;
+    const distance=`hypot(max(${dx},0),max(${dy},0))+min(max(${dx},${dy}),0)-${radius}`;
+    const alpha=feather?`255*clip(-(${distance})/${feather},0,1)`:`255*lte(${distance},0)`;
+    mask=`nullsrc=s=${width}x${height},trim=end_frame=1,format=gray,geq=lum='${alpha}'[mask];[clip][mask]alphamerge[masked];`;
+  }
+  if(clip.flipX) filters.push('hflip');
+  if(clip.flipY) filters.push('vflip');
+  const zoomWidth=Math.max(2,Math.round(width*clip.zoomX/200)*2);
+  const zoomHeight=Math.max(2,Math.round(height*clip.zoomY/200)*2);
+  if(zoomWidth!==width || zoomHeight!==height) filters.push(`scale=${zoomWidth}:${zoomHeight},setsar=1`);
+  if(clip.rotation){
+    const angle=`${clip.rotation}*PI/180`;
+    filters.push(`rotate=${angle}:ow=ceil(rotw(${angle})/2)*2:oh=ceil(roth(${angle})/2)*2:fillcolor=black@0`);
+  }
+  if(clip.opacity!==100) filters.push(`format=rgba,colorchannelmixer=aa=${clip.opacity/100},format=yuva444p`);
+  return `[0:V:0]scale=${width}:${height},setsar=1,split[canvas][clip];[canvas]drawbox=c=black:t=fill[base];${mask}`+
+    `[${mask?'masked':'clip'}]format=yuva444p${filters.length?','+filters.join(','):''}[picture];`+
+    `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
+}
+
+export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip) {
+  const crf={standard:24,high:19,maximum:15}[quality];
+  const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'');
+  const audioOff=omitAudio || clip?.muted;
+  const audioFilters=[cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:''].filter(Boolean);
+  const picture=clip && hasVideoTransform(clip)?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
+    ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
+  return ['-i',source,...picture,...(audioOff?['-an']:['-map','0:a:0?','-c:a','aac','-b:a','192k']),
+    ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),
+    '-c:v','libx264','-threads','2','-preset','medium','-crf',String(crf),
+    '-pix_fmt','yuv420p','-movflags','+faststart',
+    '-progress','pipe:1','render.mp4'];
+}
+
+export function runMedia(program:string,args:string[],cwd:string,signal:AbortSignal,update?:(seconds:number)=>void,
+  options?:{killWindowsTree:boolean}) {
+  return new Promise<string>((resolve,reject)=>{
+    signal.throwIfAborted();
+    const killTree=options?.killWindowsTree && process.platform==='win32';
+    const child=spawn(program,args,{cwd,signal:killTree?undefined:signal,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const abort=()=>{
+      if(!child.pid) return;
+      // Windows virtualenv launchers can leave the Python interpreter running.
+      const killer=spawn('taskkill',['/pid',String(child.pid),'/t','/f'],{windowsHide:true,stdio:'ignore'});
+      killer.on('error',()=>child.kill());
+      killer.on('exit',code=>{if(code!==0) child.kill();});
+    };
+    if(killTree) signal.addEventListener('abort',abort,{once:true});
+    let output='', errors='', pending='';
+    child.stdout.setEncoding('utf8').on('data',(chunk:string)=>{
+      if(!update) output=(output+chunk).slice(0,1_000_000);
+      else {
+        const lines=(pending+chunk).split('\n');
+        pending=lines.pop() || '';
+        for(const line of lines) if(line.startsWith('out_time_us=')) {
+          const seconds=Number(line.trim().slice(12))/1_000_000;
+          if(Number.isFinite(seconds)) update(seconds);
+        }
+      }
+    });
+    child.stderr.setEncoding('utf8').on('data',(chunk:string)=>{errors=(errors+chunk).slice(-4096);});
+    let spawnError:Error|undefined;
+    child.on('error',error=>{spawnError=error;});
+    child.on('close',code=>{
+      signal.removeEventListener('abort',abort);
+      if(signal.aborted) reject(signal.reason);
+      else if(spawnError) reject(spawnError);
+      else if(code===0) resolve(output);
+      else reject(new Error(program+' exited with '+code+' '+errors));
+    });
+  });
+}
+export async function download(client:S3Client,bucket:string,key:string,file:string,signal:AbortSignal) {
+  const {Body}=await client.send(new GetObjectCommand({Bucket:bucket,Key:key}),{abortSignal:signal});
+  await pipeline(Body as Readable,createWriteStream(file),{signal});
+}
+export async function upload(client:S3Client,bucket:string,key:string,file:string,type:string,signal:AbortSignal,disposition?:string) {
+  signal.throwIfAborted();
+  const bytes=(await stat(file)).size;
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  signal.addEventListener('abort',stop,{once:true});
+  try {
+    await new Upload({client,abortController:controller,queueSize:2,params:{
+      Bucket:bucket,Key:key,Body:createReadStream(file),ContentType:type,ContentLength:bytes,ContentDisposition:disposition,
+    }}).done();
+    return bytes;
+  } finally { signal.removeEventListener('abort',stop); }
+}
+

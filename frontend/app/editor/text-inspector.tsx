@@ -1,0 +1,188 @@
+import { useId, useState, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, RotateCcw, Type, Underline } from 'lucide-react';
+import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type Style } from '../../../shared/editor';
+
+export function Section({title,children,onReset}:{title:string;children:ReactNode;onReset?:()=>void}){
+  return <details className="text-section" open>
+    <summary>{title}<span className="text-section-actions">
+      {onReset && <button type="button" className="text-reset" aria-label={`Reset ${title.toLowerCase()} section`}
+        onClick={event=>{event.preventDefault();onReset();}}><RotateCcw size={13}/></button>}
+      <ChevronDown size={14} aria-hidden="true"/>
+    </span></summary>
+    <div className="text-section-fields">{children}</div>
+  </details>;
+}
+
+function Reset({label,onClick}:{label:string;onClick:()=>void}){
+  return <button type="button" className="text-reset" aria-label={`Reset ${label.toLowerCase()}`} onClick={onClick}><RotateCcw size={14}/></button>;
+}
+
+export function Measurement({label,unit,value,min,max,onChange,onReset,slider=true}:{
+  label:string;unit?:string;value:number;min:number;max:number;onChange:(value:number)=>void;onReset:()=>void;slider?:boolean;
+}){
+  const id=useId();
+  const displayed=Number(value.toFixed(2));
+  return <div className="text-control">
+    <label htmlFor={id}>{label}</label>
+    <div className="text-value">
+      {slider && <input type="range" aria-label={`${label} slider`} min={min} max={max} step="any" value={value} onChange={event=>onChange(event.currentTarget.valueAsNumber)}/>}
+      <div className="text-number">
+        <input id={id} key={displayed} aria-label={unit?`${label} (${unit})`:label} type="number" min={min} max={max} step="any" defaultValue={displayed}
+          onKeyDown={event=>{if(event.key==='Enter') event.currentTarget.blur();}}
+          onBlur={event=>{
+            const input=event.currentTarget;
+            const next=Number.isFinite(input.valueAsNumber)?Math.min(max,Math.max(min,input.valueAsNumber)):displayed;
+            input.value=String(Number(next.toFixed(2)));
+            if(next!==displayed) onChange(next);
+          }}/>
+        {unit && <span>{unit}</span>}
+      </div>
+      <Reset label={label} onClick={onReset}/>
+    </div>
+  </div>;
+}
+
+function ColorField({label,value,onChange,onReset}:{label:string;value:string;onChange:(value:string)=>void;onReset:()=>void}){
+  const id=useId();
+  return <div className="text-control">
+    <label htmlFor={id}>{label}</label>
+    <div className="text-value">
+      <div className="text-swatch">
+        <input id={id} type="color" value={value} onChange={event=>onChange(event.target.value)}/>
+        <input type="text" key={value} aria-label={label+' hex'} defaultValue={value.toUpperCase()} maxLength={7}
+          onKeyDown={event=>{if(event.key==='Enter') event.currentTarget.blur();}}
+          onBlur={event=>{
+            const field=event.currentTarget;
+            const hex='#'+field.value.trim().replace(/^#/,'');
+            if(/^#[\da-f]{6}$/i.test(hex) && hex.toLowerCase()!==value.toLowerCase()) onChange(hex.toLowerCase());
+            else field.value=value.toUpperCase();
+          }}/>
+      </div>
+      <Reset label={label} onClick={onReset}/>
+    </div>
+  </div>;
+}
+
+export function TextInspector({style,videoHeight,onChange,onReset,scoped}:{
+  style:Style;videoHeight:number;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
+}){
+  const [fontSearch,setFontSearch]=useState('');
+  const matching=fonts.filter(font=>font.toLowerCase().includes(fontSearch.trim().toLowerCase()));
+  type Effect=NonNullable<Style['effectControls']>[number];
+  const effectEnabled=(effect:Effect)=>Boolean(style[effect]) || Boolean(style.effectControls?.includes(effect));
+  const toggleEffect=(effect:Effect,enabled:boolean,initial:number)=>{
+    const effects=(style.effectControls??[]).filter(key=>key!==effect);
+    onChange({[effect]:enabled?initial:0,effectControls:enabled?[...effects,effect]:effects});
+  };
+  const setEffectValue=(effect:Effect,value:number)=>onChange({[effect]:value,
+    effectControls:[...new Set([...(style.effectControls??[]),effect])]});
+  const emphasisFont=style.emphasisFont??style.font;
+  const spotlight=style.appearance==='wordSpotlight';
+  return <div className="text-inspector">
+    <Section title="Fonts">
+      <label className="text-control">Find a font<input type="search" value={fontSearch} onChange={event=>setFontSearch(event.target.value)}/></label>
+      <div className="text-with-reset">
+        <label className="text-control">Font family<select value={style.font} style={{fontFamily:style.font}} onChange={event=>{
+          const font=event.target.value as Style['font'];
+          onChange({font,fontWeight:captionFontWeight(style,font)});
+        }}>{[...new Set([style.font,...matching])].map(font=><option key={font}>{font}</option>)}</select></label>
+        <Reset label="Font family" onClick={()=>{setFontSearch('');onChange({font:defaultStyle.font,fontWeight:null});}}/>
+      </div>
+      {!matching.length && <p className="hint" role="status">No matching fonts.</p>}
+      <div className="text-with-reset">
+        <label className="text-control">Font face<select value={captionFontWeight(style)} onChange={event=>{
+          const fontWeight=Number(event.target.value) as keyof typeof fontFaces;
+          onChange({fontWeight,bold:fontWeight>=700});
+        }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}</select></label>
+        <Reset label="Font face" onClick={()=>onChange({fontWeight:null,bold:defaultStyle.bold,italic:false})}/>
+      </div>
+      <Measurement label="Font size" unit="px" value={style.size*videoHeight/100} min={videoHeight*.02} max={videoHeight*.14}
+        onChange={value=>onChange({size:value/videoHeight*100})} onReset={()=>onChange({size:defaultStyle.size})}/>
+    </Section>
+    <Section title="Format">
+      <div className="text-control"><span>Styles</span><div className="text-segment" role="group" aria-label="Letter case">
+        {([['original','Original case',CaseSensitive],['uppercase','Uppercase',CaseUpper],['lowercase','Lowercase',CaseLower]] as const).map(([value,label,Icon])=>
+          <button key={value} type="button" aria-label={label} title={label} aria-pressed={(style.textCase??'original')===value} onClick={()=>onChange({textCase:value})}><Icon size={16}/></button>)}
+        <button type="button" aria-label="Italic" title="Italic" aria-pressed={style.italic} onClick={()=>onChange({italic:!style.italic})}><Italic size={15}/></button>
+        <button type="button" aria-label="Underline" title="Underline" aria-pressed={Boolean(style.underline)} onClick={()=>onChange({underline:!style.underline})}><Underline size={15}/></button>
+      </div></div>
+      <div className="text-control"><span>Alignment</span><div className="text-segment" role="group" aria-label="Text alignment">
+        {([['left',AlignLeft],['center',AlignCenter],['right',AlignRight]] as const).map(([value,Icon])=>
+          <button key={value} type="button" aria-label={`Align ${value}`} title={`Align ${value}`} aria-pressed={style.alignment===value} onClick={()=>onChange({alignment:value})}><Icon size={16}/></button>)}
+      </div></div>
+    </Section>
+    <Section title="Position">
+      <Measurement label="X position" unit="%" slider={false} value={style.x*100} min={5} max={95} onChange={value=>onChange({x:value/100})} onReset={()=>onChange({x:defaultStyle.x})}/>
+      <Measurement label="Y position" unit="%" slider={false} value={style.y*100} min={5} max={95} onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:defaultStyle.y})}/>
+    </Section>
+    <Section title="Color">
+      <ColorField label="Text color" value={style.color} onChange={color=>onChange({color})} onReset={()=>onChange({color:defaultStyle.color})}/>
+      <Measurement label="Text opacity" unit="%" value={style.opacity*100} min={0} max={100} onChange={value=>onChange({opacity:value/100})} onReset={()=>onChange({opacity:defaultStyle.opacity})}/>
+    </Section>
+    <Section title="Emphasis">
+      <label className="text-control">Highlight current word<input type="checkbox" role="switch" checked={Boolean(style.highlightColor)} onChange={event=>onChange({highlightColor:event.target.checked?'#dcfa7b':null})}/></label>
+      <div className="text-segment" role="group" aria-label="Emphasis mode">
+        <button type="button" aria-pressed={!spotlight && Boolean(style.highlightColor)} onClick={()=>onChange({appearance:spotlight?'phrase':style.appearance??'phrase',highlightColor:style.highlightColor??'#dcfa7b'})}>Emphasize</button>
+        <button type="button" aria-pressed={spotlight} onClick={()=>onChange({appearance:'wordSpotlight',highlightColor:style.highlightColor??'#dcfa7b'})}>Spotlight</button>
+      </div>
+      {style.highlightColor && <>
+        <ColorField label="Highlight color" value={style.highlightColor} onChange={highlightColor=>onChange({highlightColor})} onReset={()=>onChange({highlightColor:'#dcfa7b'})}/>
+        <Measurement label="Emphasis size" unit="×" value={style.emphasisScale??1} min={.5} max={3.2} onChange={emphasisScale=>onChange({emphasisScale})} onReset={()=>onChange({emphasisScale:1})}/>
+        <div className="text-with-reset">
+          <label className="text-control">Emphasis family<select style={{fontFamily:emphasisFont}} value={style.emphasisFont??''} onChange={event=>onChange({emphasisFont:event.target.value as Style['font'] || null,emphasisWeight:null})}>
+            <option value="">Same as caption</option>{fonts.map(font=><option key={font}>{font}</option>)}
+          </select></label>
+          <Reset label="Emphasis family" onClick={()=>onChange({emphasisFont:null,emphasisWeight:null})}/>
+        </div>
+        <div className="text-with-reset">
+          <label className="text-control">Emphasis face<select value={captionFontWeight(style,emphasisFont,true)} onChange={event=>onChange({emphasisWeight:Number(event.target.value) as keyof typeof fontFaces})}>
+            {captionFontFaces(emphasisFont).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}
+          </select></label>
+          <Reset label="Emphasis face" onClick={()=>onChange({emphasisWeight:null})}/>
+        </div>
+        <div className="text-control"><span>Emphasis styles</span><div className="text-segment" role="group" aria-label="Emphasis letter case">
+          {([['inherit','Inherit caption case',CaseSensitive],['uppercase','Emphasis uppercase',CaseUpper],['lowercase','Emphasis lowercase',CaseLower],['title','Capitalize emphasis',Type]] as const).map(([value,label,Icon])=>
+            <button key={value} aria-label={label} title={label} aria-pressed={(style.emphasisCase??'inherit')===value} onClick={()=>onChange({emphasisCase:value})}><Icon size={15}/></button>)}
+          <button aria-label="Underline emphasis" title="Underline emphasis" aria-pressed={style.emphasisUnderline??style.underline??false}
+            onClick={()=>onChange({emphasisUnderline:!(style.emphasisUnderline??style.underline)})}><Underline size={15}/></button>
+        </div></div>
+      </>}
+    </Section>
+    <Section title="Spacing">
+      <Measurement label="Letter spacing" unit="px" value={style.letterSpacing??0} min={-8} max={20} onChange={letterSpacing=>onChange({letterSpacing})} onReset={()=>onChange({letterSpacing:0})}/>
+      <Measurement label="Line spacing" unit="×" value={style.lineSpacing??1.08} min={.8} max={2} onChange={lineSpacing=>onChange({lineSpacing})} onReset={()=>onChange({lineSpacing:1.08})}/>
+    </Section>
+    <Section title="Effects">
+      <label className="text-control">Drop shadow<input type="checkbox" role="switch" checked={effectEnabled('shadow')} onChange={event=>toggleEffect('shadow',event.target.checked,defaultStyle.shadow)}/></label>
+      {effectEnabled('shadow') && <>
+        <ColorField label="Shadow color" value={style.shadowColor??'#000000'} onChange={shadowColor=>onChange({shadowColor})} onReset={()=>onChange({shadowColor:'#000000'})}/>
+        <Measurement label="Shadow opacity" unit="%" value={(style.shadowOpacity??.5)*100} min={0} max={100} onChange={value=>onChange({shadowOpacity:value/100})} onReset={()=>onChange({shadowOpacity:.5})}/>
+        <Measurement label="Shadow distance" value={style.shadow} min={0} max={10} onChange={value=>setEffectValue('shadow',value)} onReset={()=>onChange({shadow:defaultStyle.shadow})}/>
+        <Measurement label="Shadow angle" unit="°" value={style.shadowAngle??45} min={0} max={360} onChange={shadowAngle=>onChange({shadowAngle})} onReset={()=>onChange({shadowAngle:45})}/>
+      </>}
+      <label className="text-control">Glow<input type="checkbox" role="switch" checked={effectEnabled('glow')} onChange={event=>toggleEffect('glow',event.target.checked,4)}/></label>
+      {effectEnabled('glow') && <>
+        <ColorField label="Glow color" value={style.glowColor??'#dcfa7b'} onChange={glowColor=>onChange({glowColor})} onReset={()=>onChange({glowColor:'#dcfa7b'})}/>
+        <Measurement label="Glow radius" value={style.glow??0} min={0} max={12} onChange={value=>setEffectValue('glow',value)} onReset={()=>onChange({glow:4})}/>
+      </>}
+      <label className="text-control">3D depth<input type="checkbox" role="switch" checked={effectEnabled('depth')} onChange={event=>toggleEffect('depth',event.target.checked,.12)}/></label>
+      {effectEnabled('depth') && <>
+        <ColorField label="Depth color" value={style.depthColor??'#000000'} onChange={depthColor=>onChange({depthColor})} onReset={()=>onChange({depthColor:'#000000'})}/>
+        <Measurement label="Depth opacity" unit="%" value={(style.depthOpacity??.5)*100} min={0} max={100} onChange={value=>onChange({depthOpacity:value/100})} onReset={()=>onChange({depthOpacity:.5})}/>
+        <Measurement label="Depth" unit="%" value={(style.depth??0)*100} min={0} max={30} onChange={value=>setEffectValue('depth',value/100)} onReset={()=>onChange({depth:.12})}/>
+        <Measurement label="Depth angle" unit="°" value={style.depthAngle??210} min={0} max={360} onChange={depthAngle=>onChange({depthAngle})} onReset={()=>onChange({depthAngle:210})}/>
+      </>}
+      <label className="text-control">Text stroke<input type="checkbox" role="switch" checked={effectEnabled('outline')} onChange={event=>toggleEffect('outline',event.target.checked,defaultStyle.outline)}/></label>
+      {effectEnabled('outline') && <>
+        <ColorField label="Stroke color" value={style.outlineColor} onChange={outlineColor=>onChange({outlineColor})} onReset={()=>onChange({outlineColor:defaultStyle.outlineColor})}/>
+        <Measurement label="Stroke width" value={style.outline} min={0} max={8} onChange={value=>setEffectValue('outline',value)} onReset={()=>onChange({outline:defaultStyle.outline})}/>
+      </>}
+      <label className="text-control">Background<input type="checkbox" role="switch" checked={effectEnabled('backgroundOpacity')} onChange={event=>toggleEffect('backgroundOpacity',event.target.checked,.8)}/></label>
+      {effectEnabled('backgroundOpacity') && <>
+        <ColorField label="Background color" value={style.background} onChange={background=>onChange({background})} onReset={()=>onChange({background:defaultStyle.background})}/>
+        <Measurement label="Background opacity" unit="%" value={style.backgroundOpacity*100} min={0} max={100} onChange={value=>setEffectValue('backgroundOpacity',value/100)} onReset={()=>onChange({backgroundOpacity:.8})}/>
+      </>}
+    </Section>
+    <button type="button" className="text-reset-all" onClick={onReset}>{scoped?'Use project style':'Reset text style'}</button>
+  </div>;
+}

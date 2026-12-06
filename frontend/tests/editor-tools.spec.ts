@@ -1,0 +1,331 @@
+import { expect,test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { defaultStyle,estimateWordTimings,type Caption } from '../../shared/editor';
+
+const demoCaptions:Caption[]=JSON.parse(readFileSync(new URL('../app/preview/demo-captions.json',import.meta.url),'utf8'));
+
+const fixtureCaptions:Caption[]=[
+  {id:'en',start:0,end:2.5,text:'Take the scenic route.'},
+  {id:'hi',start:2.5,end:5.1,text:'यह नज़ारा याद रहेगा।'},
+  {id:'roman',start:5.1,end:8,text:'Yeh view yaad rahega.'},
+].map(caption=>({...caption,words:estimateWordTimings(caption),timingSource:'estimated'}));
+
+test('caption tools edit word timing, scope styles, and split on word boundaries',async({page})=>{
+  await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),
+    {style:{...defaultStyle,highlightColor:'#dcfa7b'},captions:fixtureCaptions});
+  await page.goto('/preview');
+  await expect(page.locator('.video-caption')).toBeVisible();
+  const cue=page.locator('.caption-item').first();
+  await cue.getByRole('button',{name:'00:00.00',exact:true}).click();
+  await cue.getByText(/^Word timing/).click();
+  await expect(cue.getByText(/Estimated/)).toBeVisible();
+  const firstEnd=cue.getByRole('spinbutton',{name:'End of Take 1'});
+  await firstEnd.fill('0.7');
+  await firstEnd.press('Enter');
+  await expect(cue.getByText(/Manually adjusted/)).toBeVisible();
+  await expect(cue.getByRole('spinbutton',{name:'Start of the 2'})).toHaveValue('0.7');
+  await cue.getByRole('button',{name:'scenic',exact:true}).click();
+  await expect(page.locator('.caption-preview-word.is-current')).toHaveText('scenic');
+
+  await page.getByLabel('Apply styles to').selectOption('selected');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Editorial',exact:true}).click();
+  await expect(page.getByText(/Caption style override/)).toBeVisible();
+  await page.getByRole('button',{name:'Collapse caption controls',exact:true}).click();
+  await expect(page.getByText(/^Word timing/)).toHaveCount(0);
+  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveCount(3);
+  await cue.getByRole('button',{name:'00:00.00',exact:true}).click();
+
+  await page.getByText('Timing tools',{exact:true}).click();
+  await page.getByText('Split by limits',{exact:true}).click();
+  await page.getByLabel('Max words').fill('2');
+  await page.getByRole('button',{name:'Split selected',exact:true}).click();
+  const captions=page.getByRole('textbox',{name:'Caption text'});
+  await expect(captions).toHaveCount(4);
+  await expect(captions.nth(0)).toHaveValue('Take the');
+  await expect(captions.nth(1)).toHaveValue('scenic route.');
+  await expect(page.getByRole('img',{name:'Video filmstrip'})).toBeVisible();
+  await expect(page.getByRole('img',{name:'Audio waveform'})).toBeVisible();
+});
+
+test('on-video caption edits, safe areas, word timeline and template search work together',async({page})=>{
+  await page.route('**/api/templates/usage',route=>route.fulfill({json:{'Mint punch':7}}));
+  await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),
+    {style:{...defaultStyle,highlightColor:'#dcfa7b'},captions:fixtureCaptions});
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  const overlay=page.locator('.video-caption');
+  await expect(overlay).toBeVisible();
+  const left=await overlay.evaluate(node=>node.style.left);
+  const bounds=(await overlay.boundingBox())!;
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x+bounds.width/2+24,bounds.y+bounds.height/2-12,{steps:4});
+  await page.mouse.up();
+  await expect(overlay).not.toHaveCSS('left',left);
+  const draggedLeft=await overlay.evaluate(node=>node.style.left);
+  await overlay.focus();
+  await overlay.press('ArrowLeft');
+  await expect(overlay).not.toHaveCSS('left',draggedLeft);
+  await expect(page.getByRole('button',{name:'Resize caption'})).toBeVisible();
+  const size=await overlay.evaluate(node=>node.style.fontSize);
+  await page.getByRole('button',{name:'Resize caption'}).press('ArrowRight');
+  await expect(overlay).not.toHaveCSS('font-size',size);
+  await overlay.press('Enter');
+  await page.getByRole('textbox',{name:'Edit caption on video'}).fill('A better subtitle');
+  await page.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue('A better subtitle');
+  const safeView=page.getByRole('button',{name:'Safe View',exact:true});
+  await safeView.click();
+  await expect(page.locator('.safe-guide')).toHaveAttribute('data-profile','reels');
+  await page.getByRole('button',{name:'Safe View presets'}).click();
+  await page.getByRole('button',{name:'YouTube Shorts',exact:true}).click();
+  await expect(page.locator('.safe-guide')).toHaveAttribute('data-profile','shorts');
+  await safeView.click();
+  await expect(page.locator('.safe-guide')).toHaveCount(0);
+  await safeView.click();
+  await expect(page.locator('.safe-guide')).toHaveAttribute('data-profile','shorts');
+  await page.getByRole('button',{name:'Playback volume',exact:true}).click();
+  await page.getByRole('slider',{name:'Preview volume',exact:true}).fill('35');
+  await expect(page.locator('.frame video')).toHaveJSProperty('volume',.35);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('slider',{name:'Preview volume',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Word',exact:true}).click();
+  await expect(page.locator('.timeline-caption-lane').getByRole('button',{name:'better',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByLabel('Find a template').fill('mint');
+  await expect(page.locator('.preset-card')).toHaveCount(1);
+  await expect(page.getByText('Used by 7',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Mint punch',exact:true}).click();
+  await page.getByRole('button',{name:'Transitions',exact:true}).click();
+  await page.getByRole('button',{name:'Words',exact:true}).click();
+  await expect(page.getByLabel('Appearance')).toHaveValue('word');
+  await page.getByRole('button',{name:'Text',exact:true}).click();
+  await page.getByRole('button',{name:'Uppercase',exact:true}).click();
+  await page.getByRole('button',{name:'Underline',exact:true}).click();
+  await expect(overlay).toContainText('BETTER');
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue('A better subtitle');
+  const pane=page.locator('.captions .pane-body');
+  await expect(pane).toBeVisible();
+  expect(await pane.evaluate(node=>Math.abs(node.getBoundingClientRect().bottom-node.parentElement!.getBoundingClientRect().bottom))).toBeLessThan(3);
+});
+
+test('the inspector saves a custom preset and exports the selected transitions',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  await page.getByRole('combobox',{name:'Font family',exact:true}).selectOption('Instrument Serif');
+  const spacing=page.getByRole('spinbutton',{name:'Letter spacing (px)',exact:true});
+  await spacing.fill('3');
+  await spacing.press('Enter');
+  await expect(page.locator('.video-caption')).not.toHaveCSS('letter-spacing','0px');
+  await page.getByRole('button',{name:'Transitions',exact:true}).click();
+  await page.getByRole('button',{name:'Slide left',exact:true}).click();
+  await page.getByRole('button',{name:/^Hold/}).click();
+  await page.getByRole('button',{name:'Pulse',exact:true}).click();
+  await page.getByRole('button',{name:/^Out/}).click();
+  await page.getByRole('button',{name:'Fade',exact:true}).click();
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Save preset',exact:true}).click();
+  const presetDialog=page.getByRole('dialog',{name:'Save preset'});
+  await presetDialog.getByLabel('Preset name').fill('Studio test');
+  await presetDialog.getByRole('button',{name:'Save preset',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Studio test',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Studio test',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Studio test',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'ASS',exact:true}).click();
+  const {readFile}=await import('node:fs/promises');
+  const ass=await readFile((await (await download).path())!,'utf8');
+  expect(ass).toContain('Instrument Serif');
+  expect(ass).toContain('\\move(');
+  expect(ass).toContain('\\fade(');
+  expect(ass).toContain('\\fscx110');
+});
+
+test('the video fills the center pane and fullscreen keeps the captions visible while timeline scrubs',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  const preview=page.locator('.monitor');
+  const timeline=page.locator('.timeline');
+  const inspector=page.locator('.inspector');
+  const [center,left,right]=await Promise.all([preview.boundingBox(),timeline.boundingBox(),inspector.boundingBox()]);
+  expect(left!.x+left!.width).toBeLessThan(center!.x);
+  expect(center!.x+center!.width).toBeLessThan(right!.x);
+  expect(center!.y+center!.height).toBeCloseTo(right!.y+right!.height,0);
+  expect(right!.y+right!.height).toBeLessThanOrEqual(900);
+  await page.getByRole('separator',{name:'Resize editing rail'}).press('ArrowLeft');
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(center!.width);
+  const ruler=(await page.locator('.timeline-ruler').boundingBox())!;
+  await page.mouse.move(ruler.x+ruler.width*.1,ruler.y+ruler.height/2);
+  await page.mouse.down();
+  await page.mouse.move(ruler.x+ruler.width*.48,ruler.y+ruler.height/2,{steps:8});
+  await page.mouse.up();
+  await expect.poll(()=>page.locator('.frame video').evaluate((video:HTMLVideoElement)=>video.currentTime)).toBeGreaterThan(3);
+  await page.getByRole('button',{name:'Fullscreen preview',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Exit fullscreen',exact:true})).toBeVisible();
+  await expect(page.locator('.video-caption')).toBeVisible();
+  await page.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await expect(page.getByLabel('Spoken language')).toBeVisible();
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await expect(page.getByLabel('Spoken language')).not.toBeVisible();
+  await page.getByRole('separator',{name:'Resize editing rail'}).press('End');
+  await expect.poll(async()=>Math.round((await preview.boundingBox())!.width)).toBeLessThanOrEqual(172);
+  const zoom=await page.locator('.timeline-ruler').evaluate(node=>node.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true})));
+  expect(zoom).toBe(false);
+  await expect.poll(async()=>Number(await page.getByLabel('Timeline zoom level').getAttribute('aria-valuenow'))).toBeGreaterThan(1);
+  await page.getByRole('button',{name:'Full-width timeline',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Exit full-width timeline'})).toBeVisible();
+  const expandedTimeline=(await timeline.boundingBox())!;
+  const raisedPreview=(await preview.boundingBox())!;
+  expect(expandedTimeline.y).toBeGreaterThan(raisedPreview.y+raisedPreview.height-1);
+  expect(expandedTimeline.x+expandedTimeline.width).toBeCloseTo(raisedPreview.x+raisedPreview.width,0);
+  await page.getByRole('separator',{name:'Resize expanded timeline'}).press('ArrowUp');
+  expect((await timeline.boundingBox())!.height).toBeGreaterThan(expandedTimeline.height);
+  await page.getByRole('separator',{name:'Resize editing rail'}).press('ArrowRight');
+  expect((await preview.boundingBox())!.width).toBeLessThan(raisedPreview.width);
+  await page.getByRole('button',{name:'Exit full-width timeline'}).click();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('zero-valued effects stay open and presets preserve caption sizing and placement',async({page})=>{
+  await page.goto('/preview');
+  const size=page.getByRole('spinbutton',{name:'Font size (px)',exact:true});
+  const position=page.getByRole('spinbutton',{name:'X position (%)',exact:true});
+  await size.fill('96');
+  await size.press('Enter');
+  await position.fill('62');
+  await position.press('Enter');
+  const background=page.getByRole('switch',{name:'Background',exact:true});
+  await background.check();
+  const opacity=page.getByRole('spinbutton',{name:'Background opacity (%)',exact:true});
+  await opacity.fill('0');
+  await opacity.press('Enter');
+  await expect(background).toBeChecked();
+  await expect(opacity).toBeVisible();
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Editorial',exact:true}).click();
+  await page.getByRole('button',{name:'Text',exact:true}).click();
+  await expect(size).toHaveValue('96');
+  await expect(position).toHaveValue('62');
+});
+
+test('editor panels scroll independently and fit narrow viewports',async({page})=>{
+  await page.setViewportSize({width:1024,height:768});
+  await page.goto('/preview');
+  const left=page.locator('.editing-rail');
+  const monitor=page.locator('.monitor');
+  const inspector=page.locator('.inspector');
+  const inspectorBody=inspector.locator('.pane-body');
+  const before=await left.boundingBox();
+  await inspectorBody.hover();
+  await page.mouse.wheel(0,1600);
+  await expect.poll(()=>inspectorBody.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
+  await page.mouse.wheel(0,2500);
+  expect(await left.boundingBox()).toEqual(before);
+  expect(await page.evaluate(()=>({top:scrollY,height:document.documentElement.scrollHeight}))).toEqual({top:0,height:768});
+  await expect(monitor.getByRole('button',{name:'Fullscreen preview'})).toBeInViewport();
+  await expect(inspector.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
+  await expect(page.locator('.timeline-audio-lane')).toBeInViewport();
+  await page.setViewportSize({width:390,height:740});
+  const picker=page.getByRole('group',{name:'Workspace panel'});
+  await picker.getByRole('button',{name:'Captions',exact:true}).click();
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toBeInViewport();
+  await picker.getByRole('button',{name:'Inspector',exact:true}).click();
+  await expect(inspector.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
+  await expect(monitor).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight)).toBe(740);
+});
+
+test('generation opens from the Captions header and returns to the generated list',async({page})=>{
+  await page.route('**/api/local-preview/gemini-usage',route=>route.fulfill({json:{
+    configured:true,day:'2026-12-06',used:0,remaining:10,dailyLimit:10,retryAfterSeconds:0,
+  }}));
+  await page.route('**/api/local-preview/transcribe?*',route=>route.fulfill({json:{
+    captions:[{id:'generated',start:0,end:2,text:'Woh bol rahi hai'}],
+  }}));
+  await page.goto('/preview');
+  const toggle=page.getByRole('button',{name:'Generate',exact:true});
+  await toggle.click();
+  const generate=page.getByRole('button',{name:'Generate subtitles',exact:true});
+  const confirmation=page.getByRole('dialog',{name:'Regenerate subtitles'});
+  await page.getByLabel('Spoken language').selectOption('mixed Hindi-English');
+  await page.getByLabel('Output script').selectOption('Roman Hindi');
+  await generate.click();
+  await confirmation.getByRole('button',{name:'Cancel'}).click();
+  await expect(confirmation).toBeHidden();
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(demoCaptions[0].text);
+  if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click();
+  await generate.click();
+  const request=page.waitForRequest(request=>request.url().includes('/api/local-preview/transcribe?'));
+  await confirmation.getByRole('button',{name:'Regenerate',exact:true}).click();
+  const params=new URL((await request).url()).searchParams;
+  expect(params.get('spoken')).toBe('mixed Hindi-English');
+  expect(params.get('script')).toBe('Roman Hindi');
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Woh bol rahi hai');
+  await expect(page.getByRole('status').filter({hasText:'Generated 1 caption in Roman Hindi.'})).toBeVisible();
+});
+
+test('the demo has an accessible sync action and applies returned audio timings',async({page})=>{
+  const first=demoCaptions[0];
+  await page.route('**/api/local-preview/align',route=>route.fulfill({json:{
+    captions:[{...first,start:.1,words:first.words?.map((word,index)=>index===0?{...word,start:.1}:word)},...demoCaptions.slice(1)],
+  }}));
+  await page.goto('/preview');
+  await page.getByRole('button',{name:'Fix sync with audio',exact:true}).click();
+  await expect(page.getByRole('status').filter({hasText:/captions aligned/})).toBeVisible();
+  await expect(page.locator('.caption-item').first().getByRole('button',{name:'00:00.10',exact:true})).toBeVisible();
+});
+test('Afterlight plays on hover and exports the tuned reveal',async({page})=>{
+  await page.goto('/preview');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByLabel('Find a template').fill('Afterlight');
+  const card=page.getByRole('button',{name:'Afterlight',exact:true});
+  const sample=card.locator('.preset-soft-reveal > span').first();
+  await expect(sample).toHaveCSS('animation-name','none');
+  await card.hover();
+  await expect(sample).toHaveCSS('animation-name','afterlight-word');
+  await card.click();
+  const color=page.getByLabel('Preset emphasis color');
+  await color.fill('#ffaa44');
+  await page.getByRole('button',{name:'Spotlight',exact:true}).click();
+  await expect(sample).toHaveCSS('animation-name','none');
+  await expect(page.getByRole('button',{name:'Spotlight',exact:true})).toHaveAttribute('aria-pressed','true');
+  await card.hover();
+  await expect(sample).toHaveCSS('animation-name','afterlight-word');
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const waiting=page.waitForEvent('download');
+  await page.getByRole('button',{name:'ASS',exact:true}).click();
+  const {readFile}=await import('node:fs/promises');
+  const ass=await readFile((await (await waiting).path())!,'utf8');
+  expect(ass).toContain('\\1c&H44AAFF&');
+  expect(ass).toMatch(/\\t\(0,\d+,\\1a/);
+});
+
+test('Ribbon Trace draws below the caption and keeps the ink in ASS',async({page})=>{
+  await page.goto('/preview');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByLabel('Find a template').fill('Ribbon Trace');
+  const card=page.getByRole('button',{name:'Ribbon Trace',exact:true});
+  const stroke=card.locator('polyline');
+  await expect(stroke).toHaveCSS('animation-name','none');
+  await card.hover();
+  await expect(stroke).toHaveCSS('animation-name','preset-ink-draw');
+  await card.click();
+  const primary=page.getByLabel('Preset primary color');
+  await primary.fill('#ffbd92');
+  await expect(card.locator('.preset-sample')).toHaveCSS('color','rgb(255, 189, 146)');
+  await page.getByRole('button',{name:'Reset primary color',exact:true}).click();
+  await expect(primary).toHaveValue('#fff9f0');
+  await page.locator('.frame video').evaluate((node:HTMLVideoElement)=>{node.currentTime=.8;});
+  await expect(page.locator('.caption-ink polygon')).toHaveAttribute('points',/\d/);
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const waiting=page.waitForEvent('download');
+  await page.getByRole('button',{name:'ASS',exact:true}).click();
+  const {readFile}=await import('node:fs/promises');
+  const ass=await readFile((await (await waiting).path())!,'utf8');
+  expect(ass).toContain('\\p3}m ');
+});

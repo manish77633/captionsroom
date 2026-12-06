@@ -1,0 +1,107 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { defaultStyle, type Caption } from '../../shared/editor.js';
+import { subtitleFile } from '../../shared/subtitles.js';
+import { copyCaptionFonts } from './caption-fonts.js';
+import { renderArguments, runMedia, videoInputOptions } from './media.js';
+
+const ffmpeg=process.env.TEST_FFMPEG_PATH;
+const ffprobe=process.env.TEST_FFPROBE_PATH;
+
+it.skipIf(!ffmpeg || !ffprobe)('burns visible captions into an MP4 and preserves an audio stream',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'captionroom-media-test-'));
+  const controller=new AbortController();
+  const ff=(args:string[])=>runMedia(ffmpeg!,['-nostdin','-hide_banner','-loglevel','error','-y',...args],dir,controller.signal);
+  try {
+    await ff(['-f','lavfi','-i','color=black:size=180x320:rate=25','-f','lavfi','-i','sine=frequency=440',
+      '-t','2','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','source.mp4']);
+    const captions:Caption[]=[{id:'hello',start:.25,end:1.25,text:'Hello नमस्ते',timingSource:'manual',
+      words:[{text:'Hello',start:.25,end:.6},{text:'नमस्ते',start:.75,end:1.15}],
+      style:{highlightColor:'#00ff00',font:'DejaVu Serif'}}];
+    await copyCaptionFonts(dir);
+    await writeFile(join(dir,'captions.ass'),subtitleFile('ass',{captions,style:defaultStyle},180,320));
+    await ff([...videoInputOptions,...renderArguments('source.mp4',180,320,'high',true)]);
+    const output=JSON.parse(await runMedia(ffprobe!,['-v','error',...videoInputOptions,'-show_streams','-of','json','render.mp4'],dir,controller.signal));
+    expect(output.streams).toEqual(expect.arrayContaining([
+      expect.objectContaining({codec_name:'h264',codec_type:'video',width:180,height:320}),
+      expect.objectContaining({codec_name:'aac',codec_type:'audio'}),
+    ]));
+    await ff(['-ss','0.5','-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','gray','captioned.raw']);
+    await ff(['-ss','1.5','-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','gray','plain.raw']);
+    const [captioned,plain]=await Promise.all(['captioned.raw','plain.raw'].map(file=>readFile(join(dir,file))));
+    expect(captioned.some(pixel=>pixel>120)).toBe(true);
+    expect(plain.some(pixel=>pixel>120)).toBe(false);
+    const highlighted=async (time:string)=>{
+      await ff(['-ss',time,'-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','highlight.raw']);
+      const pixels=await readFile(join(dir,'highlight.raw'));
+      return Array.from({length:pixels.length/3},(_,i)=>i).filter(i=>pixels[i*3+1]>120 &&
+        pixels[i*3+1]-Math.max(pixels[i*3],pixels[i*3+2])>35);
+    };
+    const english=await highlighted('0.4'), hindi=await highlighted('0.9');
+    expect(english.length).toBeGreaterThan(10);
+    expect(hindi.length).toBeGreaterThan(10);
+    expect(await highlighted('0.65')).toHaveLength(0);
+    expect(english).not.toEqual(hindi);
+  } finally {
+    controller.abort();
+    await rm(dir,{recursive:true,force:true});
+  }
+},30000);
+
+it.skipIf(!ffmpeg)('renders word and entrance animations at the expected media times',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'captionroom-appearance-test-'));
+  const controller=new AbortController();
+  const ff=(args:string[])=>runMedia(ffmpeg!,['-nostdin','-v','error','-y',...args],dir,controller.signal);
+  const width=180,height=320;
+  const captions:Caption[]=[
+    {id:'reveal',start:0,end:1,text:'Amber Silk',timingSource:'manual',
+      words:[{text:'Amber',start:.12,end:.4},{text:'Silk',start:.56,end:.95}],style:{appearance:'reveal'}},
+    {id:'word',start:1,end:2,text:'Amber Silk',timingSource:'manual',
+      words:[{text:'Amber',start:1.12,end:1.4},{text:'Silk',start:1.56,end:1.95}],style:{appearance:'word'}},
+    {id:'fade',start:2,end:3,text:'Fade in',style:{appearance:'fade'}},
+    {id:'rise',start:3,end:4,text:'Rise in',style:{appearance:'rise'}},
+    {id:'drop',start:4,end:5,text:'Drop in',style:{appearance:'drop'}},
+    {id:'float',start:5,end:6,text:'Fade and rise',style:{appearance:'float'}},
+    {id:'pop',start:6,end:7,text:'Pop again',style:{appearance:'wordPop'}},
+    {id:'spotlight',start:7,end:8,text:'Glow again',style:{appearance:'wordSpotlight',background:'#a8ffcf',backgroundOpacity:1}},
+    {id:'pill',start:8,end:9,text:'Pill word',timingSource:'manual',
+      words:[{text:'Pill',start:8.1,end:8.45},{text:'word',start:8.55,end:8.95}],
+      style:{appearance:'wordPill',background:'#48a680',backgroundOpacity:.96}},
+    {id:'zoom',start:9,end:10,text:'Zoom word',timingSource:'manual',
+      words:[{text:'Zoom',start:9.1,end:9.45},{text:'word',start:9.55,end:9.95}],
+      style:{appearance:'wordZoom'}},
+  ];
+  try {
+    await copyCaptionFonts(dir);
+    await writeFile(join(dir,'captions.ass'),subtitleFile('ass',{captions,style:defaultStyle},width,height));
+    await ff(['-f','lavfi','-i',`color=black:size=${width}x${height}:rate=25`,'-t','10',
+      '-vf','ass=captions.ass:fontsdir=caption-fonts','-c:v','libx264','render.mp4']);
+    const frame=async(time:string)=>{
+      await ff(['-ss',time,'-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','gray','frame.raw']);
+      const pixels=await readFile(join(dir,'frame.raw'));
+      let ink=0,top=height;
+      for(let i=0;i<pixels.length;i++) if(pixels[i]>100){ink++;top=Math.min(top,Math.floor(i/width));}
+      return {ink,top};
+    };
+    expect((await frame('0.04')).ink).toBe(0);
+    const first=await frame('0.24');
+    expect(first.ink).toBeGreaterThan(20);
+    expect((await frame('0.72')).ink).toBeGreaterThan(first.ink+25);
+    expect((await frame('1.48')).ink).toBe(0);
+    expect((await frame('1.72')).ink).toBeGreaterThan(20);
+    expect((await frame('2.04')).ink).toBeLessThan((await frame('2.28')).ink);
+    expect((await frame('3.04')).top).toBeGreaterThan((await frame('3.28')).top+3);
+    expect((await frame('4.04')).top).toBeLessThan((await frame('4.28')).top-3);
+    expect((await frame('5.04')).ink).toBeLessThan((await frame('5.28')).ink);
+    expect((await frame('6.52')).top).toBeGreaterThan((await frame('6.68')).top+3);
+    expect((await frame('7.52')).ink).toBeLessThan((await frame('7.68')).ink);
+    expect((await frame('8.24')).ink).toBeGreaterThan(20);
+    expect((await frame('9.12')).ink).toBeLessThan((await frame('9.32')).ink);
+  } finally {
+    controller.abort();
+    await rm(dir,{recursive:true,force:true});
+  }
+},30000);
+

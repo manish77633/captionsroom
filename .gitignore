@@ -1,0 +1,15 @@
+node_modules/
+.next/
+.next-*/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+playwright-report/
+test-results/
+.playwright-cli/
+/storage/
+output/
+/.venv-whisperx/
+__pycache__/

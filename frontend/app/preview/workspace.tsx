@@ -1,0 +1,285 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewExportProgress, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
+import { message } from '../api';
+import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
+import type { Editor } from '../../../shared/editor';
+import { loadPreviewVideo, loadSavedCaptions, saveCaptions, savePreviewVideo, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
+import { demoMedia } from './demo';
+
+const sampleSource=demoMedia.video;
+const localPreview=process.env.NODE_ENV==='development';
+
+async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
+  const response=await fetch(sampleSource,{signal});
+  if(!response.ok) throw new Error('The sample video could not be loaded.');
+  return await response.blob();
+}
+
+function requestExport(data:FormData,report:(progress:PreviewExportProgress)=>void,signal:AbortSignal):Promise<Blob>{
+  return new Promise((resolve,reject)=>{
+    signal.throwIfAborted();
+    const id=crypto.randomUUID(), request=new XMLHttpRequest();
+    const statusController=new AbortController();
+    let polling=false, receiving=false, timer:ReturnType<typeof setInterval>|undefined;
+    const abort=()=>request.abort();
+    const poll=async()=>{
+      if(polling || receiving) return;
+      polling=true;
+      try {
+        const response=await fetch('/api/local-preview/render-progress/'+id,{signal:statusController.signal,cache:'no-store'});
+        if(response.ok){
+          const progress=await response.json() as PreviewExportProgress;
+          if(!receiving && !statusController.signal.aborted) report(progress);
+        }
+      } catch { /* The upload response reports export failures. */ }
+      finally {polling=false;}
+    };
+    const transferPercent=(event:ProgressEvent)=>event.lengthComputable?Math.floor(event.loaded/event.total*100):undefined;
+    request.open('POST','/api/local-preview/render');
+    request.setRequestHeader('X-Render-Id',id);
+    request.responseType='blob';
+    request.upload.onprogress=event=>report({stage:'uploading',percent:transferPercent(event)});
+    request.upload.onload=()=>{report({stage:'preparing'});void poll();timer=setInterval(()=>void poll(),750);};
+    request.onprogress=event=>{
+      if(request.status!==200) return;
+      receiving=true;
+      report({stage:'downloading',percent:transferPercent(event)});
+    };
+    request.onload=()=>{
+      const blob=request.response as Blob;
+      if(request.status===200 && blob?.type.startsWith('video/mp4')){resolve(blob);return;}
+      void blob?.text().then(body=>{
+        let detail:string|undefined;
+        try {detail=JSON.parse(body).error;} catch { /* The proxy can return HTML. */ }
+        reject(new Error(detail || (request.status>=500?'The local renderer stopped responding. Try again or use 720p at Standard quality.':`Export failed (HTTP ${request.status}).`)));
+      },reject);
+      if(!blob) reject(new Error('The local renderer returned an empty response.'));
+    };
+    request.onerror=()=>reject(new Error('Connection to the local renderer was interrupted. Try the export again.'));
+    request.onabort=()=>reject(signal.reason ?? new DOMException('Export cancelled','AbortError'));
+    request.onloadend=()=>{clearInterval(timer);statusController.abort();signal.removeEventListener('abort',abort);};
+    signal.addEventListener('abort',abort,{once:true});
+    report({stage:'uploading',percent:0});
+    request.send(data);
+  });
+}
+
+function readVideoMetadata(url:string) {
+  return new Promise<{duration:number;width:number;height:number}>((resolve,reject)=>{
+    const video=document.createElement('video');
+    video.preload='metadata';
+    const finish=(error?:Error)=>{
+      clearTimeout(timeout);
+      video.onloadedmetadata=null;
+      video.onerror=null;
+      const {videoWidth:width,videoHeight:height,duration}=video;
+      video.removeAttribute('src');
+      video.load();
+      if(error || !width || !height || !Number.isFinite(duration) || duration<=0) {
+        reject(error || new Error('This file does not contain a supported video.'));
+      } else resolve({duration,width,height});
+    };
+    const timeout=setTimeout(()=>finish(new Error('Video metadata could not be loaded in time.')),15000);
+    video.onloadedmetadata=()=>finish();
+    video.onerror=()=>finish(new Error('This browser cannot open the selected video. Try an H.264 MP4 or WebM.'));
+    video.src=url;
+  });
+}
+
+export function PreviewWorkspace(){
+  const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
+  const [showSample,setShowSample]=useState(true);
+  const [restoring,setRestoring]=useState(true);
+  const [problem,setProblem]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [rendering,setRendering]=useState(false);
+  const [transcribing,setTranscribing]=useState(false);
+  const fileInput=useRef<HTMLInputElement>(null);
+  const saveCurrent=useRef<(()=>Promise<void>)|null>(null);
+  const opening=useRef(false);
+  function selectVideo(saved:SavedPreviewVideo,editor:Editor|undefined,url:string){
+    const {file,key,duration,width,height}=saved;
+    setSelection({file,key,editor,media:{duration,width,height,id:crypto.randomUUID(),name:file.name,video:url}});
+  }
+
+  useEffect(()=>{
+    let cancelled=false;
+    void (async()=>{
+      try{
+        const saved=await loadPreviewVideo();
+        if(saved==='empty'){
+          if(!cancelled) setShowSample(false);
+        } else if(saved){
+          const editor=await loadSavedCaptions(saved.key,saved.duration);
+          if(!cancelled) selectVideo(saved,editor,URL.createObjectURL(saved.file));
+        }
+      } catch {
+        if(!cancelled) setProblem('Could not restore the locally saved video.');
+      } finally {if(!cancelled) setRestoring(false);}
+    })();
+    return ()=>{cancelled=true;};
+  },[]);
+  useEffect(()=>{
+    if(selection) return ()=>URL.revokeObjectURL(selection.media.video);
+  },[selection]);
+
+  async function removeVideo(hideSample=false){
+    if(opening.current || rendering || transcribing) return;
+    opening.current=true;
+    setLoading(true);
+    setProblem('');
+    try {
+      await saveCurrent.current?.();
+      await savePreviewVideo(hideSample?'empty':null);
+      setSelection(undefined);
+      setShowSample(!hideSample);
+    } catch(error) {setProblem(message(error));}
+    finally {opening.current=false;setLoading(false);}
+  }
+
+  async function useVideo(file:File){
+    if(opening.current || rendering || transcribing) return;
+    setProblem('');
+    if(file.size<=0 || file.size>localPreviewMaxBytes){
+      setProblem(`Choose a non-empty video up to ${localPreviewMaxMiB} MiB for this local preview.`);
+      return;
+    }
+    opening.current=true;
+    setLoading(true);
+    const url=URL.createObjectURL(file);
+    try {
+      const info=await readVideoMetadata(url);
+      if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
+      const key=await videoFingerprint(file);
+      await saveCurrent.current?.();
+      const editor=await loadSavedCaptions(key,info.duration);
+      const saved={file,key,...info};
+      await savePreviewVideo(saved);
+      selectVideo(saved,editor,url);
+    } catch(error) {
+      URL.revokeObjectURL(url);
+      setProblem(message(error));
+    } finally {opening.current=false;setLoading(false);}
+  }
+
+  const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,source)=>{
+    setRendering(true);
+    try {
+      const configured=await fetch('/api/local-preview/health',{signal}).then(async response=>response.ok && (await response.json()).available===true,()=>false).catch(()=>false);
+      signal.throwIfAborted();
+      if(!configured) throw new Error('Start the local renderer with npm run preview:render, or sign in to export through the cloud worker.');
+      const selectedFile=selection?.media.id===media.id?selection.file:undefined;
+      const file=source ?? selectedFile ?? await readSampleVideo(signal);
+      const data=new FormData();
+      data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
+      data.set('settings',JSON.stringify({editor,...settings}));
+      const rendered=await requestExport(data,onProgress,signal);
+      signal.throwIfAborted();
+      const url=URL.createObjectURL(rendered);
+      const anchor=document.createElement('a');
+      anchor.href=url;
+      anchor.download=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } finally {setRendering(false);}
+  };
+
+  const transcribeVideo:PreviewTranscriber=async(spoken,script,signal,source)=>{
+    setTranscribing(true);
+    const timeout=AbortSignal.timeout(150_000);
+    signal=AbortSignal.any([signal,timeout]);
+    try {
+      const video=source ?? selection?.file ?? await readSampleVideo(signal);
+      const query=new URLSearchParams({spoken,script});
+      const response=await fetch('/api/local-preview/transcribe?'+query,{method:'POST',
+        headers:{'Content-Type':'application/octet-stream'},body:video,signal});
+      const result=await response.json().catch(()=>null);
+      if(!response.ok || !Array.isArray(result?.captions)){
+        throw new Error(result?.error || 'Start the local renderer with npm run preview:render and try again.');
+      }
+      return result.captions;
+    } catch(error){
+      if(timeout.aborted) throw new Error('Subtitle generation timed out. Try again when the connection is stable.');
+      throw error;
+    } finally {setTranscribing(false);}
+  };
+
+  const loadWaveform=useCallback(async(signal:AbortSignal,source?:Blob)=>{
+    const body=source??selection?.file;
+    if(!body) throw new Error('Choose a local video.');
+    const response=await fetch('/api/local-preview/waveform?duration='+(selection?.media.duration??demoMedia.duration),{
+      method:'POST',headers:{'Content-Type':'application/octet-stream'},body,
+      signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)]),
+    });
+    if(!response.ok) throw new Error('Could not read the video waveform.');
+    const {peaks}:{peaks:number[]}=await response.json();
+    return peaks;
+  },[selection]);
+
+  async function audioProcessingResult(response:Response){
+    if(!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')){
+      const result=await response.json().catch(()=>null);
+      throw new Error(result?.error || 'Could not reach the local audio renderer.');
+    }
+    return response.blob();
+  }
+
+  const enhanceAudio:PreviewAudioCleaner=async(signal,source)=>{
+    setRendering(true);
+    try {
+      signal=AbortSignal.any([signal,AbortSignal.timeout(330_000)]);
+      const body=source ?? selection?.file ?? await readSampleVideo(signal);
+      const response=await fetch('/api/local-preview/clean-audio',{method:'POST',signal,body,
+        headers:{'Content-Type':'application/octet-stream'}});
+      return await audioProcessingResult(response);
+    } finally {setRendering(false);}
+  };
+
+  const importAudio:PreviewAudioImporter=async(file,signal)=>{
+    if(!file.size || file.size>localPreviewAudioMaxBytes) throw new Error(`Choose a non-empty audio file up to ${localPreviewAudioMaxMiB} MiB.`);
+    setRendering(true);
+    try{
+      signal=AbortSignal.any([signal,AbortSignal.timeout(330_000)]);
+      const video=selection?.file ?? await readSampleVideo(signal);
+      if(video.size+file.size>localPreviewMaxBytes) throw new Error(`Choose a combined video and audio upload under ${localPreviewMaxMiB} MiB.`);
+      const body=new FormData();
+      body.set('video',video);
+      body.set('audio',file);
+      return await audioProcessingResult(await fetch('/api/local-preview/replace-audio',{method:'POST',signal,body}));
+    } finally {setRendering(false);}
+  };
+
+  const alignVideo:PreviewAligner=async(editor,spoken,signal,source)=>{
+    setTranscribing(true);
+    try{
+      const form=new FormData();
+      form.set('video',source??selection?.file??await readSampleVideo(signal));
+      form.set('settings',JSON.stringify({editor,spoken}));
+      const response=await fetch('/api/local-preview/align',{method:'POST',body:form,signal});
+      const result=await response.json().catch(()=>null);
+      if(!response.ok || !Array.isArray(result?.captions)) throw new Error(result?.error || 'Could not connect to the local audio aligner.');
+      return result.captions;
+    }finally{setTranscribing(false);}
+  };
+
+  const mediaBusy=loading || rendering || transcribing;
+  return <div className="preview-workspace">
+    {!restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
+      onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
+    {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
+      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
+        onTranscribe={localPreview?transcribeVideo:undefined} onAlign={localPreview?alignVideo:undefined}
+        onCleanAudio={localPreview?enhanceAudio:undefined}
+        onImportAudio={localPreview?importAudio:undefined} onChooseVideo={()=>fileInput.current?.click()}
+        onRemoveVideo={()=>void removeVideo(true)}
+        onLoadDemo={!showSample?()=>void removeVideo():undefined}
+        mediaBusy={mediaBusy} mediaProblem={problem}
+        loadWaveform={localPreview?loadWaveform:undefined}
+        initialEditor={selection?.editor} saveRef={selection?saveCurrent:undefined}
+        onSave={selection?.key ? editor=>saveCaptions(selection.key!,editor) : undefined}/>}
+  </div>;
+}

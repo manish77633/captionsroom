@@ -1,0 +1,155 @@
+import { expect,test } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const probe=process.env.TEST_FFPROBE_PATH;
+const ffmpeg=process.env.TEST_FFMPEG_PATH;
+const speechSample=fileURLToPath(new URL('../public/caption-speech-sample.mp4',import.meta.url));
+
+test('the landing page leads to signup and account recovery',async({page})=>{
+  await page.goto('/');
+  await expect(page.getByRole('heading',{level:1})).toBeVisible();
+  await page.getByRole('link',{name:'Get started',exact:true}).first().click();
+  await expect(page.getByRole('heading',{name:'Create your account'})).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeVisible();
+  await page.getByRole('link',{name:'Back to log in'}).click();
+  await page.getByRole('link',{name:'Forgot password?'}).click();
+  await expect(page.getByRole('heading',{name:'Reset your password'})).toBeVisible();
+});
+
+test('the landing page fits a mobile viewport',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');
+  await expect(page.getByRole('heading',{level:1})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('the public editor edits, styles, saves and exports sample captions',async({page})=>{
+  await page.goto('/');
+  await page.getByRole('link',{name:'Try the editor',exact:true}).first().click();
+  await expect(page).toHaveURL(/\/preview$/);
+  await expect(page.locator('.frame video')).toHaveAttribute('src','/mr-finance-demo.mp4');
+  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveCount(28);
+  const transport=page.getByRole('group',{name:'Playback',exact:true});
+  await transport.getByRole('button',{name:'Play',exact:true}).click();
+  await expect.poll(()=>page.locator('.frame video').evaluate((video:HTMLVideoElement)=>video.currentTime)).toBeGreaterThan(0);
+  await transport.getByRole('button',{name:'Pause',exact:true}).click();
+  await page.locator('.frame video').evaluate((video:HTMLVideoElement)=>{video.currentTime=0;});
+  const firstCaption=page.getByRole('textbox',{name:'Caption text'}).first();
+  await firstCaption.fill('Take the winding road.');
+  await expect(page.locator('.video-caption')).toContainText('Take the winding road.',{useInnerText:true});
+  await page.getByRole('button',{name:/^templates$/i}).click();
+  await page.getByRole('button',{name:'Classic',exact:true}).click();
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'SRT',exact:true}).click();
+  expect((await download).suggestedFilename()).toMatch(/\.srt$/);
+  await expect(page.getByText('Saved on this device',{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(firstCaption).toHaveValue('Take the winding road.');
+});
+
+test('a real video opens in the local editor and accepts manual captions',async({page})=>{
+  await page.goto('/preview');
+  await page.getByLabel('Choose local video').setInputFiles(speechSample);
+  await expect(page.getByRole('button',{name:'Replace video'})).toBeEnabled();
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByRole('textbox',{name:'Caption text'}).fill('Caption from an uploaded clip');
+  await expect(page.locator('.video-caption')).toContainText('Caption from an uploaded clip');
+  await page.getByRole('combobox',{name:/^Font family/}).selectOption('Poppins');
+  const originalSource=await page.locator('.frame video').getAttribute('src');
+  await page.getByLabel('Choose local video').setInputFiles(speechSample);
+  await expect(page.locator('.frame video')).not.toHaveAttribute('src',originalSource!);
+  await expect(page.getByRole('button',{name:'Replace video'})).toBeEnabled();
+  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Caption from an uploaded clip');
+  await page.reload();
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Caption from an uploaded clip');
+  await expect(page.getByRole('combobox',{name:/^Font family/})).toHaveValue('Poppins');
+  await page.locator('.preview-toolbar').getByRole('button',{name:'Remove video',exact:true}).click();
+  await page.reload();
+  await expect(page.locator('.frame video')).toHaveCount(0);
+  await page.getByRole('button',{name:'Load demo',exact:true}).click();
+  await expect(page.locator('.frame video')).toHaveAttribute('src','/mr-finance-demo.mp4');
+});
+
+test('the local upload exports a real MP4 with an audio stream',async({page})=>{
+  test.setTimeout(60_000);
+  test.skip(!process.env.PLAYWRIGHT_EXISTING_URL || !probe || !ffmpeg,'Requires the local FFmpeg renderer and FFprobe.');
+  await page.goto('/preview');
+  await page.getByLabel('Choose local video').setInputFiles(speechSample);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByRole('textbox',{name:'Caption text'}).fill('Captionroom audio test');
+  await page.getByLabel('Find a font').fill('poppins');
+  await page.getByRole('combobox',{name:/^Font family/}).selectOption('Poppins');
+  await page.getByRole('combobox',{name:/^Font face/}).selectOption('600');
+  const fontSize=page.getByRole('spinbutton',{name:'Font size (px)',exact:true});
+  await fontSize.fill('36');
+  await fontSize.press('Enter');
+  await expect(fontSize).toHaveValue('36');
+  const xPosition=page.getByRole('spinbutton',{name:'X position (%)',exact:true});
+  await xPosition.fill('45');
+  await xPosition.press('Enter');
+  await expect(xPosition).toHaveValue('45');
+  await expect(page.locator('.video-caption')).toHaveCSS('font-weight','600');
+  await page.getByRole('switch',{name:'Glow',exact:true}).check();
+  await page.getByRole('switch',{name:'3D depth',exact:true}).check();
+  await expect(page.locator('.video-caption')).not.toHaveCSS('text-shadow','none');
+  const source=await page.locator('.frame video').getAttribute('src');
+  const {stdout:wav}=await promisify(execFile)(ffmpeg!,['-v','error','-f','lavfi','-i','sine=frequency=640:duration=2','-f','wav','pipe:1'],{encoding:'buffer'});
+  await page.getByLabel('Choose audio track').setInputFiles({name:'replacement.wav',mimeType:'audio/wav',buffer:wav});
+  await expect(page.getByText('replacement.wav',{exact:true})).toBeAttached();
+  await expect(page.locator('.frame video')).not.toHaveAttribute('src',source!);
+  const originalSource=await page.locator('.frame video').getAttribute('src');
+  await page.getByRole('button',{name:'Undo',exact:true}).click();
+  await expect(page.locator('.frame video')).toHaveAttribute('src',source!);
+  await page.getByRole('button',{name:'Redo',exact:true}).click();
+  await expect(page.locator('.frame video')).toHaveAttribute('src',originalSource!);
+  await page.locator('.timeline-lane-labels').getByText('Audio',{exact:true}).hover();
+  await page.getByRole('button',{name:'Remove audio track'}).click();
+  await expect(page.locator('.timeline-audio-lane')).toHaveCount(0);
+  await page.getByRole('button',{name:'Undo',exact:true}).click();
+  await expect(page.locator('.timeline-audio-lane')).toHaveCount(1);
+  await page.getByRole('button',{name:'Redo',exact:true}).click();
+  await expect(page.locator('.timeline-audio-lane')).toHaveCount(0);
+  await page.getByRole('button',{name:'Restore audio',exact:true}).click();
+  await expect(page.locator('.timeline-audio-lane')).toHaveCount(1);
+  await page.getByRole('button',{name:'AI Audio',exact:true}).click();
+  await page.getByRole('button',{name:'Clean audio',exact:true}).click();
+  await expect(page.getByText('Cleaned audio is active in preview and MP4 export.')).toBeVisible();
+  await expect(page.locator('.frame video')).not.toHaveAttribute('src',originalSource!);
+  await page.getByRole('button',{name:'Use original audio',exact:true}).click();
+  await expect(page.locator('.frame video')).toHaveAttribute('src',originalSource!);
+  await page.getByRole('button',{name:'Use cleaned audio',exact:true}).click();
+  await page.locator('.inspector').getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('button',{name:'Rotate right 90 degrees'}).click();
+  await page.getByRole('button',{name:'Horizontal',exact:true}).click();
+  for(const [field,value] of [['Crop left (%)','15'],['Softness (px)','2'],['Rounded (px)','6'],['Opacity (%)','80'],['Volume (%)','55']]){
+    const input=page.getByRole('spinbutton',{name:field,exact:true});
+    await input.fill(value);
+    await input.press('Enter');
+  }
+  await expect(page.locator('.video-picture')).toHaveCSS('opacity','0.8');
+  await expect(page.locator('.frame video')).toHaveJSProperty('volume',.55);
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download captioned MP4'}).click();
+  const download=await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/-captioned\.mp4$/);
+  const downloadedFile=await download.path();
+  expect(downloadedFile).toBeTruthy();
+  const {stdout}=await promisify(execFile)(probe!,['-v','error','-show_entries','stream=codec_name,codec_type:format=duration','-of','json',downloadedFile!]);
+  const {streams,format}=JSON.parse(stdout);
+  expect(Number(format.duration)).toBeGreaterThan(7.5);
+  expect(streams).toEqual(expect.arrayContaining([
+    {codec_type:'video',codec_name:'h264'},{codec_type:'audio',codec_name:'aac'},
+  ]));
+  await page.getByRole('button',{name:'Close export',exact:true}).click();
+  await page.getByRole('button',{name:'Remove video track'}).click();
+  await expect(page.locator('.frame video')).toHaveCount(0);
+});
+
+

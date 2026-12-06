@@ -1,0 +1,212 @@
+import { z } from 'zod';
+import { videoClipSchema } from './video-clip.ts';
+
+const multiFaceFonts=['Poppins','Barlow','Barlow Condensed'] as const;
+const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
+export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', ...multiFaceFonts, ...displayFonts] as const;
+export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold'} as const;
+const fontWeights=[400,500,600,700,800] as const;
+export const captionAppearances = {
+  phrase: 'Full phrase', reveal: 'Word reveal', word: 'One word at a time', fade: 'Fade in', rise: 'Rise in', drop: 'Drop in', float: 'Fade and rise', wordPop:'Word pop', wordSpotlight:'Word spotlight',
+  wordPill: 'Word pill', wordZoom: 'Word bounce', softReveal:'Soft word reveal',
+} as const;
+export const captionTransitions={
+  none:'None',fade:'Fade',zoom:'Zoom',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
+} as const;
+const color = z.string().regex(/^#[\da-f]{6}$/i);
+export const styleSchema = z.object({
+  font: z.enum(fonts), size: z.number().min(2).max(14), color, outlineColor: color,
+  background: color, backgroundOpacity: z.number().min(0).max(1),
+  opacity: z.number().min(0).max(1), x: z.number().min(0.05).max(0.95),
+  y: z.number().min(0.05).max(0.95), outline: z.number().min(0).max(8),
+  shadow: z.number().min(0).max(10), bold: z.boolean(), italic: z.boolean(),
+  alignment: z.enum(['left','center','right']),
+  fontWeight: z.literal(fontWeights).nullable().optional(),
+  highlightColor: color.nullable().optional(),
+  appearance: z.enum(['phrase','reveal','word','fade','rise','drop','float','wordPop','wordSpotlight','wordPill','wordZoom','softReveal']).optional(),
+  decoration:z.literal('inkLoop').nullable().optional(),
+  textCase: z.enum(['original','uppercase','lowercase']).optional(),
+  underline: z.boolean().optional(),
+  emphasisFont: z.enum(fonts).nullable().optional(),
+  emphasisWeight: z.literal(fontWeights).nullable().optional(),
+  emphasisScale: z.number().min(.5).max(3.2).optional(),
+  emphasisCase: z.enum(['inherit','uppercase','lowercase','title']).optional(),
+  emphasisUnderline: z.boolean().nullable().optional(),
+  inactiveWordOpacity:z.number().min(0).max(1).optional(),
+  shadowColor: color.optional(),
+  shadowOpacity: z.number().min(0).max(1).optional(),
+  shadowAngle: z.number().min(0).max(360).optional(),
+  glow: z.number().min(0).max(12).optional(),
+  glowColor: color.optional(),
+  depth: z.number().min(0).max(.3).optional(),
+  depthColor: color.optional(),
+  depthOpacity: z.number().min(0).max(1).optional(),
+  depthAngle: z.number().min(0).max(360).optional(),
+  letterSpacing: z.number().min(-8).max(20).optional(),
+  lineSpacing: z.number().min(.8).max(2).optional(),
+  transitionIn: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
+  transitionOut: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
+  transitionHold: z.enum(['none','pulse']).optional(),
+  transitionDuration: z.number().min(.05).max(1).optional(),
+  effectControls: z.array(z.enum(['shadow','glow','depth','outline','backgroundOpacity'])).max(5).optional(),
+});
+export type Style = z.infer<typeof styleSchema>;
+export function captionFontFaces(font:Style['font']):readonly (keyof typeof fontFaces)[]{
+  if(multiFaceFonts.some(family=>family===font)) return fontWeights;
+  if(displayFonts.some(family=>family===font)) return [400];
+  return [400,700];
+}
+export function captionFontWeight(style:Style,font=style.font,emphasis=false){
+  const available=captionFontFaces(font);
+  const weight=(emphasis?style.emphasisWeight:undefined) ?? style.fontWeight ?? (style.bold?700:400);
+  if(available.includes(weight)) return weight;
+  return weight>=600 && available.includes(700)?700:400;
+}
+export const defaultStyle: Style = {
+  font: fonts[0], size: 6, color: '#ffffff', outlineColor: '#111111',
+  background: '#111111', backgroundOpacity: 0, opacity: 1,
+  x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
+};
+export const templates = {
+  'Ribbon Trace': { ...defaultStyle,font:'Poppins',fontWeight:700,appearance:'softReveal',color:'#FFF9F0',
+    highlightColor:'#FFF9F0',outline:0,shadow:1,decoration:'inkLoop',transitionOut:'fade',transitionDuration:.18 },
+  'Afterlight': { ...defaultStyle,font:'Barlow',fontWeight:600,appearance:'softReveal',color:'#F4F3FE',highlightColor:'#AFE5FF',
+    outline:0,shadow:1,glow:2,glowColor:'#8AB8FF',transitionOut:'fade',transitionDuration:.14 },
+  'Reading focus': { ...defaultStyle, font:'Poppins',fontWeight:600,color:'#f5f1e8',highlightColor:'#9bf0d1',inactiveWordOpacity:.3,outline:1,shadow:0 },
+  'Editorial underline': { ...defaultStyle,font:'Instrument Serif',fontWeight:400,bold:false,italic:true,color:'#fff5e1',highlightColor:'#ffc481',emphasisFont:'Barlow Condensed',emphasisWeight:700,emphasisUnderline:true,outline:0,shadow:2 },
+  'Soft headline': { ...defaultStyle,font:'Barlow Condensed',fontWeight:800,color:'#fff5df',outline:0,shadow:0,transitionIn:'up',transitionHold:'pulse',transitionOut:'fade',transitionDuration:.24 },
+  'Backdrop ghost': { ...defaultStyle, font:'Barlow Condensed', fontWeight:800, appearance:'fade', color:'#ffffff', highlightColor:'#dcfa7b', outline:0, shadow:0, opacity:.45, size:11.5, y:.42, textCase:'uppercase' },
+  'Shadow plate': { ...defaultStyle, font:'Poppins', fontWeight:600, appearance:'reveal', color:'#f5f6f0', highlightColor:'#dcfa7b', background:'#0b0e12', backgroundOpacity:.82, outline:0, shadow:0, size:6.2, y:.84 },
+  'Frost backdrop': { ...defaultStyle, font:'Barlow', fontWeight:700, appearance:'float', color:'#eef6ff', highlightColor:'#7dd3fc', background:'#1c2633', backgroundOpacity:.85, outline:0, shadow:0, size:6.4, y:.82 },
+  'Emerald bubbles': { ...defaultStyle, font:'Poppins', fontWeight:700, appearance:'wordPill', color:'#ffffff', highlightColor:'#ffffff', background:'#48a680', backgroundOpacity:.96, outline:2, outlineColor:'#111111', shadow:0, size:6.4 },
+  'Crimson kinetic': { ...defaultStyle, font:'Barlow Condensed', fontWeight:800, appearance:'wordZoom', color:'#e52521', highlightColor:'#ff5247', outlineColor:'#260706', outline:4, shadow:2, size:9.2, textCase:'uppercase' },
+  'Summit bounce': { ...defaultStyle, font:'Barlow', fontWeight:800, appearance:'wordPop', color:'#ffffff', highlightColor:'#f9fd45', outlineColor:'#16180a', outline:4, shadow:2, size:8.2 },
+  'Metro glow': { ...defaultStyle, font:'Poppins', fontWeight:700, appearance:'reveal', color:'#ffffff', highlightColor:'#e8f4ff', outlineColor:'#1f2937', outline:2.5, shadow:3, size:6.6 },
+  'Mentor gold': { ...defaultStyle, font:'Barlow Condensed', fontWeight:800, appearance:'rise', color:'#ffc947', highlightColor:'#ffffff', outlineColor:'#2b1904', outline:4, shadow:2, size:8.4, textCase:'uppercase' },
+  'Maalik script': { ...defaultStyle, font:'DejaVu Serif', italic:true, bold:false, appearance:'fade', color:'#fff9e6', highlightColor:'#ffd166', emphasisFont:'Barlow Condensed', outlineColor:'#1d160c', outline:2.5, shadow:2, size:6.2 },
+  'Jade spotlight': { ...defaultStyle, font:'Poppins', fontWeight:700, appearance:'wordSpotlight', color:'#102c22', background:'#a8ffcf', backgroundOpacity:.96, shadow:0, outline:0 },
+  'Copper headline': { ...defaultStyle, font:'Barlow Condensed', fontWeight:800, appearance:'drop', color:'#ffd2a4', outlineColor:'#371a0e', outline:4, textCase:'uppercase' },
+  'Marine marker': { ...defaultStyle, font:'Poppins', fontWeight:700, appearance:'reveal', color:'#142f39', highlightColor:'#006778', background:'#ddf8f4', backgroundOpacity:.96, shadow:0, outline:0 },
+  'Mint punch': { ...defaultStyle, appearance:'word', font:fonts[1], color:'#afffdb', outlineColor:'#103c35', outline:5, shadow:3, size:9 },
+  'Speech highlight': { ...defaultStyle, color: '#fff6e6', highlightColor: '#ffd45c', outline: 3, size: 7 },
+  Classic: defaultStyle,
+  Citrus: { ...defaultStyle, color: '#dcff70', size: 7, outline: 3 },
+  Editorial: { ...defaultStyle, font: fonts[2], italic: true, bold: false, size: 5 },
+  'Night box': { ...defaultStyle, backgroundOpacity: .8, outline: 0, shadow: 0 },
+  Minimal: { ...defaultStyle, size: 4, bold: false, outline: 0, shadow: 0 },
+  Bulletin: { ...defaultStyle, color: '#ffffff', background: '#92412f', backgroundOpacity: .93, x: .13, alignment: 'left' },
+  Terminal: { ...defaultStyle, font: fonts[3], color: '#afffa0', backgroundOpacity: .75, size: 4.8 },
+} satisfies Record<string, Style>;
+export type BuiltInTemplate = keyof typeof templates;
+const builtInTemplateSchema=z.custom<BuiltInTemplate>(
+  value=>typeof value==='string' && Object.hasOwn(templates,value),
+  'Unknown built-in template',
+);
+export const captionWordSchema = z.object({
+  text: z.string().regex(/^\S+$/u).max(500),
+  start: z.number().nonnegative(), end:z.number().positive(),
+});
+export type CaptionWord = z.infer<typeof captionWordSchema>;
+export const tokenizeCaption = (value:string) => value.match(/\S+/gu) || [];
+
+export const captionSchema = z.object({
+  id: z.string().min(1).max(64), start: z.number().min(0), end: z.number().positive(),
+  text: z.string().max(500),
+  words: z.array(captionWordSchema).min(1).max(250).optional(),
+  timingSource: z.enum(['estimated','manual','aligned']).optional(),
+  timingReview:z.boolean().optional(),
+  style: styleSchema.partial().optional(),
+  builtInTemplate:builtInTemplateSchema.nullable().optional(),
+}).refine(c => c.end - c.start >= .0499, { message: 'Captions must span at least 50 ms' }).superRefine((caption, ctx)=>{
+  const {words,timingSource,start,end,text}=caption;
+  if(!words && !timingSource) return;
+  const tokens=tokenizeCaption(text);
+  if(!words || !timingSource || words.length!==tokens.length || words.some((word,i)=>
+    word.text!==tokens[i] || word.start<(words[i-1]?.end ?? start) || word.end>end || word.end<=word.start)){
+    ctx.addIssue({code:'custom',path:['words'],message:'Word timings must match caption text, fit inside its range, and occur in order'});
+  }
+});
+export type Caption = z.infer<typeof captionSchema>;
+export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional() }).superRefine(({ captions }, ctx) => {
+  const ids = new Set<string>();
+  captions.forEach((caption, index) => {
+    if (ids.has(caption.id) || (index > 0 && caption.start < captions[index - 1].end)) {
+      ctx.addIssue({ code:'custom', path:['captions', index], message:'Caption IDs must be unique and timings ordered without overlaps' });
+    }
+    ids.add(caption.id);
+  });
+});
+export type Editor = z.infer<typeof editorSchema>;
+export function exportedTemplates(editor:Editor){
+  const names=new Set<BuiltInTemplate>();
+  for(const caption of editor.captions){
+    const name=caption.builtInTemplate===undefined?editor.builtInTemplate:caption.builtInTemplate;
+    if(name && caption.text.trim()) names.add(name);
+  }
+  return [...names];
+}
+export function estimateWordTimings(caption:Pick<Caption,'start'|'end'|'text'>):CaptionWord[] {
+  const tokens=tokenizeCaption(caption.text);
+  const step=(caption.end-caption.start)/tokens.length;
+  return tokens.map((text,i)=>({text,start:caption.start+i*step,end:i===tokens.length-1?caption.end:caption.start+(i+1)*step}));
+}
+
+interface SplitSettings { maxWords?:number; maxCharacters?:number; maxDuration?:number }
+const graphemeSegmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+const characterCount=(text:string)=>Array.from(graphemeSegmenter.segment(text)).length;
+function splitParts(caption:Caption, words:CaptionWord[], breakAt:number[], createId:()=>string):Caption[] {
+  if(!breakAt.length) return [caption];
+  const parts:Caption[]=[];
+  let offset=0;
+  for(const index of [...breakAt,words.length]){
+    const next=words.slice(offset,index);
+    const start=offset===0?caption.start:words[offset].start;
+    const end=index===words.length ? caption.end : Math.min(words[index].start,Math.max(next.at(-1)!.end,start+.05));
+    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,
+      timingSource:caption.timingSource ?? 'estimated'});
+    offset=index;
+  }
+  return parts;
+}
+export function splitCaption(caption:Caption, settings:SplitSettings, createId:()=>string):Caption[] {
+  const words=caption.words ?? estimateWordTimings(caption);
+  const breaks:number[]=[];
+  let start=0, characters=words[0]?characterCount(words[0].text):0;
+  for(let index=1;index<words.length;index++){
+    const word=words[index];
+    const length=characterCount(word.text);
+    const overLimit=index-start+1>(settings.maxWords ?? Infinity) ||
+      characters+1+length>(settings.maxCharacters ?? Infinity) ||
+      word.end-(start===0?caption.start:words[start].start)>(settings.maxDuration ?? Infinity);
+    const canSplit=word.start-(start===0?caption.start:words[start].start)>=.05 && caption.end-word.start>=.05;
+    if(overLimit && canSplit){breaks.push(index);start=index;characters=length;}
+    else characters+=1+length;
+  }
+  return splitParts(caption,words,breaks,createId);
+}
+export function splitCaptionAt(caption:Caption, time:number, createId:()=>string):Caption[] {
+  if(!Number.isFinite(time) || time-caption.start<.05 || caption.end-time<.05) return [caption];
+  const words=caption.words ?? estimateWordTimings(caption);
+  let index=-1, distance=Infinity;
+  let boundary=0;
+  for(let next=1;next<words.length;next++){
+    const start=Math.max(words[next-1].end,caption.start+.05), end=Math.min(words[next].start,caption.end-.05);
+    const candidate=Math.max(start,Math.min(end,time));
+    if(start<=end && Math.abs(candidate-time)<distance){
+      index=next;distance=Math.abs(candidate-time);boundary=candidate;
+    }
+  }
+  if(index<1) return [caption];
+  const [left,right]=splitParts(caption,words,[index],createId);
+  return [{...left,end:boundary},{...right,start:boundary}];
+}
+export const language = z.object({
+  spoken: z.enum(['auto','Hindi','English','mixed Hindi-English']),
+  script: z.enum(['original','Devanagari','Roman Hindi']),
+});
+export const exportSettings = z.object({
+  resolution: z.enum(['original','720','1080']), quality: z.enum(['standard','high','maximum']),
+});
+export const queues = ['metadata','transcription','render','cleanup'] as const;
+export type QueueName = typeof queues[number];
+

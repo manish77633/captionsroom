@@ -1,0 +1,44 @@
+{
+  "assets": [
+    {
+      "id": "munnar-caption-demo",
+      "path": "/caption-example.mp4",
+      "poster": "/munnar-creator.jpg",
+      "aspect": "9:16",
+      "alt": "Creator video preview with animated Hindi, English, and Hinglish subtitles",
+      "status": "available"
+    },
+    {
+      "id": "editorial-caption-demo",
+      "path": null,
+      "poster": null,
+      "aspect": "9:16",
+      "alt": "Placeholder for an editorial caption template demo",
+      "status": "placeholder"
+    },
+    {
+      "id": "kinetic-caption-demo",
+      "path": null,
+      "poster": null,
+      "aspect": "9:16",
+      "alt": "Placeholder for a kinetic word caption demo",
+      "status": "placeholder"
+    },
+    {
+      "id": "podcast-caption-demo",
+      "path": null,
+      "poster": null,
+      "aspect": "9:16",
+      "alt": "Placeholder for a podcast caption demo",
+      "status": "placeholder"
+    },
+    {
+      "id": "shorts-caption-demo",
+      "path": null,
+      "poster": null,
+      "aspect": "9:16",
+      "alt": "Placeholder for a Shorts caption demo",
+      "status": "placeholder"
+    }
+  ]
+}

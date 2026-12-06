@@ -1,0 +1,33 @@
+{
+  "name": "captionroom",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend",
+    "worker",
+    "shared"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k \"npm run dev -w frontend\" \"npm run dev -w backend\" \"npm run dev -w worker\"",
+    "dev:preview": "concurrently -k \"npm run dev -w frontend -- --hostname 127.0.0.1\" \"npm run preview:render\"",
+    "preview:render": "tsx --env-file-if-exists=.env.preview backend/src/local-render.ts",
+    "build": "npm run build -w frontend",
+    "check": "tsc --noEmit && tsc --noEmit -p frontend",
+    "test": "vitest run",
+    "lint": "eslint frontend/app backend/src worker/src shared"
+  },
+  "devDependencies": {
+    "concurrently": "^9",
+    "typescript": "^5.9",
+    "tsx": "^4",
+    "vitest": "^4",
+    "supertest": "^7",
+    "eslint": "^9",
+    "typescript-eslint": "^8",
+    "@types/supertest": "^6",
+    "@types/node": "^24"
+  }
+}

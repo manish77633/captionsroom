@@ -1,0 +1,9 @@
+{
+  "name": "@captionroom/shared",
+  "private": true,
+  "type": "module",
+  "scripts": {},
+  "dependencies": {
+    "zod": "^4"
+  }
+}

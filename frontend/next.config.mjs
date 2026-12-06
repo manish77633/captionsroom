@@ -1,0 +1,14 @@
+export default {
+  agentRules: false,
+  devIndicators: false,
+  ...(process.env.NODE_ENV === 'development' ? { experimental: { proxyClientMaxBodySize: 502*1024**2, proxyTimeout: 750_000 } } : {}),
+  distDir: process.env.CAPTIONROOM_NEXT_DIST || '.next',
+  async rewrites() {
+    return [
+      ...(process.env.NODE_ENV === 'development' ? [{
+        source: '/api/local-preview/:path*', destination: `http://127.0.0.1:${process.env.LOCAL_PREVIEW_PORT || 5001}/api/local-preview/:path*`,
+      }] : []),
+      { source: "/api/:path*", destination: `${process.env.API_ORIGIN || "http://localhost:5000"}/api/:path*` },
+    ];
+  },
+};
