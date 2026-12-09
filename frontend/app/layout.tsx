@@ -9,7 +9,12 @@ import './workspace-design.css';
 import { Providers } from './providers';
 export const metadata:Metadata={title:'Captionroom — Subtitle Studio',description:'Generate, edit and export professional subtitles.'};
 export default function Layout({children}:{children:React.ReactNode}) {
-  return <html lang="en" data-scroll-behavior="smooth"><body><Providers>{children}</Providers></body></html>;
+  return (
+    <html lang="en" data-scroll-behavior="smooth">
+      {/* Browser extensions can add attributes to the body before React hydrates. */}
+      <body suppressHydrationWarning><Providers>{children}</Providers></body>
+    </html>
+  );
 }
 
 

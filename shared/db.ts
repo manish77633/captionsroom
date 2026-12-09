@@ -40,7 +40,7 @@ const project = new Schema({
   uploadMultipartId:String, uploadToken:String,
   preview:String, thumbnail:String, bytes:Number, previewBytes:Number, thumbnailBytes:Number, duration:Number, width:Number, height:Number,
   fps:Number, audio:Boolean, videoCodec:String, audioCodec:String, format:String,
-  revision:{type:Number,default:0}, editor:{type:Schema.Types.Mixed,required:true},
+  revision:{type:Number,default:0}, editor:{type:Schema.Types.Mixed,required:true}, localMediaKey:String,
   transcript:Schema.Types.Mixed, preparedBy:String, transcribedBy:String, deleted:{type:Boolean,default:false},
   cleanupPending:Boolean, cleanupCheckedAt:Date,
 },{timestamps:true});
@@ -52,6 +52,7 @@ const job = new Schema({
   owner:{type:id,ref:'User',required:true,index:true}, project:{type:id,ref:'Project',required:true,index:true},
   kind:{type:String,required:true}, status:{type:String,default:'queued'}, progress:{type:Number,default:0},
   active:{type:Boolean,default:true}, snapshot:Schema.Types.Mixed, error:String, result:String, bytes:Number,
+  localExportName:String,
   usage:Schema.Types.Mixed, apiCalls:Number, apiTokens:Number, generationSeconds:Number,
   retryOf:id, adminChange,
   reconciliations:{type:Number,default:0}, maintenanceCheckedAt:Date,

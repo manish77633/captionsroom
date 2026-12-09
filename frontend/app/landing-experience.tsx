@@ -24,6 +24,8 @@ import { SplitText } from 'gsap/SplitText';
 import { AnimatePresence, motion } from 'motion/react';
 
 import { Brand } from './brand';
+import { useQuery } from '@tanstack/react-query';
+import { api } from './api';
 
 import { landingContent } from './content';
 
@@ -170,6 +172,10 @@ const formatClock = (value: number) => '00:' + String(Math.floor(value)).padStar
 
 
 export function LandingExperience() {
+  const account=useQuery({queryKey:['landing-account'],queryFn:()=>api<{role:string}>('/account'),retry:false,refetchOnMount:'always'});
+  const dashboard=account.data?.role==='admin'?'/admin':'/dashboard';
+  const primaryHref=account.data?dashboard:'/signup';
+  const primaryLabel=account.data?'Dashboard':landingContent.primaryCta;
 
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -623,9 +629,9 @@ export function LandingExperience() {
 
             </button>
 
-            <Link href="/login" className="cr-nav-login">Log in</Link>
+            {!account.isPending && !account.data && <Link href="/login" className="cr-nav-login">Log in</Link>}
 
-            <Link href="/signup" className="cr-cta-primary">{landingContent.primaryCta}</Link>
+            <Link href={primaryHref} className="cr-cta-primary">{primaryLabel}</Link>
 
           </div>
 
@@ -1222,9 +1228,9 @@ export function LandingExperience() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
 
-            <Link href="/signup" className="cr-cta-primary">
+            <Link href={primaryHref} className="cr-cta-primary">
 
-              Get started
+              {account.data?'Dashboard':'Get started'}
 
               <ArrowUpRightIcon width={17} height={17} />
 
@@ -1306,9 +1312,10 @@ export function LandingExperience() {
 
               <ul>
 
-                <li><Link href="/login">Log in</Link></li>
-
-                <li><Link href="/signup">Create account</Link></li>
+                {account.data?<li><Link href={dashboard}>Dashboard</Link></li>:!account.isPending&&<>
+                  <li><Link href="/login">Log in</Link></li>
+                  <li><Link href="/signup">Create account</Link></li>
+                </>}
 
                 <li><Link href="/studio">Projects</Link></li>
                 <li><Link href="/workbench">Local workspace</Link></li>

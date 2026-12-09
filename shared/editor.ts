@@ -16,7 +16,7 @@ export const captionTransitions={
   none:'None',fade:'Fade',zoom:'Zoom',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
 } as const;
 const color = z.string().regex(/^#[\da-f]{6}$/i);
-export const styleSchema = z.object({
+const styleFields = z.object({
   templateId: z.enum(templateIds).nullable().optional(),
   font: z.enum(fonts), size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
@@ -52,6 +52,9 @@ export const styleSchema = z.object({
   transitionHold: z.enum(['none','pulse']).optional(),
   transitionDuration: z.number().min(.05).max(1).optional(),
   effectControls: z.array(z.enum(['shadow','glow','depth','outline','backgroundOpacity'])).max(5).optional(),
+});
+export const styleSchema = styleFields.extend({
+  motionOverrides:z.array(styleFields.omit({templateId:true}).keyof()).max(64).optional(),
 });
 export type Style = z.infer<typeof styleSchema>;
 export function captionFontFaces(font:Style['font']):readonly (keyof typeof fontFaces)[]{

@@ -1,5 +1,38 @@
 # Progress
 
+## Account persistence and deployment preflight (2026-12-09)
+
+- The local account editor saves its caption snapshot and video fingerprint to MongoDB. Existing browser captions can initialize a project without a server snapshot. The source video stays in browser storage and can be reselected on another browser to recover its server-saved captions.
+- Signed-in local exports are rendered by FFmpeg, stored on the account server's local disk, and recorded in MongoDB. Studio and account activity show these exports and permit owner-only download. Older exports held by IndexedDB remain in Studio under Browser copies.
+- Verified against the running local services using an isolated test account. A new sign-in recovered saved caption text and an identical MP4 from account history. Anonymous download returned HTTP 401.
+- Confirmed the Linux Compose includes frontend, API, worker, Redis, and Caddy. The current root environment still needs a production hostname and HTTPS origin, private R2 bucket credentials, and the configured production transcription provider key. Live deployment requires a VPS and DNS access.
+
+## Editable motion templates and editor profiles (2026-12-09)
+
+- The editor lets users change caption wording from both Text and Templates. Explicit motion-template font, color, size, and position changes survive template rendering and ASS export. Source videos with embedded text still need a separate editable caption track.
+- The dashboard logo links to the landing page. Signed-in editors have an account menu with profile, dashboard, settings, and logout. The avatar uses the Google account picture when available and falls back to initials.
+- Browser checks covered dashboard navigation, motion caption wording and color changes, and the profile menu with a simulated Google image response. All 104 Vitest tests passed with FFmpeg enabled.
+
+## OAuth credentials and logout (2026-12-09)
+
+- Replaced the mismatched backend Google OAuth pair with the matching local preview pair. The live Google token endpoint accepted the client credentials and rejected a deliberately invalid authorization code. Completing consent and exchanging a real code still requires a Google account session.
+- Google client credential rejection now has its own sign-in message. Browser checks verified that administrator and demo logout both reach the anonymous landing page.
+
+## Navigation, Google sign-in and caption editing (2026-12-09)
+
+- The administrator logo opens the landing page. The landing page uses the active tab session to show the appropriate dashboard and hide sign-in and signup links.
+- The account preview server loads Google OAuth configuration from the backend environment. The local Google button hands off to the registered localhost callback when the page was opened at 127.0.0.1. Verified Google's sign-in page and the callback URL. Completing Google consent requires a Google account session.
+- Motion templates and caption presets use video preview cards. Browser checks verified muted playback with a caption overlay on hover and video removal after leaving the card.
+- Preview drag now snaps caption centers and edges to alignment guides. The editor saves the snapped coordinates for export. Hold Alt to move freely. Verified both center guides and their cleanup after dropping a caption.
+
+## Local account credentials (2026-12-09)
+
+- Account preview now loads both administrator and optional demo credentials from `backend/.env.account-preview` at startup. Verified administrator sign-in through `localhost:3000` and demo sign-in through `127.0.0.1:3000` with their expected roles.
+
+## Preview hydration (2026-12-09)
+
+- Scoped hydration warning suppression to the root body. Edge loaded the editor without a hydration warning when the HTML response contained the browser-injected `cz-shortcut-listen` attribute.
+
 ## Account preview generation accounting (2026-12-08)
 
 - Signed-in account preview transcription now goes through the owner-scoped API. The renderer measures clip duration with FFprobe, checks the remaining allowance before provider use, and the account API records a successful result in the same transcription ledger read by the user dashboard, activity history and admin views. The free allowance remains 30 minutes.

@@ -6,10 +6,10 @@ import {useQuery} from '@tanstack/react-query';
 import {ChevronLeft,ChevronRight} from 'lucide-react';
 import Link from 'next/link';
 import {useState} from 'react';
-import {api,message} from '../api';
+import {api,message,openAccountDownload} from '../api';
 import './history.css';
 
-type Row={id:string;createdAt:string;status:string;progress?:number;error?:string;
+type Row={id:string;createdAt:string;status:string;progress?:number;error?:string;downloadable?:boolean;
   project?:{id:string;name:string;deleted?:boolean};quota?:{seconds:number;state:'used'|'reserved'|'released'}};
 
 export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
@@ -18,6 +18,8 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
   const [kind,setKind]=useState<'transcription'|'render'>('transcription');
   const [status,setStatus]=useState('');
   const [page,setPage]=useState(1);
+  const [downloadError,setDownloadError]=useState('');
+  const canDownload=kind==='render' && !path.startsWith('/admin/');
   const query=useQuery({
     queryKey:[path.startsWith('/admin')?'admin':'account-activity',path,page,kind,status],
     queryFn:()=>api<{rows:Row[];more:boolean}>(path+'?'+new URLSearchParams({page:String(page),kind,...(status?{status}:{})})),
@@ -37,13 +39,14 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
         </select></label>
       </div>
     </div>
-    {localPreview&&<p>Preview generations on signed-in projects appear here. Browser-only exports stay in Studio.</p>}
+    {localPreview&&<p>Account generations and MP4 exports appear here. Older browser copies are available in Studio.</p>}
+    {downloadError&&<p role="alert">{downloadError}</p>}
     {query.error?<p role="alert">{message(query.error)} <button type="button" onClick={()=>void query.refetch()}>Retry</button></p>
       :!query.data?<p role="status">Loading activity…</p>
-      :!query.data.rows.length?<p>{status?'No activity matches this status.':kind==='transcription'?'No subtitle generations yet.':'No cloud MP4 exports yet.'}</p>
+      :!query.data.rows.length?<p>{status?'No activity matches this status.':kind==='transcription'?'No subtitle generations yet.':'No account MP4 exports yet.'}</p>
       :<div className="history-scroll"><table>
         <thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Submitted</th>
-          {kind==='transcription'&&<th scope="col">Generation minutes</th>}</tr></thead>
+          {kind==='transcription'&&<th scope="col">Generation minutes</th>}{canDownload&&<th scope="col">Download</th>}</tr></thead>
         <tbody>{query.data.rows.map(row=><tr key={row.id}>
           <td>{row.project?(projectLinks&&!row.project.deleted?<Link href={'/editor/'+row.project.id}>{row.project.name}</Link>:row.project.name):'Project unavailable'}
             {row.project?.deleted&&<small>Deleted project</small>}</td>
@@ -51,6 +54,9 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
             {row.error&&<small>{row.error}</small>}</td>
           <td>{new Date(row.createdAt).toLocaleString()}</td>
           {kind==='transcription'&&<td>{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
+          {canDownload&&<td>{row.downloadable&&<button type="button" onClick={()=>{
+            setDownloadError('');void openAccountDownload('/jobs/'+row.id+'/download').catch(error=>setDownloadError(message(error)));
+          }}>Download MP4</button>}</td>}
         </tr>)}</tbody>
       </table></div>}
     {(page>1||query.data?.more)&&<div className="history-pager">

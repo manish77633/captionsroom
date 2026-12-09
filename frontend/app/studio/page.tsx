@@ -19,7 +19,7 @@ import { VideoPreview } from './video-preview';
 
 type Project = {id:string; name:string; thumbnail?:string; playback?:string; bytes?:number; width?:number; height?:number; duration?:number; status:string; updatedAt:string};
 type ActiveProject={id:string;name:string;uploaded:boolean;uploading:boolean};
-type Export = {id:string; createdAt:string; bytes:number};
+type Export = {id:string; createdAt:string; bytes:number;localExportName?:string};
 const videoTypes: Record<string,string> = {mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
 
 export default function Studio() {
@@ -70,7 +70,7 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
     queryFn:() => api<{projects:Project[]; more:boolean; slotOccupied:boolean; activeProject?:ActiveProject|null}>('/projects?' + new URLSearchParams({search,sort,page:String(page)})),
     refetchInterval: data => data.state.data?.projects.some(project => project.status === 'Processing') ? 2500 : false,
   });
-  const exports = useQuery({queryKey:['exports'],queryFn:() => api<Export[]>('/exports'),enabled:history&&!local});
+  const exports = useQuery({queryKey:['exports'],queryFn:() => api<Export[]>('/exports'),enabled:history});
   const localExports=useQuery({queryKey:['local-export-history',previewOwner],queryFn:()=>listLocalExports(previewOwner!),enabled:Boolean(previewOwner)});
   const activeProject=projects.data?.activeProject;
   const localMedia=useQuery({queryKey:['studio','active-media',activeProject?.id],enabled:local&&Boolean(activeProject),
@@ -148,9 +148,19 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
     <section className="desk-recent">
       <header className="desk-section-head"><h2>{history ? 'Export history' : 'Recent Videos'}</h2>
         <button type="button" onClick={() => setHistory(!history)}>{history ? 'Back to projects' : 'Export history'}</button></header>
-      {(error || (history ? local ? localExports.error : exports.error : projects.error)) && <p role="alert">{error || message(history ? local ? localExports.error : exports.error : projects.error)}</p>}
-      {history && local ? <>
-        {localExports.isLoading ? <p role="status">Loading exports…</p> : !localExports.data?.length && <p>Finished exports from this browser appear here.</p>}
+      {(error || (history ? exports.error || localExports.error : projects.error)) && <p role="alert">{error || message(history ? exports.error || localExports.error : projects.error)}</p>}
+      {history ? <>
+        <div className="desk-panel desk-plan">
+          {exports.isPending ? <p role="status">Loading account exports…</p> : exports.data?.length ? exports.data.map(item => <div className="desk-section-head" key={item.id}>
+            <p>{item.localExportName && <>{item.localExportName} · </>}{new Date(item.createdAt).toLocaleString()} · {(item.bytes/1048576).toFixed(1)} MB</p>
+            <button type="button" disabled={busy} onClick={() => void action(() => openAccountDownload('/jobs/'+item.id+'/download'))}>
+              <Download size={16}/> Download MP4
+            </button>
+          </div>) : exports.isSuccess && <p>No account exports yet.</p>}
+        </div>
+        {local && <>
+        <h3>Browser copies</h3>
+        {localExports.isLoading ? <p role="status">Loading browser copies…</p> : !localExports.data?.length && <p>No older exports in this browser.</p>}
         {previewOwner && <div className="desk-actions">
           <input ref={exportPicker} type="file" accept=".mp4,video/mp4" hidden onChange={event=>{
             const file=event.currentTarget.files?.[0];
@@ -167,14 +177,8 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
           <button type="button" disabled={busy} onClick={()=>exportPicker.current?.click()}><Plus size={16}/> Add downloaded MP4</button>
         </div>}
         <div className="desk-video-grid">{localExports.data?.map(item=><LocalVideo key={item.id} item={item}/>)}</div>
-      </> : history ? <div className="desk-panel desk-plan">
-        {exports.isPending ? <p role="status">Loading exports…</p> : exports.data?.length ? exports.data.map(item => <div className="desk-section-head" key={item.id}>
-          <p>{new Date(item.createdAt).toLocaleString()} · {(item.bytes/1048576).toFixed(1)} MB</p>
-          <button type="button" disabled={busy} onClick={() => void action(async () => {
-            await openAccountDownload('/jobs/'+item.id+'/download');
-          })}><Download size={16} /> Download MP4</button>
-        </div>) : exports.isSuccess && <p>Finished exports appear here.</p>}
-      </div> : <>
+        </>}
+      </> : <>
         <div className="desk-section-head desk-project-filters">
           <SearchField label="Search projects" value={search} onChange={value => {setSearch(value);setPage(1);}} />
           <select aria-label="Sort projects" value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}>

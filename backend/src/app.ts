@@ -1,4 +1,8 @@
-import {Readable} from 'node:stream';
+import {Readable, Transform} from 'node:stream';
+import {createWriteStream} from 'node:fs';
+import {mkdir,rm,stat} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {pipeline} from 'node:stream/promises';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -27,6 +31,8 @@ import { addProcessingJob, scheduleProjectCleanup, startMaintenance, type JobQue
 import { billingEnv, createBilling } from './billing.js';
 import { AuditEvent } from './audit-event.js';
 import { safeReturnPath } from '../../shared/auth-destination.js';
+const localMediaKeySchema=z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/);
+const localExportDirectory=resolve('storage/account-preview/exports');
 
 export const envSchema = storageEnv.extend({
   FRONTEND_URL:z.url(), JWT_ACCESS_SECRET:z.string().min(32), JWT_REFRESH_SECRET:z.string().min(32),
@@ -138,7 +144,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,transcript:project.transcript,
     duration:project.duration,width:project.width,height:project.height,audio:project.audio,
     uploaded:Boolean(project.source), video:project.preview ? await signMedia(project.preview) : null,
-    ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner)} : {}),
+    ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
   });
   async function withQuota<T>(res:Response,operation:()=>Promise<T>,user=owner(res),leaseMs=120_000) {
     const token=randomUUID();
@@ -295,10 +301,13 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const slow = rateLimit({windowMs:15*60000,limit:30,message:{error:'Too many authentication attempts'}});
   const googleEnabled=Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
   const googleMock=mockMode&&!googleEnabled;
-  const googleRedirect=origin+'/api/auth/google/callback';
+  const googleOrigin=(value:unknown)=>typeof value==='string' && acceptedOrigins.has(value)?value:origin;
   const googleCookie={...cookie,path:'/api/auth/google/callback'};
   const destination=(target:unknown,role:string)=>safeReturnPath(target,role) ?? (role==='admin'?'/admin':'/dashboard');
-  routes.get('/auth/options',(_req,res)=>res.json({google:googleEnabled,...(googleMock?{googleMock:true}:{})}));
+  routes.get('/auth/options',(_req,res)=>res.json({
+    google:googleEnabled,...(googleEnabled && accountPreview?{googleOrigin:origin}:{}),
+    ...(googleMock?{googleMock:true}:{}),
+  }));
   routes.get('/auth/google',slow,(_req,res)=>{
     if(!googleEnabled) return fail(503,'Google sign-in is unavailable');
     const nonce=randomBytes(32).toString('base64url');
@@ -307,7 +316,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const verifier=randomBytes(32).toString('base64url');
     const proof=scope ? 'cr_google_'+nonce : 'cr_google';
     const returnTo=safeReturnPath(_req.query.returnTo);
-    res.cookie(proof,state+':'+verifier+':'+encodeURIComponent(returnTo??''),{...googleCookie,maxAge:600_000});
+    const oauthOrigin=googleOrigin(_req.query.origin);
+    const googleRedirect=oauthOrigin+'/api/auth/google/callback';
+    res.cookie(proof,[state,verifier,encodeURIComponent(returnTo??''),encodeURIComponent(oauthOrigin)].join(':'),{...googleCookie,maxAge:600_000});
     const query=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID!,redirect_uri:googleRedirect,
       response_type:'code',scope:'openid email profile',state,
       code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'});
@@ -317,16 +328,21 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const presented=typeof req.query.state==='string'?req.query.state:'';
     const scoped=/^([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(presented);
     const proof=scoped?'cr_google_'+scoped[2]:'cr_google';
-    const [state,verifier,returnTo='']=String(req.cookies[proof] ?? '').split(':');
+    const [state,verifier,returnTo='',storedOrigin='']=String(req.cookies[proof] ?? '').split(':');
+    const oauthOrigin=googleOrigin([...acceptedOrigins].find(allowed=>encodeURIComponent(allowed)===storedOrigin));
+    const googleRedirect=oauthOrigin+'/api/auth/google/callback';
     res.clearCookie(proof,googleCookie);
-    const unsuccessful=(reason:string)=>res.redirect(origin+'/login?google='+reason);
+    const unsuccessful=(reason:string)=>res.redirect(oauthOrigin+'/login?google='+reason);
     if(!googleEnabled || !state || !verifier || presented!==state || typeof req.query.code!=='string')
       return unsuccessful('failed');
     try {
       const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',signal:AbortSignal.timeout(8000),
         body:new URLSearchParams({code:req.query.code,client_id:env.GOOGLE_CLIENT_ID!,client_secret:env.GOOGLE_CLIENT_SECRET!,
           redirect_uri:googleRedirect,grant_type:'authorization_code',code_verifier:verifier})});
-      if(!tokenResponse.ok) return unsuccessful('failed');
+      if(!tokenResponse.ok) {
+        const result=await tokenResponse.json().catch(()=>null) as {error?:string}|null;
+        return unsuccessful(result?.error==='invalid_client'?'configuration':'failed');
+      }
       const token=z.object({access_token:z.string().min(1)}).parse(await tokenResponse.json());
       const profileResponse=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{signal:AbortSignal.timeout(8000),
         headers:{Authorization:'Bearer '+token.access_token}});
@@ -352,7 +368,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         res.locals.authPath='/api/tab/'+scoped[1];
       }
       await issue(res,String(user._id),user.sessionVersion);
-      return res.redirect(origin+destination(decodeURIComponent(returnTo),user.role));
+      return res.redirect(oauthOrigin+destination(decodeURIComponent(returnTo),user.role));
     } catch {
       log.warn('Google sign-in could not be completed');
       return unsuccessful('failed');
@@ -434,7 +450,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   });
   routes.use(auth);
   if(accountPreview) routes.use((req,_res,next)=>{
-    if(/^\/projects\/[^/]+\/(upload|transcribe|exports)(\/|$)|^\/jobs\/[^/]+\/(cancel|download)(\/|$)/.test(req.path))
+    if(/^\/projects\/[^/]+\/(upload|transcribe|exports)(\/|$)|^\/jobs\/[^/]+\/cancel(\/|$)/.test(req.path))
       return fail(503,'Cloud video processing is unavailable in the local account preview');
     next();
   });
@@ -469,7 +485,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   async function accountActivity(target:string, query:unknown) {
     const {page,kind,status}=activityQuery.parse(query);
     const jobs=await Processing.find({owner:target,kind,...(status?{status}:{})})
-      .select('project kind status progress error createdAt generationSeconds apiCalls active')
+      .select('project kind status progress error createdAt generationSeconds apiCalls active localExportName result')
       .sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(26).lean();
     const projectIds=jobs.map(job=>job.project).filter(Boolean);
     const projects=await Project.find({owner:target,_id:{$in:projectIds}}).select('name deleted').lean();
@@ -479,7 +495,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const quota=job.kind==='transcription' && typeof job.generationSeconds==='number'?
         {seconds:job.generationSeconds,state:(job.apiCalls??0)>0?'used':job.active?'reserved':'released'}:undefined;
       return {id:String(job._id),project:project?{id:String(project._id),name:project.name,deleted:project.deleted}:undefined,
-        status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota};
+        status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota,
+        downloadable:job.kind==='render' && job.status==='completed' && Boolean(job.localExportName || job.result)};
     })};
   }
   routes.get('/account/activity',async(req,res)=>res.json(await accountActivity(owner(res),req.query)));
@@ -563,6 +580,19 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if (editor.captions.some(c=>c.end>(p.duration||0))) return fail(400,'Captions must fit within the video');
     const result=await Project.updateOne({_id:p._id,revision,deleted:false},{$set:{editor},$inc:{revision:1}});
     if(!result.modifiedCount) return fail(409,'Project changed. Reload before editing again.');
+    res.json({revision:revision+1});
+  });
+  if(accountPreview) routes.put('/projects/:id/local-editor',async(req,res)=>{
+    const p=await findProject(req,res);
+    const {revision,editor,mediaKey,duration}=z.object({
+      revision:z.number().int().nonnegative(),editor:editorSchema,mediaKey:localMediaKeySchema,
+      duration:z.number().positive().max(900),
+    }).parse(req.body);
+    if(!mediaKey.startsWith(String(p._id)+':') || editor.captions.some(cue=>cue.end>duration))
+      return fail(400,'Caption timing or video identity is invalid');
+    const updated=await Project.updateOne({_id:p._id,owner:p.owner,revision,deleted:false},
+      {$set:{editor,localMediaKey:mediaKey},$inc:{revision:1}});
+    if(!updated.modifiedCount) return fail(409,'This project was changed in another tab. Reload before saving.');
     res.json({revision:revision+1});
   });
   routes.post('/projects/:id/upload',async(req,res)=>{
@@ -686,6 +716,58 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
     res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration}));
   });
+  if(accountPreview) routes.post('/projects/:id/local-exports',async(req,res)=>{
+    const project=await findProject(req,res);
+    const contentType=req.get('Content-Type');
+    if(!contentType || !req.is('multipart/form-data')) return fail(415,'Send video and render settings as multipart form data');
+    const renderId=z.uuid().parse(req.get('X-Render-Id'));
+    const ownerId=owner(res);
+    const filename=z.string().min(1).max(180).parse(req.query.name)
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_');
+    const jobId=new Types.ObjectId();
+    await mkdir(localExportDirectory,{recursive:true});
+    const path=join(localExportDirectory,jobId+'.mp4');
+    const abort=new AbortController();
+    const stop=()=>abort.abort();
+    res.once('close',stop);
+    let saved=false;
+    try{
+      const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
+      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(730_000)]);
+      const options:RequestInit & {duplex:'half'}={
+        method:'POST',duplex:'half',body:Readable.toWeb(req) as ReadableStream,
+        headers:{'Content-Type':contentType,'X-Render-Id':renderId,Origin:req.get('Origin')!},
+        signal,
+      };
+      const upstream=await fetch('http://127.0.0.1:'+port+'/api/local-preview/render',options)
+        .catch(()=>fail(503,'Local render service is unavailable'));
+      if(!upstream.ok || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/mp4')){
+        const failure=await upstream.json().catch(()=>null);
+        return fail(upstream.ok?502:upstream.status,typeof failure?.error==='string'?failure.error:'Local export failed');
+      }
+      let bytes=0;
+      const limit=new Transform({transform(chunk,_encoding,done){
+        bytes+=chunk.length;
+        if(bytes>1024**3) done(new HttpError(413,'The rendered video exceeds the local export limit'));
+        else done(null,chunk);
+      }});
+      await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream),limit,
+        createWriteStream(path,{flags:'wx'}),{signal});
+      if(!bytes) return fail(502,'The renderer returned an empty video');
+      await withQuota(res,async()=>{
+        if(!await Project.exists({_id:project._id,owner:ownerId,deleted:false})) return fail(404,'Project unavailable');
+        const {bytes:used,pendingBytes}=await usage(ownerId);
+        if(used+pendingBytes+bytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
+        await Processing.create({_id:jobId,project:project._id,owner:ownerId,kind:'render',status:'completed',
+          active:false,progress:100,bytes,localExportName:filename});
+      });
+      saved=true;
+      res.download(path,filename);
+    }finally{
+      res.off('close',stop);
+      if(!saved) await rm(path,{force:true}).catch(()=>log.warn('Could not clean up a temporary local export'));
+    }
+  });
   routes.get('/projects/:id/subtitles/:format',async(req,res)=>{
     const p=await findProject(req,res);
     if (!p.width || !p.height) return fail(409,'Video is still processing');
@@ -699,11 +781,17 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json(jobs.map(j=>({...j,id:String(j._id)})));
   });
   routes.get('/exports',async(_req,res)=>{
-    const jobs=await Processing.find({owner:owner(res),kind:'render',status:'completed'}).select('project createdAt bytes').sort({createdAt:-1}).limit(100).lean();
+    const jobs=await Processing.find({owner:owner(res),kind:'render',status:'completed'}).select('project createdAt bytes localExportName').sort({createdAt:-1}).limit(100).lean();
     res.json(jobs.map(j=>({...j,id:String(j._id)})));
   });
   routes.get('/jobs/:id/download',async(req,res)=>{
     const job=await Processing.findOne({_id:id(req.params.id),owner:owner(res),kind:'render',status:'completed'});
+    if(accountPreview && job?.localExportName){
+      const path=join(localExportDirectory,job._id+'.mp4');
+      if(!await stat(path).then(info=>info.isFile(),()=>false)) return fail(404,'Saved export file is unavailable');
+      return res.download(path,job.localExportName);
+    }
+    if(accountPreview) return fail(404,'Saved export file is unavailable');
     if(!job?.result) return fail(404,'Export is unavailable');
     res.redirect(await signMedia(job.result));
   });

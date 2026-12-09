@@ -7,8 +7,9 @@ import { Studio } from './studio';
 export function AccountEditor({id}: {id:string}) {
   return <Studio id={id} renderLocal={project => <div>
     <p className="hint" style={{padding:'8px 16px'}}>
-      <Link href="/studio">Back to projects</Link> · {project.name} · Videos and caption edits are saved in this browser.
+      <Link href="/studio">Back to projects</Link> · {project.name} · Caption edits and exports save to your account. The source video stays in this browser.
     </p>
-    <PreviewWorkspace key={project.id} scope={project.id} exportOwner={project.previewOwner} />
+    <PreviewWorkspace key={project.id} scope={project.id}
+      snapshot={{revision:project.revision,editor:project.editor,mediaKey:project.localMediaKey}} />
   </div>} />;
 }

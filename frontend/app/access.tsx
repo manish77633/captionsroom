@@ -25,16 +25,26 @@ export function AccessForm({mode,token}:{mode:keyof typeof forms;token:string}){
   const [showPassword,setShowPassword]=useState(false);
   useEffect(()=>{
     if(mode!=='login' && mode!=='signup') return;
-    const result=new URLSearchParams(window.location.search).get('google');
+    const params=new URLSearchParams(window.location.search);
+    const result=params.get('google');
     if(result) setGoogleError(result==='existing-account'
       ?'This email already has an account. Sign in with its existing method.'
+      :result==='configuration'?'Google sign-in is unavailable because the server credentials were rejected.'
       :'Google sign-in could not be completed. Try again.');
     const controller=new AbortController();
     void fetch('/api/auth/options',{signal:controller.signal}).then(async response=>{
-      if(response.ok && (await response.json()).google===true) {
-        const url=await tabApiUrl('/auth/google');
-        if(!controller.signal.aborted) setGoogle(url);
+      if(!response.ok) return;
+      const options:{google?:boolean;googleOrigin?:string}=await response.json();
+      if(!options.google || controller.signal.aborted) return;
+      const currentOrigin=window.location.origin;
+      if(options.googleOrigin && options.googleOrigin!==currentOrigin){
+        setGoogle(new URL('/'+mode+'?continue=google',options.googleOrigin).href);
+        return;
       }
+      const url=(await tabApiUrl('/auth/google'))+'?'+new URLSearchParams({origin:currentOrigin});
+      if(controller.signal.aborted) return;
+      if(params.get('continue')==='google' && !result) window.location.replace(url);
+      else setGoogle(url);
     }).catch(()=>{});
     return ()=>controller.abort();
   },[mode]);

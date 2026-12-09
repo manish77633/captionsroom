@@ -44,7 +44,7 @@ function AdminConsole() {
     setError('');setSigningOut(true);
     try {
       await api('/auth/logout','POST');
-      await client.cancelQueries();client.clear();router.replace('/login');
+      await client.cancelQueries();client.clear();router.replace('/');
     } catch(problem) { setError(message(problem));setSigningOut(false); }
   }
   if(!allowed) {

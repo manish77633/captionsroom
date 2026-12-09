@@ -4,6 +4,7 @@ import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import type {Caption,Style} from '../../../shared/editor';
 import {templateCatalog,type CaptionTemplateId} from '../../../shared/templates';
 import {CaptionOverlay} from './caption-tools';
+import {demoEditor,demoMedia} from '../preview/demo';
 import './template-gallery.css';
 
 type Props={video:string|null;caption?:Caption;style:Style;active?:CaptionTemplateId|null;onSelect:(id:CaptionTemplateId|null)=>void};
@@ -27,31 +28,47 @@ export function TemplateGallery({video,caption,style,active,onSelect}:Props){
       {templateCatalog.map(spec=><button key={spec.id} type="button" aria-pressed={active===spec.id}
         onFocus={()=>setHover(spec.id)} onBlur={()=>setHover(undefined)}
         onPointerEnter={()=>setHover(spec.id)} onPointerLeave={()=>setHover(undefined)} onClick={()=>onSelect(spec.id)}>
-        <TemplateSample active={hover===spec.id} src={video} caption={caption} style={{...style,templateId:spec.id}}/>
+        <TemplateSample active={hover===spec.id} src={video} caption={caption}
+          style={{...style,templateId:spec.id,motionOverrides:active===spec.id?style.motionOverrides:[]}}/>
         <span>{spec.name}</span>
       </button>)}
     </div>
   </section>;
 }
 
-function TemplateSample({src,caption,style,active}:{src:string|null;caption?:Caption;style:Style;active:boolean}){
-  const video=useRef<HTMLVideoElement>(null);
-  const time=caption?.words?.[0]?.start ?? caption?.start ?? 0;
+export function TemplateSample({src,caption,style,active}:{src:string|null;caption?:Caption;style:Style;active:boolean}){
+  const sample=useRef<HTMLSpanElement>(null);
+  const [size,setSize]=useState({width:140,height:190});
+  const cue=src && caption?caption:demoEditor.captions[0];
+  const source=src && caption?src:demoMedia.video;
+  const time=cue.words?.[0]?.start ?? cue.start;
   const [clock,setClock]=useState(time);
   useEffect(()=>{
-    const player=video.current;
-    if(!player||!active||window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    void player.play().catch(()=>{});
-    return ()=>player.pause();
-  },[active,src]);
-  return <span className="live-template-sample" aria-hidden="true">
-    {active&&src&&<video ref={video} src={src} muted playsInline preload="metadata"
-      onLoadedMetadata={event=>{event.currentTarget.currentTime=time;}}
+    const element=sample.current;
+    if(!element) return;
+    const observer=new ResizeObserver(([entry])=>setSize({width:entry.contentRect.width,height:entry.contentRect.height}));
+    observer.observe(element);
+    return ()=>observer.disconnect();
+  },[]);
+  return <span ref={sample} className="live-template-sample" aria-hidden="true">
+    {active&&<video key={source+':'+time} src={source} muted playsInline preload="auto"
+      onLoadedMetadata={event=>{
+        const player=event.currentTarget;
+        player.currentTime=Math.min(time,Math.max(0,player.duration-.05));
+        setClock(player.currentTime);
+        if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches) void player.play().catch(()=>{});
+      }}
+      onEnded={event=>{
+        const player=event.currentTarget;
+        player.currentTime=time;
+        if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches) void player.play().catch(()=>{});
+      }}
       onTimeUpdate={event=>{
         const player=event.currentTarget;
-        if(caption&&player.currentTime>=caption.end) player.currentTime=time;
+        if(player.currentTime>=cue.end) player.currentTime=time;
         setClock(player.currentTime);
       }}/>}
-    {caption&&<CaptionOverlay caption={caption} style={style} timecode={active?Math.max(time,clock):time} width={140} height={76}/>}
+    <CaptionOverlay caption={{...cue,style:undefined}} style={{...style,x:.5,y:.76,alignment:'center',size:Math.max(style.size,7)}}
+      timecode={active?Math.min(cue.end-.001,Math.max(time,clock)):time} width={size.width} height={size.height}/>
   </span>;
 }

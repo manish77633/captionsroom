@@ -7,7 +7,8 @@ import { ApiError,accountRequest,api,hasSeenAccount,message } from '../api';
 import { notifyGenerationUsage } from '../generation-notify';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
 import type { Editor } from '../../../shared/editor';
-import { loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalExport, saveLocalProjectEdit, savePreviewVideo, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
+import { loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalProjectEdit, savePreviewVideo, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
+import {tabApiUrl} from '../tab-session';
 import { demoMedia } from './demo';
 import { readVideoMetadata } from './video-metadata';
 
@@ -20,7 +21,7 @@ async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
   return await response.blob();
 }
 
-function requestExport(data:FormData,report:(progress:PreviewExportProgress)=>void,signal:AbortSignal):Promise<Blob>{
+function requestExport(url:string,data:FormData,report:(progress:PreviewExportProgress)=>void,signal:AbortSignal):Promise<Blob>{
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     const id=crypto.randomUUID(), request=new XMLHttpRequest();
@@ -40,7 +41,7 @@ function requestExport(data:FormData,report:(progress:PreviewExportProgress)=>vo
       finally {polling=false;}
     };
     const transferPercent=(event:ProgressEvent)=>event.lengthComputable?Math.floor(event.loaded/event.total*100):undefined;
-    request.open('POST','/api/local-preview/render');
+    request.open('POST',url);
     request.setRequestHeader('X-Render-Id',id);
     request.responseType='blob';
     request.upload.onprogress=event=>report({stage:'uploading',percent:transferPercent(event)});
@@ -69,7 +70,8 @@ function requestExport(data:FormData,report:(progress:PreviewExportProgress)=>vo
   });
 }
 
-export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner?:string}){
+type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
+export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:AccountSnapshot}){
   const client=useQueryClient();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
   const [showSample,setShowSample]=useState(!scope);
@@ -81,6 +83,25 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
   const fileInput=useRef<HTMLInputElement>(null);
   const saveCurrent=useRef<(()=>Promise<void>)|null>(null);
   const opening=useRef(false);
+  const serverSnapshot=useRef(snapshot);
+  const saveAccountEditor=useCallback(async(editor:Editor,mediaKey:string,duration:number)=>{
+    const current=serverSnapshot.current;
+    if(!scope || !current) return;
+    const {revision}=await api<{revision:number}>('/projects/'+scope+'/local-editor','PUT',{
+      editor,mediaKey,duration,revision:current.revision,
+    });
+    serverSnapshot.current={editor,mediaKey,revision};
+  },[scope]);
+  const restoreEditor=useCallback(async(mediaKey:string,duration:number)=>{
+    const current=serverSnapshot.current;
+    const local=await loadSavedCaptions(mediaKey,duration);
+    if(current?.mediaKey===mediaKey && current.editor.captions.every(caption=>caption.end<=duration)) return current.editor;
+    if(current && !current.mediaKey && local){
+      try {await saveAccountEditor(local,mediaKey,duration);}
+      catch(error){setProblem(message(error));}
+    }
+    return local;
+  },[saveAccountEditor]);
   function selectVideo(saved:SavedPreviewVideo,editor:Editor|undefined,url:string){
     const {file,key,duration,width,height}=saved;
     setSelection({file,key,editor,media:{duration,width,height,id:crypto.randomUUID(),name:file.name,video:url}});
@@ -94,7 +115,7 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
         if(saved==='empty'){
           if(!cancelled) setShowSample(false);
         } else if(saved){
-          const editor=await loadSavedCaptions(saved.key,saved.duration);
+          const editor=await restoreEditor(saved.key,saved.duration);
           if(!cancelled) selectVideo(saved,editor,URL.createObjectURL(saved.file));
         }
       } catch {
@@ -102,7 +123,7 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
       } finally {if(!cancelled) setRestoring(false);}
     })();
     return ()=>{cancelled=true;};
-  },[scope]);
+  },[scope,restoreEditor]);
   useEffect(()=>{
     if(selection) return ()=>URL.revokeObjectURL(selection.media.video);
   },[selection]);
@@ -137,7 +158,7 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
       const fingerprint=await videoFingerprint(file);
       const key=scope ? scope+':'+fingerprint : fingerprint;
       await saveCurrent.current?.();
-      const editor=await loadSavedCaptions(key,info.duration);
+      const editor=await restoreEditor(key,info.duration);
       const saved={file,key,...info};
       await savePreviewVideo(saved,scope);
       if(scope) await saveLocalProjectEdit(scope);
@@ -159,13 +180,18 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
       const data=new FormData();
       data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
       data.set('settings',JSON.stringify({editor,...settings}));
-      const rendered=await requestExport(data,onProgress,signal);
-      signal.throwIfAborted();
       const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
-      let historyError=false;
-      if(exportOwner) {
-        try { await saveLocalExport(exportOwner,filename,rendered); }
-        catch { historyError=true; }
+      let target='/api/local-preview/render';
+      if(scope){
+        await api('/account');
+        target=(await tabApiUrl('/projects/'+scope+'/local-exports'))+'?'+new URLSearchParams({name:filename});
+      }
+      const rendered=await requestExport(target,data,onProgress,signal);
+      signal.throwIfAborted();
+      if(scope){
+        void client.invalidateQueries({queryKey:['exports']});
+        void client.invalidateQueries({queryKey:['account-activity']});
+        void client.invalidateQueries({queryKey:['admin']});
       }
       const url=URL.createObjectURL(rendered);
       const anchor=document.createElement('a');
@@ -175,7 +201,6 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
       anchor.click();
       anchor.remove();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
-      if(historyError) throw new Error('Your MP4 was downloaded. Browser storage could not save a copy to Export history.');
     } finally {setRendering(false);}
   };
 
@@ -286,7 +311,10 @@ export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner
         initialEditor={selection?.editor} saveRef={selection?saveCurrent:undefined}
         onSave={selection?.key ? async editor=>{
           await saveCaptions(selection.key!,editor);
-          if(scope) await saveLocalProjectEdit(scope);
+          if(scope){
+            await saveLocalProjectEdit(scope);
+            await saveAccountEditor(editor,selection.key!,selection.media.duration);
+          }
         } : undefined}/>}
   </div>;
 }

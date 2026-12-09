@@ -50,7 +50,7 @@ function ProfileForm({account}: {account:StudioAccount}) {
     finally {setBusy(false);}
   }
   return <form className="desk-profile" onSubmit={save}>
-    <header><Avatar name={account.name} /><div><h1>{account.name}</h1><p>{account.email} {account.googleAccount && <span className="desk-chip">via Google</span>}</p></div></header>
+    <header><Avatar name={account.name} picture={account.picture}/><div><h1>{account.name}</h1><p>{account.email} {account.googleAccount && <span className="desk-chip">via Google</span>}</p></div></header>
     <section className="desk-profile-row">
       <div><h2>Personal details</h2><p>Your name, phone number, and preferred language.</p></div>
       <div className="desk-panel desk-profile-fields">

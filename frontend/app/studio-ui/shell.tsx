@@ -4,10 +4,12 @@ import {formatGenerationMinutes as minutes} from './generation';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, AudioLines, ChevronDown, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, LogOut, Puzzle, Search, Shield, UserRound, Users } from 'lucide-react';
+import { ArrowUpRight, AudioLines, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, Puzzle, Search, Shield, Users } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
+import { AccountMenu } from './account-menu';
+export { Avatar } from './account-menu';
 import './studio.css';
 
 const links = [
@@ -21,11 +23,6 @@ const links = [
 ] as const;
 
 const megabytes = (bytes: number) => new Intl.NumberFormat(undefined, {maximumFractionDigits:1}).format(bytes / 1048576) + ' MB';
-
-export function Avatar({ name = '' }: { name?: string }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
-  return <span className="desk-avatar" aria-hidden="true">{initials || <UserRound size={16} />}</span>;
-}
 
 function AccountUsage({ account }: { account: StudioAccount }) {
   const { generation } = account;
@@ -50,7 +47,6 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
 }) {
   const path = usePathname();
   const content = useRef<HTMLElement>(null);
-  const accountMenu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!content.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const tween = gsap.fromTo(content.current, {y: 7, opacity: .85}, {y: 0, opacity: 1, duration: .22, clearProps: 'transform,opacity'});
@@ -58,7 +54,7 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
   }, [path]);
   return <div className="desk">
     <aside className="desk-rail">
-      <Link href={workspace?.href ?? "/studio"} className="desk-brand"><span aria-hidden="true"><AudioLines size={22}/></span> Captionroom</Link>
+      <Link href="/" className="desk-brand"><span aria-hidden="true"><AudioLines size={22}/></span> Captionroom</Link>
       {workspace ? workspace.navigation : <><nav aria-label="Studio">
         {links.map(([href, title, Icon]) => <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}><span className="desk-nav-icon"><Icon size={19} /></span>{title}</Link>)}
         {account?.role === 'admin' && <Link href="/admin" aria-current={path === '/admin' ? 'page' : undefined}><span className="desk-nav-icon"><Shield size={19} /></span>Administration</Link>}
@@ -70,20 +66,8 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
         <Link href={workspace?.href ?? "/studio"} className="desk-toolbar-label">{workspace?.label ?? "Caption workspace"}</Link>
         <div className="desk-toolbar-end">
           {workspace ? workspace.action : account && <Link href="/subscription?tab=web" className="desk-button desk-primary">Upgrade <ArrowUpRight size={15}/></Link>}
-          {account ? <details className="desk-menu" ref={accountMenu} onKeyDown={event => {
-            if (event.key === 'Escape' && accountMenu.current?.open) {
-              accountMenu.current.open = false;
-              accountMenu.current.querySelector('summary')?.focus();
-            }
-          }}>
-            <summary aria-label="Account menu"><Avatar name={account.name} /><ChevronDown size={16} /></summary>
-            <div className="desk-panel">
-              <div><strong>{account.name}</strong><p>{account.email}</p></div>
-              <Link href="/profile" onClick={() => { if (accountMenu.current) accountMenu.current.open = false; }}><UserRound size={17} /> Profile</Link>
-              {workspace && <Link href="/dashboard"><LayoutDashboard size={17}/> My dashboard</Link>}
-              <button type="button" disabled={signingOut} onClick={onLogout}><LogOut size={17} /> Log out</button>
-            </div>
-          </details> : <Link href="/login" className="desk-button"><LogIn size={17} /> Sign in</Link>}
+          {account ? <AccountMenu account={account} onLogout={onLogout} signingOut={signingOut}/>
+            : <Link href="/login" className="desk-button"><LogIn size={17} /> Sign in</Link>}
         </div>
       </header>
       <main className="desk-main" ref={content}>{children}</main>

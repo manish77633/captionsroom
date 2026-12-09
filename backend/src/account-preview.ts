@@ -15,13 +15,21 @@ const credentialsPath=resolve('backend/.env.account-preview');
 if(!existsSync(credentialsPath)) writeFileSync(credentialsPath,
   'ADMIN_EMAIL=admin@captionroom.example\nADMIN_PASSWORD='+randomBytes(18).toString('base64url')+'\n',{flag:'wx',mode:0o600});
 const credentials=parseEnv(readFileSync(credentialsPath,'utf8'));
-const {ADMIN_EMAIL:adminEmail,ADMIN_PASSWORD:adminPassword}=credentials;
+const adminEmail=credentials.ADMIN_EMAIL?.trim().toLowerCase();
+const demoEmail=credentials.DEMO_EMAIL?.trim().toLowerCase();
+const {ADMIN_PASSWORD:adminPassword,DEMO_PASSWORD:demoPassword}=credentials;
 if(!adminEmail || !adminPassword) throw new Error('The local account preview requires ADMIN_EMAIL and ADMIN_PASSWORD');
+if(Boolean(demoEmail)!==Boolean(demoPassword) || demoEmail===adminEmail)
+  throw new Error('Configure both demo credentials with an email distinct from the administrator');
+if([adminPassword,demoPassword].some(password=>password && Buffer.byteLength(password)>72))
+  throw new Error('Preview passwords must be at most 72 bytes');
 const env=envSchema.parse({
   NODE_ENV:'development',
   MONGODB_URI:mockMode?mockMongo:process.env.MONGODB_URI,
   FRONTEND_URL:process.env.ACCOUNT_PREVIEW_FRONTEND_URL ?? 'http://localhost:3000',
   PORT:process.env.ACCOUNT_PREVIEW_PORT,
+  GOOGLE_CLIENT_ID:process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET:process.env.GOOGLE_CLIENT_SECRET,
   REDIS_URL:'redis://127.0.0.1:6379',
   R2_ENDPOINT:'https://account-preview.example.invalid',
   R2_ACCESS_KEY_ID:'account-preview',
@@ -36,7 +44,15 @@ await User.updateOne({email:adminEmail},{$set:{
   name:'Preview Administrator', role:'admin', disabled:false, hash:await bcrypt.hash(adminPassword,12),
 }},{upsert:true});
 
-if(mockMode) await User.updateOne({email:'demo@example.com'},{$setOnInsert:{name:'Demo User',role:'user',disabled:false}},{upsert:true});
+if(demoEmail && demoPassword){
+  if(await User.exists({email:demoEmail,role:'admin'})) throw new Error('The demo email already belongs to an administrator');
+  await User.updateOne({email:demoEmail,role:'user'},{
+    $set:{disabled:false,hash:await bcrypt.hash(demoPassword,12)},
+    $setOnInsert:{name:'Demo User'},
+  },{upsert:true});
+} else if(mockMode) {
+  await User.updateOne({email:'demo@example.com'},{$setOnInsert:{name:'Demo User',role:'user',disabled:false}},{upsert:true});
+}
 const {app,close}=createApp(env,{accountPreview:true,mockMode});
 const server=app.listen(env.PORT,'127.0.0.1',()=>console.info('Account preview listening on http://127.0.0.1:'+env.PORT));
 for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(async()=>{

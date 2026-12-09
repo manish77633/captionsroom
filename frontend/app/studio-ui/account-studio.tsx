@@ -10,7 +10,7 @@ import { StudioShell } from './shell';
 export type StudioAccount = {
   accountPreview?: boolean;
   previewOwner?: string;
-  name: string; email: string; role: string; createdAt?:string; lastSeen?:string; googleAccount?: boolean;
+  name: string; email: string; role: string; picture?:string; createdAt?:string; lastSeen?:string; googleAccount?: boolean;
   maxUploadBytes: number; profile?: Record<string,string>; bytes: number; storageLimit: number; activeJobs: number; jobLimit: number;
   generation: { usedSeconds: number; reservedSeconds: number; limitSeconds: number; remainingSeconds: number; completed: number; resetsAt: string };
 };
@@ -33,7 +33,7 @@ export function AccountStudio({ children, admin = false, publicContent }: {
       await api('/auth/logout', 'POST');
       await client.cancelQueries();
       client.clear();
-      router.replace('/login');
+      router.replace('/');
     } catch (error) {
       setLogoutError(message(error));
     }

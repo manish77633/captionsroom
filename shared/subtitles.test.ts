@@ -18,6 +18,19 @@ const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world>
 const editor:Editor = {style:defaultStyle,captions:[caption]};
 
 describe('subtitle serialization', ()=>{
+  it('retains customized motion caption text and layout in the export',()=>{
+    const cue={id:'motion',start:0,end:2,text:'Updated caption'};
+    const project=editorSchema.parse({captions:[cue],style:{...defaultStyle,
+      templateId:'karaoke-sweep',x:.65,y:.75,color:'#123456',motionOverrides:['x','y','color']}});
+    const result=captionPresentation(project.style,cue,720,1280);
+    expect(result.style).toMatchObject({templateId:'karaoke-sweep',color:'#123456'});
+    expect([result.x,result.y]).toEqual([468,960]);
+    const ass=subtitleFile('ass',project,720,1280);
+    result.lines.forEach((line,index)=>{
+      const y=Math.round(result.y+(index-(result.lines.length-1)/2)*result.lineHeight);
+      expect(ass).toContain('{\\pos(468,'+y+')}'+line.map(word=>word.text).join(' '));
+    });
+  });
   it('rolls timestamp rounding across minutes', ()=>{
     expect(subtitleFile('srt',editor,1080,1920)).toContain('00:01:00,000 --> 00:01:01,250');
   });

@@ -152,7 +152,7 @@ body:has(.studio) {
 .studio .pane-title .caption-generate-toggle { white-space: nowrap; }
 .studio-pane-picker { display: none; }
 
-.studio .appnav { min-height: 2.7rem; padding: .32rem .65rem; }
+.studio .appnav { position:relative; z-index:9; min-height: 2.7rem; padding: .32rem .65rem; }
 .studio .appnav > .row:first-child { min-width: 0; }
 .studio .project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; }
 .studio .pane-title { min-height: 2.2rem; padding: .25rem .55rem; gap: .35rem; }

@@ -3,7 +3,12 @@ import { getTemplate } from './templates/index.ts';
 import { inkColor, inkPolygon, inkProgress, inkSize } from './caption-ink.ts';
 
 export function resolveCaptionStyle(style:Style,caption:Caption):Style {
-  return {...style,...caption.style};
+  const merged={...style,...caption.style};
+  if(caption.style?.templateId!==undefined && caption.style.templateId!==style.templateId)
+    merged.motionOverrides=caption.style.motionOverrides;
+  else if(caption.style?.motionOverrides)
+    merged.motionOverrides=[...new Set([...(style.motionOverrides??[]),...caption.style.motionOverrides])];
+  return merged;
 }
 
 /** Derive display-only groups from persisted words. Each word retains its original interval. */
@@ -96,6 +101,7 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     if(tag?.underline) style.underline=true;
     if(caption.groupingMode&&mode!=='single'&&singleWord(style)) style.appearance='phrase';
     if(!caption.words?.length&&singleWord(style)) style.appearance='phrase';
+    Object.assign(style,Object.fromEntries((stored.motionOverrides??[]).map(key=>[key,stored[key]])));
   }
   if(caption.translated){
     if(wordReveal(style) || singleWord(style) || wordPill(style)) style.appearance='phrase';

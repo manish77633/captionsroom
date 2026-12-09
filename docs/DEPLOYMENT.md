@@ -8,6 +8,16 @@ Hostinger hPanel provides MySQL. The API and worker currently use MongoDB throug
 
 ## Single Linux VPS
 
+### Before provisioning
+
+- Use a Linux VPS with Docker Engine and Compose. Hostinger offers an Ubuntu 24.04 Docker image. Start with one FFmpeg render and one transcription job at a time, then measure CPU, memory and disk usage before increasing concurrency. [Hostinger Docker VPS template](https://www.hostinger.com/support/8306612-how-to-use-the-docker-vps-template-at-hostinger/)
+- Choose a domain or subdomain and point its DNS A record at the VPS public IPv4 address. Keep SSH available and allow inbound TCP 80 and 443 for Caddy. Leave Redis, the frontend and the API on the Compose network.
+- Use a MongoDB Atlas database user scoped to an explicitly named production database. Authorize the VPS IPv4 address in Atlas and configure `MONGODB_URI` in the deployment environment. The local account preview uses a separate database and browser media storage. Plan any intentional transfer of test users, captions or videos before going live. [Atlas connection guide](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/)
+- Create a private Cloudflare R2 bucket and issue an Object Read & Write token scoped to the bucket. Set `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Apply the example CORS policy with the exact HTTPS frontend origin and expose `ETag`. [R2 setup](https://developers.cloudflare.com/r2/get-started/s3/)
+- Set `REDIS_URL=redis://redis:6379` for the Compose Redis service. Configure `TRANSCRIPTION_PROVIDER=deepgram` with `DEEPGRAM_API_KEY`, or `TRANSCRIPTION_PROVIDER=gemini` with `GEMINI_API_KEY`. Use Linux container binaries with `FFMPEG_PATH=ffmpeg` and `FFPROBE_PATH=ffprobe`.
+- Set `DOMAIN` to the hostname and `FRONTEND_URL` to the corresponding HTTPS origin. Generate two distinct JWT secrets of at least 32 characters. Store the deployment environment on the VPS with restricted permissions. Keep Google OAuth, SMTP and Razorpay settings blank until each feature is ready for its own test.
+- Deploy the reviewed application commit. A VPS checkout of the remote branch only receives committed changes available on that branch.
+
 Point DNS to the VPS, allow inbound 80 and 443, and install Docker Engine with Compose. Copy `.env.example` to `.env`, set `DOMAIN` and `FRONTEND_URL` to the real HTTPS deployment origin, and fill the Atlas, R2, Gemini, JWT and optional SMTP values. Authorize the VPS address in Atlas. Apply the example R2 bucket CORS policy with the actual frontend origin. Use separate credentials for production and development.
 
 ```sh
