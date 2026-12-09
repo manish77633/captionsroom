@@ -407,16 +407,6 @@ export function LandingExperience() {
 
 
 
-      gsap.from('.cr-export-diagram > div', {
-
-        scale: .94, opacity: 0, stagger: .15, duration: .55,
-
-        scrollTrigger: { trigger: '.cr-export-diagram', start: 'top 80%', toggleActions: 'restart none none reset' },
-
-      });
-
-
-
       gsap.fromTo('.cr-use-case-art path', { strokeDashoffset: 1 }, {
 
         strokeDashoffset: 0, stagger: landingMotion.revealStagger, duration: landingMotion.revealSeconds,
@@ -677,6 +667,7 @@ export function LandingExperience() {
 
 
 
+      <main>
       <section className="cr-hero">
 
         <div className="cr-glyphs" aria-hidden="true">अ <span>A</span> क <span>आ</span></div>
@@ -1253,6 +1244,8 @@ export function LandingExperience() {
 
 
 
+      </main>
+
       <footer className="cr-footer">
 
         <div className="cr-wrap">
@@ -1317,7 +1310,8 @@ export function LandingExperience() {
 
                 <li><Link href="/signup">Create account</Link></li>
 
-                <li><Link href="/dashboard">Projects</Link></li>
+                <li><Link href="/studio">Projects</Link></li>
+                <li><Link href="/workbench">Local workspace</Link></li>
 
               </ul>
 

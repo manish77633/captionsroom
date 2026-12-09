@@ -36,6 +36,8 @@ npm run dev -w frontend
 
 Open [Captionroom locally](http://localhost:3000) or [try the editor with a sample clip](http://localhost:3000/preview). The sample editor saves edits in the browser and exports subtitle files. Authenticated project actions require the configured backend.
 
+Open [the local workspace](http://localhost:3000/workbench) to pick or drop a clip, start the bundled sample, or resume the active local video. Selecting a local file saves it in this browser and opens the existing editor. The workspace operates without account credentials. It accepts browser-playable MP4 or MOV clips up to two minutes and 500 MiB. Run `npm run e2e` for the browser suite after installing its browser dependencies.
+
 To upload a local video and download a captioned MP4 without cloud credentials, put FFmpeg with libass and FFprobe on PATH and run `npm run dev:preview`. Open [the local editor](http://127.0.0.1:3000/preview). The development renderer accepts a browser-playable video up to 500 MiB and 15 minutes and retains input audio when present. It binds to loopback. An optional `.env.preview` can set `FFMPEG_PATH` and `FFPROBE_PATH` to executable paths. If the frontend is already running, start only `npm run preview:render`.
 
 The editor opens the 44-second portrait Mr Finance reel with bundled Gemini captions. The landing page also uses a Wikitongues speech excerpt under CC BY-SA 4.0. [Source recording and license](https://commons.wikimedia.org/wiki/File:WIKITONGUES_Kavyanjali_speaking_Hindi.ogg)

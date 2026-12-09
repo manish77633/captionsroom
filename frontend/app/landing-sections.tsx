@@ -78,7 +78,7 @@ export function LandingReel() {
           style={{ '--slot': offset, '--distance': Math.abs(offset), '--word-color': color, backgroundImage: 'url(' + financeMedia[scene].poster + ')' } as React.CSSProperties}
           disabled={!open && offset !== 0} aria-pressed={offset === 0} aria-label={name} onClick={() => { if (index !== active) { setReelTime(0); setActive(index); } }}>
           {offset === 0 && <LandingVideo key={scene} src={financeMedia[scene].src} poster={financeMedia[scene].poster} onTimeUpdate={event => setReelTime(event.currentTarget.currentTime)} />}
-          <strong className={'cr-cover-line look-' + index}>{(offset === 0 ? financeCaption(scene, reelTime) : financeCaption(scene, 1))?.words.map(word => <span key={word.start} data-spoken={offset === 0 && reelTime >= word.start && reelTime < word.end}>{word.text} </span>)}</strong>
+          <strong className={'cr-cover-line look-' + index} aria-hidden="true">{(offset === 0 ? financeCaption(scene, reelTime) : financeCaption(scene, 1))?.words.map(word => <span key={word.start} data-spoken={offset === 0 && reelTime >= word.start && reelTime < word.end}>{word.text} </span>)}</strong>
         </button>;
       })}
     </div>
@@ -171,7 +171,7 @@ function ExportPreview() {
     <h2>Take captions into <em>your edits.</em></h2>
     <p>One timeline, two ways to deliver it.</p>
     <div className="cr-export-pair">
-      <article><h3>Subtitle file <span>.SRT</span></h3><pre>{exampleSrt}</pre>
+      <article><h3>Subtitle file <span>.SRT</span></h3><pre tabIndex={0} role="region" aria-label="Sample SRT text">{exampleSrt}</pre>
         <a className="cr-cta-secondary" download="mr-finance-sample.srt" href={'data:application/x-subrip;charset=utf-8,' + encodeURIComponent(exampleSrt)}>Download sample SRT</a>
       </article>
       <article><h3>Captioned video <span>.MP4</span></h3><CaptionFrame />

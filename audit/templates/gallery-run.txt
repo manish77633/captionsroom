@@ -1,0 +1,26 @@
+
+Running 1 test using 1 worker
+
+(node:7256) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:7256) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  x  1 frontend\tests\motion-template-frames.spec.ts:61:1 › gallery switching, keyboard navigation, seek and playback keep caption timestamps intact (35.3s)
+
+
+  1) frontend\tests\motion-template-frames.spec.ts:61:1 › gallery switching, keyboard navigation, seek and playback keep caption timestamps intact 
+
+    Test timeout of 30000ms exceeded.
+
+    Error Context: frontend\test-results\motion-template-frames-gal-ab15c-p-caption-timestamps-intact\error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    frontend\test-results\motion-template-frames-gal-ab15c-p-caption-timestamps-intact\trace.zip
+    Usage:
+
+        npx playwright show-trace frontend\test-results\motion-template-frames-gal-ab15c-p-caption-timestamps-intact\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    frontend\tests\motion-template-frames.spec.ts:61:1 › gallery switching, keyboard navigation, seek and playback keep caption timestamps intact 

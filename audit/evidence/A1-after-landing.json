@@ -1,0 +1,68 @@
+[
+  {
+    "path": "/",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "cancelled": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4",
+        "media"
+      ]
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "button[aria-label=\"Emerald bubbles\"]"
+            ],
+            "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "path": "/",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "cancelled": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4",
+        "media"
+      ]
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "button[aria-label=\"Emerald bubbles\"]"
+            ],
+            "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+          }
+        ]
+      }
+    ]
+  }
+]

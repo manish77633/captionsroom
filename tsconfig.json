@@ -12,6 +12,7 @@
   "include": [
     "backend/**/*.ts",
     "worker/**/*.ts",
-    "shared/**/*.ts"
+    "shared/**/*.ts",
+    "scripts/**/*.ts"
   ]
 }

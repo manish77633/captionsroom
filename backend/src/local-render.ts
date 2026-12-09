@@ -8,15 +8,16 @@ import { z } from 'zod';
 import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, language, splitCaption } from '../../shared/editor.js';
 import { randomUUID } from 'node:crypto';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
-import { createTranscriber, transcriptionEnv } from '../../worker/src/transcription-provider.js';
+import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
 import { outputDimensions, subtitleFile } from '../../shared/subtitles.js';
-import { renderArguments, runMedia, speechCleanupFilter, videoInputOptions } from '../../worker/src/media.js';
+import { renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
 
 const metadataSchema=z.object({
   omitAudio:z.boolean().optional(),
   cleanAudio:z.boolean().optional(),
+  speed:z.number().min(.5).max(2).default(1),
   editor:editorSchema,
   resolution:z.enum(['original','720','1080']),
   quality:z.enum(['standard','high','maximum']),
@@ -34,10 +35,11 @@ let renderProgress:{id:string;stage:'preparing'|'rendering'|'finalizing';percent
 const transcription=transcriptionEnv.parse(process.env);
 const useDeepgram=transcription.TRANSCRIPTION_PROVIDER==='deepgram';
 const providerName=useDeepgram?'Deepgram':'Gemini';
-const transcriber=createTranscriber(transcription,1);
+const mockTranscription=process.env.CAPTIONROOM_ADAPTER_MODE==='mock';
+const transcriber=mockTranscription?undefined:createTranscriber(transcription,1);
 const geminiQuota=localGeminiQuota(useDeepgram?'.env.preview-deepgram-usage.json':'.env.preview-usage.json',
-  z.coerce.number().int().min(1).max(100000).parse(process.env.LOCAL_GEMINI_DAILY_LIMIT ?? 10),
-  z.coerce.number().int().min(1).max(3600).parse(process.env.LOCAL_GEMINI_COOLDOWN_SECONDS ?? 60));
+  z.coerce.number().int().min(0).max(100000).parse(process.env.LOCAL_GEMINI_DAILY_LIMIT ?? 10),
+  z.coerce.number().int().min(0).max(3600).parse(process.env.LOCAL_GEMINI_COOLDOWN_SECONDS ?? 60));
 
 function sendQuotaLimit(res:express.Response,usage:ReturnType<typeof geminiQuota.usage>){
   if(usage.retryAfterSeconds) res.set('Retry-After',String(usage.retryAfterSeconds));
@@ -65,15 +67,15 @@ function allowLocalRequest(_req:express.Request,res:express.Response,next:expres
 
 app.get('/api/local-preview/health',(_req,res)=>res.json({available:true,maxVideoBytes}));
 app.get('/api/local-preview/gemini-usage',(_req,res)=>{
-  res.set('Cache-Control','no-store').json({provider:transcription.TRANSCRIPTION_PROVIDER,configured:Boolean(transcriber),...geminiQuota.usage()});
+  res.set('Cache-Control','no-store').json({provider:transcription.TRANSCRIPTION_PROVIDER,configured:Boolean(transcriber)||mockTranscription,mode:mockTranscription?'MOCK':'REAL',...geminiQuota.usage()});
 });
 app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_req,res,next)=>{
-  if(!transcriber){res.status(503).json({error:`Set ${useDeepgram?'DEEPGRAM':'GEMINI'}_API_KEY in .env.preview and restart the local renderer.`});return;}
+  if(!transcriber&&!mockTranscription){res.status(503).json({error:`Set ${useDeepgram?'DEEPGRAM':'GEMINI'}_API_KEY in .env.preview and restart the local renderer.`});return;}
   const usage=geminiQuota.usage();
-  if(!usage.remaining || usage.retryAfterSeconds){sendQuotaLimit(res,usage);return;}
+  if(!mockTranscription&&(usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
   next();
 },express.raw({type:'application/octet-stream',limit:maxVideoBytes,inflate:false}),async(req,res)=>{
-  const preferences=language.safeParse({spoken:req.query.spoken,script:req.query.script});
+  const preferences=language.safeParse({spoken:req.query.spoken,script:req.query.script,target:req.query.target});
   if(!preferences.success || !Buffer.isBuffer(req.body) || !req.body.length){
     res.status(400).json({error:'Choose a supported video and valid language options.'});return;
   }
@@ -93,18 +95,35 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
       !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='audio')){
       res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
     }
+    const seconds=Math.ceil(duration);
+    const allowance=req.get('X-Generation-Allowance-Seconds');
+    if(allowance!==undefined && seconds>Number(allowance)){
+      res.status(429).json({error:'This video exceeds your remaining monthly generation allowance.'});return;
+    }
+    const audio=transcriptionAudio(useDeepgram);
     await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media',
-      '-map','0:a:0','-vn','-af','aresample=async=1:first_pts=0','-ac','1','-ar','16000','-b:a','48k',
-      '-t',String(duration),'audio.mp3'],directory,abort.signal);
+      ...audio.args,'-t',String(duration),audio.name],directory,abort.signal);
     audioReady=true;
     abort.signal.throwIfAborted();
+    if(mockTranscription){
+      const cue={id:randomUUID(),start:0,end:Math.min(duration,4),text:'Demo User के नमूना captions'};
+      if(cue.end<.05) {res.status(422).json({error:'Choose a longer demo clip.'});return;}
+      res.set('Cache-Control','no-store').json({mode:'MOCK',generationSeconds:seconds,captions:[{
+        ...cue,words:estimateWordTimings(cue),timingSource:'estimated',timingReview:true,
+      }]});
+      return;
+    }
     const limit=geminiQuota.start();
     if(limit){sendQuotaLimit(res,limit);return;}
-    const audio=join(directory,'audio.mp3');
-    const result=await transcriber!.transcribe(audio,duration,preferences.data,abort.signal);
+    const result=await transcriber!.transcribe(join(directory,audio.name),duration,preferences.data,abort.signal);
     abort.signal.throwIfAborted();
     if(!result.captions.length){
       res.status(422).json({error:`${providerName} found no clear speech to caption in this video.`});return;
+    }
+    if(preferences.data.target && preferences.data.target!==preferences.data.spoken){
+      geminiQuota.complete();
+      res.set('Cache-Control','no-store').json({captions:result.captions,generationSeconds:seconds});
+      return;
     }
     const timed=result.captions.map(caption=>{
       if(caption.words) return caption;
@@ -113,9 +132,13 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
     const phrases=timed.flatMap(caption=>splitCaption(caption,{maxWords:6},randomUUID));
     const editor=editorSchema.safeParse({style:defaultStyle,captions:phrases});
     geminiQuota.complete();
-    res.set('Cache-Control','no-store').json({captions:editor.success?editor.data.captions:timed,
+    res.set('Cache-Control','no-store').json({generationSeconds:seconds,captions:editor.success?editor.data.captions:timed,
       phraseTimingFallbacks:result.captions.filter(caption=>!caption.words).length});
   } catch(error) {
+    if(error instanceof SubtitleTranslationError){
+      if(!res.destroyed) res.status(error.status).json({error:error.message});
+      return;
+    }
     const status=(error as {status?:unknown})?.status;
     if(status===429){
       try {geminiQuota.pause(120);} catch {console.warn('Could not save the Gemini cooldown.');}
@@ -366,8 +389,8 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
       await copyCaptionFonts(directory);
       report('rendering',0);
       await runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video)],directory,abort.signal,
-        seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds/duration*100)))));
+        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed)],directory,abort.signal,
+        seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
       report('finalizing');
       const result=join(directory,'render.mp4');
       await access(result,constants.R_OK);

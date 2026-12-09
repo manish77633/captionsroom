@@ -1,4 +1,4 @@
-import { Studio } from '../studio';
+import { AccountEditor } from '../account-editor';
 export default async function Page({params}:{params:Promise<{id:string}>}){
-  return <Studio id={(await params).id}/>;
+  return <AccountEditor id={(await params).id}/>;
 }

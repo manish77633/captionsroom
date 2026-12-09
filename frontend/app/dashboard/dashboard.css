@@ -1,0 +1,10 @@
+.my-dashboard { display:grid;gap:13px; }
+.my-dashboard :is(h1,h2,p,dl,dd) { margin:0; }
+.my-dashboard h1 { font-size:24px;font-weight:570; }
+.my-dashboard h2 { font-size:16px;font-weight:560; }
+.my-dashboard-actions { display:flex;flex-wrap:wrap;gap:8px; }
+.my-dashboard-panel { display:grid;gap:12px;padding:14px; }
+.my-dashboard-panel dl { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px; }
+.my-dashboard-panel dl div { border:1px solid var(--desk-border);border-radius:8px;padding:8px 10px;min-width:0; }
+.my-dashboard-panel dt { color:var(--desk-muted);font-size:12px; }
+.my-dashboard-panel dd { font-size:14px;overflow-wrap:anywhere; }

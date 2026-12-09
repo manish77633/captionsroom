@@ -49,7 +49,7 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
 });
 
 test('on-video caption edits, safe areas, word timeline and template search work together',async({page})=>{
-  await page.route('**/api/templates/usage',route=>route.fulfill({json:{'Mint punch':7}}));
+  await page.route('**/api/tab/*/templates/usage',route=>route.fulfill({json:{'Mint punch':7}}));
   await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),
     {style:{...defaultStyle,highlightColor:'#dcfa7b'},captions:fixtureCaptions});
   await page.setViewportSize({width:1440,height:900});

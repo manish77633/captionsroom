@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewExportProgress, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
-import { message } from '../api';
+import { useQueryClient } from '@tanstack/react-query';
+import { ApiError,accountRequest,api,hasSeenAccount,message } from '../api';
+import { notifyGenerationUsage } from '../generation-notify';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
 import type { Editor } from '../../../shared/editor';
-import { loadPreviewVideo, loadSavedCaptions, saveCaptions, savePreviewVideo, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
+import { loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalExport, saveLocalProjectEdit, savePreviewVideo, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
 import { demoMedia } from './demo';
+import { readVideoMetadata } from './video-metadata';
 
 const sampleSource=demoMedia.video;
 const localPreview=process.env.NODE_ENV==='development';
@@ -66,31 +69,10 @@ function requestExport(data:FormData,report:(progress:PreviewExportProgress)=>vo
   });
 }
 
-function readVideoMetadata(url:string) {
-  return new Promise<{duration:number;width:number;height:number}>((resolve,reject)=>{
-    const video=document.createElement('video');
-    video.preload='metadata';
-    const finish=(error?:Error)=>{
-      clearTimeout(timeout);
-      video.onloadedmetadata=null;
-      video.onerror=null;
-      const {videoWidth:width,videoHeight:height,duration}=video;
-      video.removeAttribute('src');
-      video.load();
-      if(error || !width || !height || !Number.isFinite(duration) || duration<=0) {
-        reject(error || new Error('This file does not contain a supported video.'));
-      } else resolve({duration,width,height});
-    };
-    const timeout=setTimeout(()=>finish(new Error('Video metadata could not be loaded in time.')),15000);
-    video.onloadedmetadata=()=>finish();
-    video.onerror=()=>finish(new Error('This browser cannot open the selected video. Try an H.264 MP4 or WebM.'));
-    video.src=url;
-  });
-}
-
-export function PreviewWorkspace(){
+export function PreviewWorkspace({scope,exportOwner}: {scope?:string;exportOwner?:string}){
+  const client=useQueryClient();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
-  const [showSample,setShowSample]=useState(true);
+  const [showSample,setShowSample]=useState(!scope);
   const [restoring,setRestoring]=useState(true);
   const [problem,setProblem]=useState('');
   const [loading,setLoading]=useState(false);
@@ -108,7 +90,7 @@ export function PreviewWorkspace(){
     let cancelled=false;
     void (async()=>{
       try{
-        const saved=await loadPreviewVideo();
+        const saved=await loadPreviewVideo(scope);
         if(saved==='empty'){
           if(!cancelled) setShowSample(false);
         } else if(saved){
@@ -120,7 +102,7 @@ export function PreviewWorkspace(){
       } finally {if(!cancelled) setRestoring(false);}
     })();
     return ()=>{cancelled=true;};
-  },[]);
+  },[scope]);
   useEffect(()=>{
     if(selection) return ()=>URL.revokeObjectURL(selection.media.video);
   },[selection]);
@@ -132,7 +114,7 @@ export function PreviewWorkspace(){
     setProblem('');
     try {
       await saveCurrent.current?.();
-      await savePreviewVideo(hideSample?'empty':null);
+      await savePreviewVideo(hideSample?'empty':null,scope);
       setSelection(undefined);
       setShowSample(!hideSample);
     } catch(error) {setProblem(message(error));}
@@ -152,11 +134,13 @@ export function PreviewWorkspace(){
     try {
       const info=await readVideoMetadata(url);
       if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
-      const key=await videoFingerprint(file);
+      const fingerprint=await videoFingerprint(file);
+      const key=scope ? scope+':'+fingerprint : fingerprint;
       await saveCurrent.current?.();
       const editor=await loadSavedCaptions(key,info.duration);
       const saved={file,key,...info};
-      await savePreviewVideo(saved);
+      await savePreviewVideo(saved,scope);
+      if(scope) await saveLocalProjectEdit(scope);
       selectVideo(saved,editor,url);
     } catch(error) {
       URL.revokeObjectURL(url);
@@ -177,26 +161,46 @@ export function PreviewWorkspace(){
       data.set('settings',JSON.stringify({editor,...settings}));
       const rendered=await requestExport(data,onProgress,signal);
       signal.throwIfAborted();
+      const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
+      let historyError=false;
+      if(exportOwner) {
+        try { await saveLocalExport(exportOwner,filename,rendered); }
+        catch { historyError=true; }
+      }
       const url=URL.createObjectURL(rendered);
       const anchor=document.createElement('a');
       anchor.href=url;
-      anchor.download=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
+      anchor.download=filename;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
+      if(historyError) throw new Error('Your MP4 was downloaded. Browser storage could not save a copy to Export history.');
     } finally {setRendering(false);}
   };
 
-  const transcribeVideo:PreviewTranscriber=async(spoken,script,signal,source)=>{
+  const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
     setTranscribing(true);
     const timeout=AbortSignal.timeout(150_000);
     signal=AbortSignal.any([signal,timeout]);
     try {
       const video=source ?? selection?.file ?? await readSampleVideo(signal);
       const query=new URLSearchParams({spoken,script});
-      const response=await fetch('/api/local-preview/transcribe?'+query,{method:'POST',
-        headers:{'Content-Type':'application/octet-stream'},body:video,signal});
+      if(target) query.set('target',target);
+      const options={method:'POST',headers:{'Content-Type':'application/octet-stream'},body:video,signal};
+      if(scope){
+        const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>('/projects/'+scope+'/local-transcribe?'+query,options);
+        notifyGenerationUsage(client);
+        return result.captions;
+      }
+      // Standalone preview is unmetered by the account ledger. Signed-in projects must use the owner-scoped route.
+      const signedIn=await api('/account').then(()=>true,error=>{
+        if(error instanceof ApiError&&error.status===401) return false;
+        if(!hasSeenAccount()) return false;
+        throw new Error('Could not verify your account. Reopen your project from Studio to generate subtitles.');
+      });
+      if(signedIn) throw new Error('Open your project from Studio to generate subtitles and record usage on your account.');
+      const response=await fetch('/api/local-preview/transcribe?'+query,options);
       const result=await response.json().catch(()=>null);
       if(!response.ok || !Array.isArray(result?.captions)){
         throw new Error(result?.error || 'Start the local renderer with npm run preview:render and try again.');
@@ -276,10 +280,13 @@ export function PreviewWorkspace(){
         onCleanAudio={localPreview?enhanceAudio:undefined}
         onImportAudio={localPreview?importAudio:undefined} onChooseVideo={()=>fileInput.current?.click()}
         onRemoveVideo={()=>void removeVideo(true)}
-        onLoadDemo={!showSample?()=>void removeVideo():undefined}
+        onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}
         mediaBusy={mediaBusy} mediaProblem={problem}
         loadWaveform={localPreview?loadWaveform:undefined}
         initialEditor={selection?.editor} saveRef={selection?saveCurrent:undefined}
-        onSave={selection?.key ? editor=>saveCaptions(selection.key!,editor) : undefined}/>}
+        onSave={selection?.key ? async editor=>{
+          await saveCaptions(selection.key!,editor);
+          if(scope) await saveLocalProjectEdit(scope);
+        } : undefined}/>}
   </div>;
 }

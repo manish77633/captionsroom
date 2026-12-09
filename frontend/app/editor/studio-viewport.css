@@ -270,3 +270,7 @@ body:has(.studio) {
   .studio-pane-picker { display: grid; grid-row: 2; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .3rem; }
   .studio-pane-picker button { min-height: 2rem; padding: .2rem; font-size: .73rem; }
 }
+
+.studio :is(h1,h2,h3),.studio .pane-title h2,.studio .project-name {font-weight:540; letter-spacing:-.015em;}
+.studio :is(button,strong,b),.studio .inspector-modes button,.studio .inspector-tabs button {font-weight:490;}
+.studio svg.lucide {stroke-width:1.55;}

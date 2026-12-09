@@ -1,0 +1,16 @@
+
+Running 6 tests using 1 worker
+
+(node:6304) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:6304) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 1 tests\public.spec.ts:10:1 › the landing page leads to signup and account recovery (4.5s)
+  ok 2 tests\public.spec.ts:21:1 › the landing page fits a mobile viewport (1.3s)
+  ok 3 tests\public.spec.ts:28:1 › the public editor edits, styles, saves and exports sample captions (7.7s)
+  ok 4 tests\public.spec.ts:53:1 › a real video opens in the local editor and accepts manual captions (4.5s)
+  -  5 tests\public.spec.ts:78:1 › the local upload exports a real MP4 with an audio stream
+  ok 6 tests\public.spec.ts:157:1 › landing landmarks and scrollable export sample stay keyboard accessible without stale animation warnings (1.8s)
+
+  1 skipped
+  5 passed (21.9s)

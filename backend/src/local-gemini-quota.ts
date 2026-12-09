@@ -13,7 +13,7 @@ export function localGeminiQuota(file:string,dailyLimit:number,cooldownSeconds:n
   function usage(now=Date.now()){
     const day=pacificDay.format(now);
     const used=state.day===day?state.used:0;
-    return {day,used,dailyLimit,remaining:Math.max(0,dailyLimit-used),
+    return {day,used,dailyLimit:dailyLimit||null,remaining:dailyLimit?Math.max(0,dailyLimit-used):null,
       retryAfterSeconds:Math.max(0,Math.ceil((state.retryAt-now)/1000))};
   }
   function save(next:QuotaState){
@@ -24,8 +24,8 @@ export function localGeminiQuota(file:string,dailyLimit:number,cooldownSeconds:n
   }
   function start(now=Date.now()){
     const current=usage(now);
-    if(!current.remaining || current.retryAfterSeconds) return current;
-    save({day:current.day,used:current.used,retryAt:now+cooldownSeconds*1000});
+    if(current.remaining===0 || current.retryAfterSeconds) return current;
+    if(cooldownSeconds) save({day:current.day,used:current.used,retryAt:now+cooldownSeconds*1000});
   }
   function complete(now=Date.now()){
     const current=usage(now);

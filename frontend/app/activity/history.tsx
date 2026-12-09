@@ -1,0 +1,62 @@
+'use client';
+
+import {formatGenerationMinutes as minutes} from '../studio-ui/generation';
+
+import {useQuery} from '@tanstack/react-query';
+import {ChevronLeft,ChevronRight} from 'lucide-react';
+import Link from 'next/link';
+import {useState} from 'react';
+import {api,message} from '../api';
+import './history.css';
+
+type Row={id:string;createdAt:string;status:string;progress?:number;error?:string;
+  project?:{id:string;name:string;deleted?:boolean};quota?:{seconds:number;state:'used'|'reserved'|'released'}};
+
+export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
+  path:string;projectLinks?:boolean;localPreview?:boolean;
+}) {
+  const [kind,setKind]=useState<'transcription'|'render'>('transcription');
+  const [status,setStatus]=useState('');
+  const [page,setPage]=useState(1);
+  const query=useQuery({
+    queryKey:[path.startsWith('/admin')?'admin':'account-activity',path,page,kind,status],
+    queryFn:()=>api<{rows:Row[];more:boolean}>(path+'?'+new URLSearchParams({page:String(page),kind,...(status?{status}:{})})),
+    retry:false,refetchInterval:10000,
+  });
+  return <section className="history-panel" aria-label="Activity history">
+    <div className="history-heading">
+      <h2>Activity history</h2>
+      <div className="history-controls">
+        <div className="history-choice" role="group" aria-label="Activity type">
+          <button type="button" aria-pressed={kind==='transcription'} onClick={()=>{setKind('transcription');setPage(1);}}>Generations</button>
+          <button type="button" aria-pressed={kind==='render'} onClick={()=>{setKind('render');setPage(1);}}>MP4 exports</button>
+        </div>
+        <label>Status <select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}>
+          <option value="">All statuses</option>
+          {['queued','running','retrying','completed','failed','cancelling','cancelled'].map(value=><option key={value} value={value}>{value}</option>)}
+        </select></label>
+      </div>
+    </div>
+    {localPreview&&<p>Preview generations on signed-in projects appear here. Browser-only exports stay in Studio.</p>}
+    {query.error?<p role="alert">{message(query.error)} <button type="button" onClick={()=>void query.refetch()}>Retry</button></p>
+      :!query.data?<p role="status">Loading activity…</p>
+      :!query.data.rows.length?<p>{status?'No activity matches this status.':kind==='transcription'?'No subtitle generations yet.':'No cloud MP4 exports yet.'}</p>
+      :<div className="history-scroll"><table>
+        <thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Submitted</th>
+          {kind==='transcription'&&<th scope="col">Generation minutes</th>}</tr></thead>
+        <tbody>{query.data.rows.map(row=><tr key={row.id}>
+          <td>{row.project?(projectLinks&&!row.project.deleted?<Link href={'/editor/'+row.project.id}>{row.project.name}</Link>:row.project.name):'Project unavailable'}
+            {row.project?.deleted&&<small>Deleted project</small>}</td>
+          <td><span data-status={row.status}>{row.status}{row.status==='running'&&typeof row.progress==='number'?' · '+row.progress+'%':''}</span>
+            {row.error&&<small>{row.error}</small>}</td>
+          <td>{new Date(row.createdAt).toLocaleString()}</td>
+          {kind==='transcription'&&<td>{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
+        </tr>)}</tbody>
+      </table></div>}
+    {(page>1||query.data?.more)&&<div className="history-pager">
+      <button type="button" aria-label="Previous activity page" disabled={page===1} onClick={()=>setPage(page-1)}><ChevronLeft size={16}/></button>
+      <span>Page {page}</span>
+      <button type="button" aria-label="Next activity page" disabled={!query.data?.more||page>=10000} onClick={()=>setPage(page+1)}><ChevronRight size={16}/></button>
+    </div>}
+  </section>;
+}

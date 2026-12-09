@@ -153,3 +153,20 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
 });
 
 
+
+test('landing landmarks and scrollable export sample stay keyboard accessible without stale animation warnings',async({page})=>{
+  const stale:string[]=[];
+  page.on('console',message=>{
+    if(message.type()==='warning'&&message.text().includes('cr-export-diagram')) stale.push(message.text());
+  });
+  await page.goto('/');
+  const landmark=page.getByRole('main');
+  await expect(landmark.getByRole('heading',{level:1})).toBeVisible();
+  const sample=landmark.getByRole('region',{name:'Sample SRT text'});
+  await sample.focus();
+  await expect(sample).toBeFocused();
+  await expect(landmark.locator('.cr-cover-card[aria-pressed=true] .cr-cover-line')).toHaveAttribute('aria-hidden','true');
+  await landmark.getByRole('button',{name:'Next template'}).click();
+  await expect(landmark.locator('.cr-cover-card[aria-pressed=true]')).toHaveCount(1);
+  expect(stale).toEqual([]);
+});

@@ -7,6 +7,7 @@ import sys
 import unicodedata
 import wave
 from collections import Counter
+from bisect import bisect_left
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -16,7 +17,7 @@ def token_key(text):
                    if unicodedata.category(char)[0] in "LMN")
 
 
-def align_captions(captions, recognized, duration):
+def align_captions(captions, recognized, duration, include_scores=False, diagnostics=None):
     cue_tokens = [caption["text"].split() for caption in captions]
     expected = [token_key(token) for cue in cue_tokens for token in cue]
     # Keep word indexes even when an aligner could not time a word.
@@ -50,7 +51,11 @@ def align_captions(captions, recognized, duration):
 
     proposals = []
     offset = 0
-    for cue in cue_tokens:
+    for caption, cue in zip(captions, cue_tokens):
+        if caption.get("translated"):
+            proposals.append(None)
+            offset += len(cue)
+            continue
         words = []
         for index, token in enumerate(cue):
             match = matches.get(offset + index, {})
@@ -60,9 +65,31 @@ def align_captions(captions, recognized, duration):
             if score < .35 or not 0 <= start < end <= duration or (words and start < words[-1]["end"]):
                 break
             words.append({"text": token, "start": start, "end": end})
+            if include_scores:
+                words[-1]["score"] = score
         offset += len(cue)
         proposals.append(words if words and len(words) == len(cue) and words[-1]["end"]-words[0]["start"] >= .05 else None)
 
+    accepted = reject_overlaps(captions, proposals)
+    if diagnostics is not None:
+        offset = 0
+        for cue_index, cue in enumerate(cue_tokens):
+            for word_index, text in enumerate(cue):
+                match = matches.get(offset + word_index)
+                score = match.get("score") if match else None
+                reason = "accepted" if accepted[cue_index] else (
+                    "unmatched" if not match else
+                    "missing or invalid acoustic interval" if not all(
+                        isinstance(match.get(key), (float, int)) and math.isfinite(match[key])
+                        for key in ("start", "end", "score")) else
+                    "below alignment score threshold" if score < .35 else "cue incomplete or overlapping")
+                diagnostics.append({"cueIndex": cue_index, "wordIndex": word_index, "text": text,
+                                    "score": score, "accepted": bool(accepted[cue_index]), "reason": reason})
+            offset += len(cue)
+    return accepted
+
+
+def reject_overlaps(captions, proposals):
     # A cue left for review keeps its original bounds. Avoid moving a neighbor into it.
     while True:
         bounds = [(words[0]["start"], words[-1]["end"]) if words else (cue["start"], cue["end"])
@@ -75,21 +102,67 @@ def align_captions(captions, recognized, duration):
             proposals[index] = None
 
 
-def recognize_audio(source, language, model_name):
-    import numpy as np
+MODEL_DIR = Path(__file__).resolve().parents[1] / "storage" / "alignment-models"
+
+
+def acoustic_words(segments, audio, language):
     import torch
     import whisperx
+
+    model_path = None
+    if language == "hi":
+        model_path = os.environ.get("LOCAL_ALIGNMENT_HINDI_MODEL")
+        if not model_path and (MODEL_DIR / "hindi" / "model.safetensors").is_file():
+            model_path = str(MODEL_DIR / "hindi")
+    model, metadata = whisperx.load_align_model(language_code=language, device="cpu", model_name=model_path)
+    with torch.inference_mode():
+        return whisperx.align(segments, model, metadata, audio, "cpu",
+                              interpolate_method="ignore", return_char_alignments=False)
+
+
+def align_known_cues(captions, audio, duration, language, include_scores=False, diagnostics=None):
+    proposals = [None] * len(captions)
+    if language not in ("hi", "en"):
+        return proposals
+    script = "DEVANAGARI" if language == "hi" else "LATIN"
+    indexes, segments = [], []
+    for index, cue in enumerate(captions):
+        if cue.get("translated"):
+            continue
+        letters = [char for char in cue["text"] if char.isalpha()]
+        if not letters or any(script not in unicodedata.name(char, "") for char in letters):
+            continue
+        start = max(0, cue["start"] - .35, captions[index-1]["end"] if index else 0)
+        end = min(duration, cue["end"] + .35,
+                  captions[index+1]["start"] if index+1 < len(captions) else duration)
+        if end-start < .05:
+            continue
+        indexes.append(index)
+        segments.append({"start": start, "end": end, "text": cue["text"]})
+    if not segments:
+        return proposals
+    result = acoustic_words(segments, audio, language)
+    # WhisperX may split one input window into several sentence segments.
+    words = sorted((word for word in result["word_segments"] if "start" in word and "end" in word),
+                   key=lambda word: word["start"])
+    starts = [word["start"] for word in words]
+    for index, window in zip(indexes, segments):
+        left = bisect_left(starts, window["start"] - .001)
+        right = bisect_left(starts, window["end"])
+        heard = [word for word in words[left:right] if word["end"] <= window["end"] + .001]
+        details = [] if diagnostics is not None else None
+        proposals[index] = align_captions([captions[index]], heard, duration, include_scores, details)[0]
+        if details is not None:
+            for row in details:
+                diagnostics.append({**row, "cueIndex": index})
+    return proposals
+
+
+def recognize_audio(audio, language, model_name, threads):
     from faster_whisper import WhisperModel
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    # Avoid oversubscribing CPU cores during the many short Wav2Vec2 passes.
-    threads = min(4, os.cpu_count() or 1)
-    torch.set_num_threads(threads)
-    torch.set_num_interop_threads(1)
-    with wave.open(str(source), "rb") as wav:
-        audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768
-    model_dir = Path(__file__).resolve().parents[1] / "storage" / "alignment-models"
-    cached_whisper = model_dir / "whisper-small"
+    cached_whisper = MODEL_DIR / "whisper-small"
     if model_name == "small" and (cached_whisper / "model.bin").is_file():
         model_name = str(cached_whisper)
     whisper = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads)
@@ -114,22 +187,44 @@ def recognize_audio(source, language, model_name):
     del whisper
     if not transcript:
         return []
-    local_hindi_model = None
-    if info.language == "hi":
-        local_hindi_model = os.environ.get("LOCAL_ALIGNMENT_HINDI_MODEL")
-        if not local_hindi_model and (model_dir / "hindi" / "model.safetensors").is_file():
-            local_hindi_model = str(model_dir / "hindi")
-    model, metadata = whisperx.load_align_model(language_code=info.language, device="cpu", model_name=local_hindi_model)
-    with torch.inference_mode():
-        return whisperx.align(transcript, model, metadata, audio, "cpu",
-                              interpolate_method="ignore", return_char_alignments=False)["word_segments"]
+    return acoustic_words(transcript, audio, info.language)["word_segments"]
 
 
 def main():
-    source, editor_path, output_path, language, model_name = sys.argv[1:]
+    import numpy as np
+    import torch
+
+    source, editor_path, output_path, language, model_name, *options = sys.argv[1:]
+    mode = options[0] if options else "auto"
+    diagnostics = [] if len(options) > 1 else None
+    if mode not in ("auto", "direct", "fallback"):
+        raise ValueError("Unsupported alignment diagnostic mode")
     editor = json.loads(Path(editor_path).read_text(encoding="utf-8"))
-    proposals = align_captions(editor["captions"], recognize_audio(source, language, model_name), editor["duration"])
+    captions, duration = editor["captions"], editor["duration"]
+    threads = min(4, os.cpu_count() or 1)
+    torch.set_num_threads(threads)
+    torch.set_num_interop_threads(1)
+    with wave.open(source, "rb") as wav:
+        audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768
+    proposals = ([None] * len(captions) if mode == "fallback" else
+                 align_known_cues(captions, audio, duration, language, mode != "auto", diagnostics))
+    if mode != "direct" and any(words is None and not cue.get("translated") for words, cue in zip(proposals, captions)):
+        fallback = align_captions(captions, recognize_audio(audio, language, model_name, threads), duration,
+                                  mode != "auto", diagnostics)
+        proposals = [known or recognized for known, recognized in zip(proposals, fallback)]
+    proposals = reject_overlaps(captions, proposals)
     Path(output_path).write_text(json.dumps(proposals, ensure_ascii=False), encoding="utf-8")
+    if diagnostics is not None:
+        seen = {(row["cueIndex"], row["wordIndex"]): row for row in diagnostics}
+        rows = []
+        for cue_index, cue in enumerate(captions):
+            for word_index, text in enumerate(cue["text"].split()):
+                row = seen.get((cue_index, word_index), {"cueIndex": cue_index, "wordIndex": word_index,
+                               "text": text, "score": None, "accepted": False, "reason": "cue not eligible"})
+                if row["accepted"] and proposals[cue_index] is None:
+                    row = {**row, "accepted": False, "reason": "overlapping cue"}
+                rows.append(row)
+        Path(options[1]).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

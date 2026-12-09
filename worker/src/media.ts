@@ -13,6 +13,13 @@ export const videoInputOptions=[
 ];
 export const speechCleanupFilter='highpass=f=75,afftdn=nf=-28:tn=1,acompressor=threshold=0.125:ratio=2.5:attack=12:release=150';
 
+export function transcriptionAudio(lossless:boolean){
+  return {name:lossless?'audio.wav':'audio.mp3',args:[
+    '-map','0:a:0','-vn','-af','aresample=async=1:first_pts=0','-ac','1','-ar','16000',
+    ...(lossless?['-c:a','pcm_s16le']:['-b:a','48k']),
+  ]};
+}
+
 function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
   const {x,y,w,h,radius,feather}=clipMask(clip,width,height);
   const filters:string[]=[];
@@ -38,15 +45,17 @@ function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
     `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
 }
 
-export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip) {
+export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1) {
   const crf={standard:24,high:19,maximum:15}[quality];
-  const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'');
+  const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'')+(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`);
   const audioOff=omitAudio || clip?.muted;
-  const audioFilters=[cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:''].filter(Boolean);
+  const audioFilters=[cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:'',
+    speed===1?'':`aresample=async=1:first_pts=0,atempo=${speed}`].filter(Boolean);
   const picture=clip && hasVideoTransform(clip)?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
     ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
   return ['-i',source,...picture,...(audioOff?['-an']:['-map','0:a:0?','-c:a','aac','-b:a','192k']),
     ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),
+    ...(speed===1?[]:['-fps_mode','vfr','-enc_time_base','filter']),
     '-c:v','libx264','-threads','2','-preset','medium','-crf',String(crf),
     '-pix_fmt','yuv420p','-movflags','+faststart',
     '-progress','pipe:1','render.mp4'];

@@ -1,7 +1,8 @@
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import { createHmac } from 'node:crypto';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { Processing, Project, Session, User } from '../../shared/db.js';
+import { Processing, Project, Session, Subscription, SubscriptionPayment, User } from '../../shared/db.js';
 
 vi.mock('bullmq',()=>({
   Queue:class {
@@ -23,6 +24,190 @@ const {app,close}=createApp(testEnv);
 afterAll(close);
 
 describe('API boundaries',()=>{
+  it('requires an account for billing and scopes profile writes to the authenticated owner',async()=>{
+    expect((await request(app).get('/api/billing')).status).toBe(401);
+    const owner='0123456789abcdef01234567';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'user'} as never);
+    const update=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+    try {
+      const result=await request(app).patch('/api/account').set('Origin',origin).set('Cookie','cr_access='+access)
+        .send({name:'Test Editor',role:'admin',owner:'aaaaaaaaaaaaaaaaaaaaaaaa',profile:{city:'Pune'}});
+      expect(result.status).toBe(200);
+      expect(update).toHaveBeenCalledWith({_id:owner},{$set:{name:'Test Editor','profile.city':'Pune'}});
+    } finally { session.mockRestore(); user.mockRestore(); update.mockRestore(); }
+  });
+  it('authenticates Razorpay webhook bytes and records the paid period under the matched subscription owner',async()=>{
+    const webhookSecret='test-webhook-secret';
+    const deployment=createApp({...testEnv,RAZORPAY_KEY_ID:'rzp_test_key',RAZORPAY_KEY_SECRET:'unit-test-secret',RAZORPAY_WEBHOOK_SECRET:webhookSecret});
+    const owner='0123456789abcdef01234567';
+    const subscription=vi.spyOn(Subscription,'findOne').mockResolvedValue({_id:owner,owner,plan:'web-creator',providerId:'sub_123'} as never);
+    const payment=vi.spyOn(SubscriptionPayment,'updateOne').mockResolvedValue({} as never);
+    const update=vi.spyOn(Subscription,'updateOne').mockResolvedValue({} as never);
+    const timestamp=1800000000;
+    const payload={event:'subscription.charged',created_at:timestamp,payload:{
+      subscription:{entity:{id:'sub_123',plan_id:'plan_123',status:'active',current_end:timestamp+2592000}},
+      payment:{entity:{id:'pay_123',amount:49900,currency:'INR',status:'captured',created_at:timestamp,invoice_id:'inv_123'}},
+    }};
+    const post=(body:string,signature:string)=>request(deployment.app).post('/api/billing/razorpay/webhook').set('Content-Type','application/json')
+      .set('X-Razorpay-Signature',signature).send(body);
+    const signed=(body:string)=>createHmac('sha256',webhookSecret).update(body).digest('hex');
+    try {
+      const body=JSON.stringify(payload,null,2);
+      expect((await post(body,signed(body)+'0')).status).toBe(400);
+      expect(payment).not.toHaveBeenCalled();
+      expect((await post(body,signed(body))).status).toBe(204);
+      expect((await post(body,signed(body))).status).toBe(204);
+      expect(subscription).toHaveBeenCalledWith({mode:'test',providerId:'sub_123',providerPlanId:'plan_123'});
+      expect(payment).toHaveBeenCalledWith({providerId:'pay_123'},{$setOnInsert:expect.objectContaining({owner,amount:49900,invoiceId:'inv_123'})},{upsert:true});
+      expect(update).toHaveBeenCalledWith({_id:owner},{$max:{paidThrough:new Date((timestamp+2592000)*1000)}});
+    } finally { subscription.mockRestore(); payment.mockRestore(); update.mockRestore(); await deployment.close(); }
+  });
+  it('denies admin reports and management to signed-in regular users',async()=>{
+    const id='0123456789abcdef01234567';
+    const access=jwt.sign({sid:id},testEnv.JWT_ACCESS_SECRET,{subject:id});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:id} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:id,role:'user'} as never);
+    try {
+      expect((await request(app).get('/api/admin').set('Cookie',`cr_access=${access}`)).status).toBe(403);
+      expect((await request(app).patch('/api/admin/users/'+id).set('Origin',origin)
+        .set('Cookie',`cr_access=${access}`).send({disabled:true})).status).toBe(403);
+    } finally {
+      session.mockRestore();
+      user.mockRestore();
+    }
+  });
+  it('protects admin reads and writes across API prefixes',async()=>{
+    const id='0123456789abcdef01234567';
+    const tab='a'.repeat(32);
+    const readPaths=['/admin','/admin/usage','/admin/billing','/admin/jobs','/admin/audit','/admin/onboarding',
+      '/admin/users/'+id,'/admin/users/'+id+'/activity'];
+    const writes=[['put','/admin/onboarding'],['patch','/admin/users/'+id],
+      ['post','/admin/users/'+id+'/credits'],['post','/admin/users/'+id+'/revoke-sessions'],['post','/admin/jobs/'+id+'/retry']] as const;
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:id} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:id,role:'user'} as never);
+    try {
+      for(const prefix of ['/api','/api/v1','/api/tab/'+tab]) {
+        const scoped=prefix.endsWith(tab);
+        const access=jwt.sign({sid:id,...(scoped?{tab}:{})},testEnv.JWT_ACCESS_SECRET,{subject:id});
+        const cookie=(scoped?'cr_tab_access':'cr_access')+'='+access;
+        for(const path of readPaths) {
+          expect((await request(app).get(prefix+path)).status).toBe(401);
+          expect((await request(app).get(prefix+path).set('Cookie',cookie)).status).toBe(403);
+        }
+        for(const [method,path] of writes) {
+          expect((await request(app)[method](prefix+path).set('Origin',origin).send({})).status).toBe(401);
+          expect((await request(app)[method](prefix+path).set('Origin',origin).set('Cookie',cookie).send({})).status).toBe(403);
+        }
+      }
+    } finally { session.mockRestore();user.mockRestore(); }
+  });
+  it('requires ownership for private project, subtitle and export reads, and prevents cross-tab token reuse',async()=>{
+    const owner='0123456789abcdef01234567', foreign='123456789abcdef012345678', tab='a'.repeat(32);
+    const prefix='/api/tab/'+tab;
+    const access=jwt.sign({sid:owner,tab},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const cookie='cr_tab_access='+access;
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'user'} as never);
+    const project=vi.spyOn(Project,'findOne').mockResolvedValue(null);
+    const job=vi.spyOn(Processing,'findOne').mockResolvedValue(null);
+    try {
+      expect((await request(app).get('/api/tab/'+'b'.repeat(32)+'/account').set('Cookie',cookie)).status).toBe(401);
+      expect(session).not.toHaveBeenCalled();
+      for(const suffix of ['', '/jobs', '/subtitles/srt']) {
+        const response=await request(app).get(prefix+'/projects/'+foreign+suffix).set('Cookie',cookie);
+        expect(response.status).toBe(404);
+        expect(response.headers['cache-control']).toBe('private, no-store');
+        expect(project).toHaveBeenLastCalledWith({_id:foreign,owner,deleted:false});
+      }
+      expect((await request(app).get(prefix+'/jobs/'+foreign+'/download').set('Cookie',cookie)).status).toBe(404);
+      expect(job).toHaveBeenCalledWith({_id:foreign,owner,kind:'render',status:'completed'});
+      expect((await request(app).patch(prefix+'/projects/'+foreign).set('Cookie',cookie).set('Origin',origin).send({name:'Other'})).status).toBe(404);
+    } finally { session.mockRestore();user.mockRestore();project.mockRestore();job.mockRestore(); }
+  });
+  it('rejects an empty administrator retry body before looking up the job',async()=>{
+    const owner='0123456789abcdef01234567';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'admin'} as never);
+    const job=vi.spyOn(Processing,'findOne');
+    try {
+      const response=await request(app).post('/api/admin/jobs/'+owner+'/retry').set('Origin',origin).set('Cookie','cr_access='+access);
+      expect(response.status).toBe(400);
+      expect(job).not.toHaveBeenCalled();
+    } finally { session.mockRestore();user.mockRestore();job.mockRestore(); }
+  });
+  it('records a cloud project deletion before attempting a cleanup job handoff',async()=>{
+    const owner='0123456789abcdef01234567', projectId='123456789abcdef012345678';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'user'} as never);
+    const lease=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+    const project=vi.spyOn(Project,'findOne').mockResolvedValue({_id:projectId,owner} as never);
+    const deleted=vi.spyOn(Project,'findOneAndUpdate').mockResolvedValue({_id:projectId,owner} as never);
+    const pending=vi.spyOn(Project,'exists').mockResolvedValue({_id:projectId} as never);
+    const active=vi.spyOn(Processing,'exists').mockResolvedValue(null);
+    const insert=vi.spyOn(Processing,'create').mockRejectedValue(new Error('Test write unavailable'));
+    try {
+      const response=await request(app).delete('/api/projects/'+projectId).set('Origin',origin).set('Cookie','cr_access='+access);
+      expect(response.status).toBe(200);
+      expect(deleted).toHaveBeenCalledWith({_id:projectId,deleted:false},{$set:{deleted:true,cleanupPending:true}});
+      expect(insert).toHaveBeenCalledWith(expect.objectContaining({owner,project:projectId,kind:'cleanup'}));
+      expect(deleted.mock.invocationCallOrder[0]).toBeLessThan(insert.mock.invocationCallOrder[0]);
+    } finally {
+      session.mockRestore();user.mockRestore();lease.mockRestore();project.mockRestore();deleted.mockRestore();
+      pending.mockRestore();active.mockRestore();insert.mockRestore();
+    }
+  });
+  it('keeps Google sign-in disabled until both credentials are configured',async()=>{
+    expect((await request(app).get('/api/auth/options')).body).toEqual({google:false});
+    expect((await request(app).get('/api/auth/google')).status).toBe(503);
+  });
+  it('binds the Google callback to the browser that started sign-in',async()=>{
+    const google=createApp({...testEnv,GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-secret'});
+    try {
+      const start=await request(google.app).get('/api/auth/google');
+      const redirect=new URL(start.headers.location);
+      expect(redirect.searchParams.get('redirect_uri')).toBe(origin+'/api/auth/google/callback');
+      expect(redirect.searchParams.get('code_challenge_method')).toBe('S256');
+      const callback=await request(google.app).get('/api/auth/google/callback?state=wrong&code=unused')
+        .set('Cookie',String(start.headers['set-cookie'][0]).split(';')[0]);
+      expect(callback.headers.location).toBe(origin+'/login?google=failed');
+    } finally {
+      await google.close();
+    }
+  });
+  it.each([false,true])('creates the verified Google session with tab isolation=%s',async scoped=>{
+    const deployment=createApp({...testEnv,GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-secret'});
+    const account='0123456789abcdef01234567';
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:account,disabled:false} as never);
+    const update=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+    const session=vi.spyOn(Session,'create').mockResolvedValue({_id:account} as never);
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({access_token:'mock-token'}))
+      .mockResolvedValueOnce(Response.json({sub:'verified-google-id',email:'editor@example.com',email_verified:true}));
+    vi.stubGlobal('fetch',fetcher);
+    try {
+      const prefix=scoped?'/api/tab/'+'a'.repeat(32):'/api';
+      const start=await request(deployment.app).get(prefix+'/auth/google');
+      const state=new URL(start.headers.location).searchParams.get('state');
+      const cookies=start.headers['set-cookie'] as unknown as string[];
+      const callback=await request(deployment.app).get('/api/auth/google/callback').query({state,code:'mock-code'})
+        .set('Cookie',cookies[0].split(';')[0]);
+      expect(callback.status).toBe(302);
+      expect(callback.headers.location).toBe(origin+'/dashboard');
+      expect(user).toHaveBeenCalledWith({googleSubject:'verified-google-id'});
+      expect(session).toHaveBeenCalledWith(expect.objectContaining({user:account}));
+      const names=scoped?['cr_tab_access','cr_tab_refresh']:['cr_access','cr_refresh'];
+      const cookiesSet=callback.headers['set-cookie'] as unknown as string[];
+      for(const name of names) {
+        const entry=cookiesSet.find(value=>value.startsWith(name+'='));
+        expect(entry).toBeDefined();
+        expect(entry).toContain('Path='+(scoped?prefix:'/')+';');
+        expect(entry).toContain('HttpOnly');
+      }
+    } finally { vi.unstubAllGlobals(); user.mockRestore(); update.mockRestore(); session.mockRestore(); await deployment.close(); }
+  });
   it('publishes template usage totals without exposing account data',async()=>{
     const aggregate=vi.spyOn(Processing,'aggregate').mockResolvedValue([{_id:'Reading focus',users:4}]);
     try {
@@ -81,6 +266,63 @@ describe('API boundaries',()=>{
       expect(leaseMock).toHaveBeenCalledTimes(4);
     } finally {
       [sessionMock,userMock,leaseMock,slotMock,createMock].forEach(mock=>mock.mockRestore());
+    }
+  });
+  it('records only successful signed-in local generations within the account allowance',async()=>{
+    const preview=createApp(testEnv,{accountPreview:true});
+    const owner='0123456789abcdef01234567',project='0123456789abcdef01234569';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const find=vi.spyOn(Project,'findOne').mockResolvedValueOnce(null).mockResolvedValue({_id:project} as never);
+    const aggregate=vi.spyOn(Processing,'aggregate').mockResolvedValueOnce([{usedSeconds:1800}]).mockResolvedValue([{usedSeconds:1792}]);
+    const create=vi.spyOn(Processing,'create').mockResolvedValue({} as never);
+    const mocks=[vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
+      vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,jobLimit:2} as never),
+      vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never),
+      vi.spyOn(Project,'exists').mockResolvedValue({_id:project} as never),
+      vi.spyOn(Processing,'countDocuments').mockResolvedValue(0)];
+    const renderer=vi.fn().mockResolvedValueOnce(Response.json({error:'Clip exceeds monthly allowance'},{status:429}))
+      .mockResolvedValueOnce(Response.json({generationSeconds:8,captions:[{id:'test',start:0,end:1,text:'Demo'}]}));
+    vi.stubGlobal('fetch',renderer);
+    const generate=()=>request(preview.app).post('/api/projects/'+project+'/local-transcribe?spoken=Hindi&script=original')
+      .set('Origin',origin).set('Cookie','cr_access='+access).set('Content-Type','application/octet-stream').send(Buffer.from('video'));
+    try {
+      expect((await generate()).status).toBe(404);
+      expect(find).toHaveBeenCalledWith({_id:project,owner,deleted:false});
+      expect((await generate()).status).toBe(429);
+      expect(renderer).not.toHaveBeenCalled();
+      expect((await generate()).status).toBe(429);
+      expect(create).not.toHaveBeenCalled();
+      expect((await generate()).status).toBe(200);
+      expect(renderer.mock.calls[1][1].headers['X-Generation-Allowance-Seconds']).toBe('8');
+      expect(create).toHaveBeenCalledOnce();
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({owner,project,kind:'transcription',status:'completed',generationSeconds:8,apiCalls:1}));
+    } finally {
+      vi.unstubAllGlobals();
+      [find,aggregate,create,...mocks].forEach(mock=>mock.mockRestore());
+      await preview.close();
+    }
+  });
+  it('rejects concurrent generations and accounts for reserved minutes',async()=>{
+    const owner='0123456789abcdef01234567', project='0123456789abcdef01234569';
+    const access=jwt.sign({sid:'0123456789abcdef01234568'},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const mocks=[
+      vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
+      vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,jobLimit:2} as never),
+      vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never),
+      vi.spyOn(Project,'findOne').mockResolvedValue({_id:project,duration:30,audio:true,revision:0} as never),
+      vi.spyOn(Project,'exists').mockResolvedValue({_id:project} as never),
+      vi.spyOn(Processing,'countDocuments').mockResolvedValue(0),
+      vi.spyOn(Processing,'exists').mockResolvedValueOnce({_id:project} as never).mockResolvedValueOnce(null),
+    ];
+    const aggregate=vi.spyOn(Processing,'aggregate').mockResolvedValue([{usedSeconds:1760,reservedSeconds:20,completed:3}]);
+    const generate=()=>request(app).post('/api/projects/'+project+'/transcribe').set('Origin',origin)
+      .set('Cookie',`cr_access=${access}`).send({spoken:'mixed Hindi-English',script:'Roman Hindi'});
+    try {
+      expect((await generate()).status).toBe(409);
+      expect((await generate()).status).toBe(429);
+      expect(aggregate.mock.calls[0][0]?.[0]).toMatchObject({$match:{owner:expect.objectContaining({}),kind:'transcription'}});
+    } finally {
+      [...mocks,aggregate].forEach(mock=>mock.mockRestore());
     }
   });
 });

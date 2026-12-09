@@ -1,0 +1,532 @@
+[
+  {
+    "path": "/",
+    "width": 390,
+    "errors": [],
+    "warnings": [
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram",
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram"
+    ],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4"
+      ]
+    ],
+    "scanError": "TimeoutError: locator.waitFor: Timeout 8000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('main').first() to be visible\u001b[22m\n"
+  },
+  {
+    "path": "/login",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/signup",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/reset-password",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/forgot-password",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/preview",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/local-preview/gemini-usage"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/admin",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/studio",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/workbench",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/profile",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/account",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/dashboard",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/subscription",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/refer",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/plugins",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/support",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/tutorials",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/editor/0123456789abcdef01234567",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/login",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/signup",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/",
+    "width": 1440,
+    "errors": [],
+    "warnings": [
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram",
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram"
+    ],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4"
+      ]
+    ],
+    "scanError": "TimeoutError: locator.waitFor: Timeout 8000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('main').first() to be visible\u001b[22m\n"
+  },
+  {
+    "path": "/forgot-password",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/reset-password",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/preview",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/local-preview/gemini-usage"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/admin",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/workbench",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/studio",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/dashboard",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/profile",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/account",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/subscription",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/refer",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/plugins",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/support",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/editor/0123456789abcdef01234567",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/tutorials",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  }
+]

@@ -12,11 +12,15 @@
   },
   "scripts": {
     "dev": "concurrently -k \"npm run dev -w frontend\" \"npm run dev -w backend\" \"npm run dev -w worker\"",
+    "dev:mock": "tsx scripts/dev-mock.ts",
+    "verify:env": "tsx scripts/verify-env.ts",
     "dev:preview": "concurrently -k \"npm run dev -w frontend -- --hostname 127.0.0.1\" \"npm run preview:render\"",
+    "preview:accounts": "tsx --env-file=backend/.env backend/src/account-preview.ts",
     "preview:render": "tsx --env-file-if-exists=.env.preview backend/src/local-render.ts",
     "build": "npm run build -w frontend",
     "check": "tsc --noEmit && tsc --noEmit -p frontend",
     "test": "vitest run",
+    "e2e": "npm exec -w frontend -- playwright test",
     "lint": "eslint frontend/app backend/src worker/src shared"
   },
   "devDependencies": {
@@ -31,3 +35,4 @@
     "@types/node": "^24"
   }
 }
+

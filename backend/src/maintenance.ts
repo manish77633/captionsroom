@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Queue } from 'bullmq';
 import type { S3Client } from '@aws-sdk/client-s3';
 import type { Logger } from 'pino';
+import type { Types } from 'mongoose';
 import { Processing, Project } from '../../shared/db.js';
 import { queues, type QueueName } from '../../shared/editor.js';
 import { discardUpload, uploadFields } from './uploads.js';
@@ -13,6 +14,36 @@ const maintenanceLease=4*minute;
 export function addProcessingJob(queue:JobQueues,kind:QueueName,record:string) {
   return queue[kind].add(kind,{record},{jobId:record,attempts:kind==='metadata'?1:3,
     backoff:{type:'exponential',delay:4000},removeOnComplete:1000,removeOnFail:1000});
+}
+
+type CleanupProject = {_id:Types.ObjectId;owner:Types.ObjectId;source?:string|null;preview?:string|null;thumbnail?:string|null};
+
+export async function scheduleProjectCleanup(queue:JobQueues,project:CleanupProject) {
+  if(!await Project.exists({_id:project._id,deleted:true,cleanupPending:true})) return;
+  const active={project:project._id,kind:'cleanup',active:true};
+  if(await Processing.exists(active)) return;
+  const keys=[project.source,project.preview,project.thumbnail].filter((key):key is string=>Boolean(key));
+  try {
+    const job=await Processing.create({...active,owner:project.owner,snapshot:{keys}});
+    await addProcessingJob(queue,'cleanup',String(job._id));
+  } catch(error) {
+    // The active project/kind index is the last arbiter if request and maintenance race.
+    if((error as {code?:number}).code!==11000) throw error;
+  }
+}
+
+export async function recoverProjectCleanup(queue:JobQueues,log:Logger) {
+  const projects=await Project.find({cleanupPending:true,deleted:true})
+    .sort({cleanupCheckedAt:1}).limit(25).select('owner source preview thumbnail').lean();
+  await Promise.all(projects.map(async project=>{
+    try {
+      await Project.updateOne({_id:project._id,cleanupPending:true},
+        {$set:{cleanupCheckedAt:new Date()}},{timestamps:false});
+      await scheduleProjectCleanup(queue,project);
+    } catch(error) {
+      log.warn({project:String(project._id),error:error instanceof Error ? error.name : 'Error'},'Project cleanup will be retried');
+    }
+  }));
 }
 
 export function recoveryAction(status:string, queueStatus:string|undefined, reconciliations:number) {
@@ -86,7 +117,7 @@ export function startMaintenance(queue:JobQueues,s3:S3Client,bucket:string,log:L
       const token=randomUUID();
       if(await redis.runCommand('captionroomAcquireMaintenance',[maintenanceKey,token,maintenanceLease])!=='OK') return;
       try {
-        const results=await Promise.allSettled([reconcile(queue,log),removeExpiredUploads(s3,bucket,log)]);
+        const results=await Promise.allSettled([reconcile(queue,log),removeExpiredUploads(s3,bucket,log),recoverProjectCleanup(queue,log)]);
         if(results.some(result=>result.status==='rejected')) log.warn('A maintenance operation failed and will be retried');
       } finally {
         await redis.runCommand('captionroomReleaseMaintenance',[maintenanceKey,token]);

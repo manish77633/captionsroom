@@ -1,3 +1,4 @@
+import {Readable} from 'node:stream';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -12,16 +13,20 @@ import { Types } from 'mongoose';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import nodemailer from 'nodemailer';
-import { User, Session, Project, Processing } from '../../shared/db.js';
+import { onboardingList, starterVideos } from "../../shared/onboarding.js";
+import { User, Session, Project, Processing, OnboardingCatalog, Subscription, SubscriptionPayment } from '../../shared/db.js';
 import { storageEnv, redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
-import { defaultStyle, editorSchema, language, exportSettings, queues, styleSchema, type QueueName } from '../../shared/editor.js';
+import { captionSchema, defaultStyle, editorSchema, language, exportSettings, queues, styleSchema, type QueueName } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import {
   multipartPartSize, multipartThreshold, completionSchema, uploadTokenSchema, uploadFields,
   stageMultipart, signedParts, discardUpload, headUpload, confirmMultipart,
 } from './uploads.js';
-import { addProcessingJob, startMaintenance, type JobQueues } from './maintenance.js';
+import { addProcessingJob, scheduleProjectCleanup, startMaintenance, type JobQueues } from './maintenance.js';
+import { billingEnv, createBilling } from './billing.js';
+import { AuditEvent } from './audit-event.js';
+import { safeReturnPath } from '../../shared/auth-destination.js';
 
 export const envSchema = storageEnv.extend({
   FRONTEND_URL:z.url(), JWT_ACCESS_SECRET:z.string().min(32), JWT_REFRESH_SECRET:z.string().min(32),
@@ -30,6 +35,9 @@ export const envSchema = storageEnv.extend({
   MAX_UPLOAD_SIZE_MB:z.coerce.number().int().min(1).max(1024).default(256),
   SIGNED_URL_EXPIRY_SECONDS:z.coerce.number().int().min(60).max(3600).default(900),
   SMTP_URL:z.string().optional(), MAIL_FROM:z.string().optional(),
+  MONTHLY_GENERATION_MINUTES:z.coerce.number().int().positive().default(30),
+  GOOGLE_CLIENT_ID:z.string().trim().optional(), GOOGLE_CLIENT_SECRET:z.string().trim().optional(),
+  ...billingEnv.shape,
   TRUST_PROXY_HOPS:z.coerce.number().int().min(0).max(3).default(0),
 });
 type Env = z.infer<typeof envSchema>;
@@ -41,39 +49,81 @@ const id = (value:unknown) => z.string().regex(/^[a-f0-9]{24}$/).parse(value);
 const email = z.email().max(254).transform(v=>v.toLowerCase());
 const password = z.string().min(10).max(72).refine(value => Buffer.byteLength(value) <= 72);
 const name = z.string().trim().min(1).max(100);
+const profileFields=z.object({
+  phone:z.string().trim().max(32),language:z.string().trim().max(60),gender:z.string().trim().max(60),
+  address1:z.string().trim().max(160),address2:z.string().trim().max(160),city:z.string().trim().max(100),
+  state:z.string().trim().max(100),postalCode:z.string().trim().max(24),country:z.string().trim().max(100),
+}).partial();
 const hash = (value:string) => createHash('sha256').update(value).digest('hex');
 const mime = z.enum(['video/mp4','video/quicktime','video/webm']);
-const projectList = 'name duration width height updatedAt thumbnail source';
+const projectList = 'name duration width height updatedAt thumbnail source preview bytes';
 
-export function createApp(env:Env) {
+export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
+  if(mockMode && env.NODE_ENV==='production') throw new Error('Mock authentication is unavailable in production');
+  if(accountPreview && env.NODE_ENV==='production') throw new Error('Account preview requires development mode');
   const app = express();
   const log = pino();
   const origin = new URL(env.FRONTEND_URL).origin;
+  function requestAudit(req:Request) {
+    return {ip:req.ip?.slice(0,128),userAgent:req.get('User-Agent')?.slice(0,300)};
+  }
+  async function recordAudit(req:Request,actor:string,action:string,target:string,after?:object) {
+    if(AuditEvent.db.readyState!==1) return;
+    await AuditEvent.create({actor,action,target,after,at:new Date(),...requestAudit(req)})
+      .catch(()=>log.error({action},'Audit event could not be recorded'));
+  }
+  const acceptedOrigins = new Set([origin]);
+  if(accountPreview && origin==='http://localhost:3000') acceptedOrigins.add('http://127.0.0.1:3000');
   const bucket = env.R2_BUCKET_NAME;
+  const billing = createBilling(env);
   const s3 = storageClient(env);
   const connection = {...redisConnection(env.REDIS_URL),maxRetriesPerRequest:1,commandTimeout:5000};
-  const queue = Object.fromEntries(queues.map(kind=>[kind,new Queue(kind,{connection})])) as JobQueues;
-  for (const q of Object.values(queue)) q.on('error', err=>log.error({error:err.name,queue:q.name},'Queue connection failed'));
+  const queue = accountPreview ? undefined : Object.fromEntries(queues.map(kind=>[kind,new Queue(kind,{connection})])) as JobQueues;
+  for (const q of Object.values(queue ?? {})) q.on('error', err=>log.error({error:err.name,queue:q.name},'Queue connection failed'));
   const secure = env.NODE_ENV === 'production';
   const cookie = {httpOnly:true,secure,sameSite:'lax' as const,path:'/'};
+  const tabId=z.string().regex(/^[a-f0-9]{32}$/);
+  const authCookie=(res:Response)=>({...cookie,path:res.locals.authPath ?? '/'});
+  const accessName=(res:Response)=>res.locals.authPath?'cr_tab_access':'cr_access';
+  const refreshName=(res:Response)=>res.locals.authPath?'cr_tab_refresh':'cr_refresh';
   const accessAge = 15*60;
   const refreshAge = 14*24*3600;
   const signMedia = (key:string) => getSignedUrl(s3,new GetObjectCommand({Bucket:bucket,Key:key}),
     {expiresIn:env.SIGNED_URL_EXPIRY_SECONDS});
   const sessionKey = (token:string) => hash(env.JWT_REFRESH_SECRET + ':' + token);
-  async function issue(res:Response,userId:string) {
+  const refreshMatch=(req:Request,res:Response)=>({
+    tokenHash:sessionKey(req.cookies[refreshName(res)] || ''),
+    tab:res.locals.tab ?? null,
+  });
+  function logoutMatch(req:Request,res:Response) {
+    const {tokenHash,tab}=refreshMatch(req,res);
+    return {tab,$or:[{tokenHash},{previousTokenHash:tokenHash}]};
+  }
+  function writeAuthCookies(res:Response,id:string,userId:string,version:number,refresh:string) {
+    res.cookie(accessName(res),jwt.sign({sid:id,version,tab:res.locals.tab,rotation:sessionKey(refresh)},env.JWT_ACCESS_SECRET,
+      {subject:userId,algorithm:'HS256',expiresIn:accessAge}),{...authCookie(res),maxAge:accessAge*1000});
+    res.cookie(refreshName(res),refresh,{...authCookie(res),maxAge:refreshAge*1000});
+  }
+  async function issue(res:Response,userId:string,version=0) {
     const refresh = randomBytes(48).toString('base64url');
-    const session = await Session.create({user:userId,tokenHash:sessionKey(refresh),expires:new Date(Date.now()+refreshAge*1000)});
-    res.cookie('cr_access',jwt.sign({sid:String(session._id)},env.JWT_ACCESS_SECRET,{subject:userId,algorithm:'HS256',expiresIn:accessAge}),{...cookie,maxAge:accessAge*1000});
-    res.cookie('cr_refresh',refresh,{...cookie,maxAge:refreshAge*1000});
+    const session = await Session.create({user:userId,version,tab:res.locals.tab,tokenHash:sessionKey(refresh),expires:new Date(Date.now()+refreshAge*1000)});
+    writeAuthCookies(res,String(session._id),userId,version,refresh);
+  }
+  async function replaceSession(req:Request,res:Response,userId:string,version?:number) {
+    const previous=req.cookies[refreshName(res)];
+    if(previous) await Session.deleteOne(logoutMatch(req,res));
+    await issue(res,userId,version);
   }
   const auth = async (req:Request,res:Response,next:NextFunction) => {
+    res.set('Cache-Control','private, no-store');
     let claims:jwt.JwtPayload;
-    try { claims = jwt.verify(req.cookies.cr_access || '',env.JWT_ACCESS_SECRET,{algorithms:['HS256']}) as jwt.JwtPayload; }
+    try { claims = jwt.verify(req.cookies[accessName(res)] || '',env.JWT_ACCESS_SECRET,{algorithms:['HS256']}) as jwt.JwtPayload; }
     catch { return fail(401,'Sign in to continue'); }
-    const session = await Session.exists({_id:claims.sid,user:claims.sub,expires:{$gt:new Date()}});
+    if(claims.tab!==res.locals.tab) return fail(401,'Sign in to continue');
+    const session = await Session.exists({_id:claims.sid,user:claims.sub,expires:{$gt:new Date()},
+      ...(typeof claims.rotation==='string'?{tokenHash:claims.rotation}:{})});
     const user = session && await User.findOne({_id:claims.sub,disabled:false});
-    if (!user) return fail(401,'Sign in to continue');
+    if (!user || (claims.version ?? 0)!==(user.sessionVersion ?? 0)) return fail(401,'Sign in to continue');
     res.locals.user = user;
     next();
   };
@@ -88,13 +138,13 @@ export function createApp(env:Env) {
     id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,transcript:project.transcript,
     duration:project.duration,width:project.width,height:project.height,audio:project.audio,
     uploaded:Boolean(project.source), video:project.preview ? await signMedia(project.preview) : null,
+    ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner)} : {}),
   });
-  async function withQuota<T>(res:Response,operation:()=>Promise<T>) {
-    const user=owner(res);
+  async function withQuota<T>(res:Response,operation:()=>Promise<T>,user=owner(res),leaseMs=120_000) {
     const token=randomUUID();
     const lease=await User.updateOne({_id:user,disabled:false,$or:[
       {quotaLeaseUntil:null},{quotaLeaseUntil:{$lt:new Date()}},
-    ]},{$set:{quotaLeaseUntil:new Date(Date.now()+120_000),quotaLeaseToken:token}},{timestamps:false});
+    ]},{$set:{quotaLeaseUntil:new Date(Date.now()+leaseMs),quotaLeaseToken:token}},{timestamps:false});
     if(!lease.modifiedCount) return fail(409,'Your account is handling another request. Try again.');
     try {
       return await operation();
@@ -104,13 +154,38 @@ export function createApp(env:Env) {
         .catch(()=>log.warn('Account quota lock could not be released'));
     }
   }
-  async function enqueue(res:Response, project:string, kind:QueueName,snapshot:unknown) {
+  async function generationUsage(user:string, credits: readonly {month?:Date|null;minutes?:number|null}[] = [], now=new Date()) {
+    const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+    const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
+    const [month]=await Processing.aggregate<{usedSeconds:number;reservedSeconds:number;completed:number}>([
+      {$match:{owner:new Types.ObjectId(user),kind:'transcription',createdAt:{$gte:start,$lt:end}}},
+      {$group:{_id:null,
+        usedSeconds:{$sum:{$cond:[{$gt:['$apiCalls',0]},{$ifNull:['$generationSeconds',0]},0]}},
+        reservedSeconds:{$sum:{$cond:[{$and:['$active',{$not:[{$gt:['$apiCalls',0]}]}]},{$ifNull:['$generationSeconds',0]},0]}},
+        completed:{$sum:{$cond:[{$eq:['$status','completed']},1,0]}}}},
+    ]);
+    return generationAllowance(user,credits,now,month?.usedSeconds,month?.reservedSeconds,month?.completed);
+  }
+  async function generationAllowance(user:string, credits:readonly {month?:Date|null;minutes?:number|null}[],now:Date,
+    usedSeconds=0,reservedSeconds=0,completed=0) {
+    const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+    const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
+    const bonus = (credits ?? []).filter(credit=>credit.month?.getTime()===start.getTime()).reduce((sum,credit)=>sum+(credit.minutes ?? 0),0);
+    const limitSeconds=(Math.max(env.MONTHLY_GENERATION_MINUTES,await billing.webMinutes(user,now))+bonus)*60;
+    return {usedSeconds,reservedSeconds,completed,limitSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds-reservedSeconds),resetsAt:end.toISOString()};
+  }
+  async function enqueue(res:Response, project:string, kind:QueueName,snapshot:unknown,generationSeconds?:number) {
     let job;
-    const create=()=>Processing.create({owner:owner(res),project,kind,snapshot});
+    const create=()=>Processing.create({owner:owner(res),project,kind,snapshot,generationSeconds});
     try {
       job=kind==='cleanup' ? await create() : await withQuota(res,async()=>{
         await jobLimit(res);
         if(!await Project.exists({_id:project,owner:owner(res),deleted:false})) return fail(404,'Project unavailable');
+        if(generationSeconds!==undefined){
+          const user=owner(res);
+          if(await Processing.exists({owner:user,kind:'transcription',active:true})) return fail(409,'A subtitle generation is already in progress');
+          if(generationSeconds>(await generationUsage(user,res.locals.user.generationCredits)).remainingSeconds) return fail(429,'Monthly subtitle generation allowance exceeded');
+        }
         return create();
       });
     }
@@ -119,7 +194,7 @@ export function createApp(env:Env) {
       throw error;
     }
     try {
-      await addProcessingJob(queue,kind,String(job._id));
+      if(queue) await addProcessingJob(queue,kind,String(job._id));
     } catch {
       log.warn({job:String(job._id),kind},'Processing is recorded and awaits queue recovery');
     }
@@ -172,58 +247,165 @@ export function createApp(env:Env) {
   }
   app.disable('x-powered-by');
   app.set('trust proxy',env.TRUST_PROXY_HOPS || false);
-  app.use(helmet(),express.json({limit:'4mb'}),cookieParser());
+  app.use(helmet());
+  app.post('/api/billing/razorpay/webhook',express.raw({type:'application/json',limit:'128kb'}),async(req,res)=>{
+    if(!billing.configured) return fail(503,'Billing is unavailable');
+    if(!Buffer.isBuffer(req.body) || !await billing.webhook(req.body,req.get('X-Razorpay-Signature') ?? ''))
+      return fail(400,'Invalid webhook signature');
+    res.sendStatus(204);
+  });
   app.use('/api',(req,res,next)=>{
-    if(req.headers.origin === origin) {
-      res.set('Access-Control-Allow-Origin',origin).set('Access-Control-Allow-Credentials','true').vary('Origin');
+    const requestOrigin=req.headers.origin;
+    const accepted=requestOrigin && acceptedOrigins.has(requestOrigin);
+    if(accepted) {
+      res.set('Access-Control-Allow-Origin',requestOrigin).set('Access-Control-Allow-Credentials','true').vary('Origin');
     }
     if (req.method === 'OPTIONS') {
-      if(req.headers.origin !== origin) return fail(403,'Origin rejected');
+      if(!accepted) return fail(403,'Origin rejected');
       res.set('Access-Control-Allow-Methods','GET, POST, PATCH, PUT, DELETE').set('Access-Control-Allow-Headers','Content-Type');
       return res.sendStatus(204);
     }
-    if (!['GET','HEAD'].includes(req.method) && req.headers.origin !== origin) return fail(403,'Origin rejected');
+    if (!['GET','HEAD'].includes(req.method) && !accepted) return fail(403,'Origin rejected');
     next();
   });
   app.use('/api',rateLimit({windowMs:60000,limit:240,message:{error:'Too many requests'}}));
+  app.use(express.json({limit:'4mb'}),cookieParser());
   app.get(['/api/health','/api/v1/health'], async (_req,res)=>{
-    await queue.metadata.waitUntilReady();
+    await queue?.metadata.waitUntilReady();
     await Project.db.db!.admin().ping();
-    res.json({status:'ok'});
+    res.json(accountPreview?{status:'ok',mode:'account-preview'}:{status:'ok'});
   });
   const routes = express.Router();
+  app.use('/api/tab/:tab',(req,res,next)=>{
+    const scope=tabId.parse(req.params.tab);
+    res.locals.authPath='/api/tab/'+scope;
+    res.locals.tab=scope;
+    res.set('Cache-Control','private, no-store');
+    next();
+  },routes);
   app.use(['/api/v1','/api'],routes);
+  routes.get('/dev/health',(_req,res)=>{
+    res.set('Cache-Control','no-store').json({adapters:{
+      accounts:accountPreview?'MOCK':'REAL',database:accountPreview?'MOCK':'REAL',
+      queue:queue?'REAL':'MOCK',google:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?'REAL':'MOCK',
+      storage:accountPreview?'MOCK':'REAL',razorpay:billing.configured?'REAL':'MOCK',
+      email:env.SMTP_URL&&env.MAIL_FROM?'REAL':'MOCK',
+    }});
+  });
   const slow = rateLimit({windowMs:15*60000,limit:30,message:{error:'Too many authentication attempts'}});
+  const googleEnabled=Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+  const googleMock=mockMode&&!googleEnabled;
+  const googleRedirect=origin+'/api/auth/google/callback';
+  const googleCookie={...cookie,path:'/api/auth/google/callback'};
+  const destination=(target:unknown,role:string)=>safeReturnPath(target,role) ?? (role==='admin'?'/admin':'/dashboard');
+  routes.get('/auth/options',(_req,res)=>res.json({google:googleEnabled,...(googleMock?{googleMock:true}:{})}));
+  routes.get('/auth/google',slow,(_req,res)=>{
+    if(!googleEnabled) return fail(503,'Google sign-in is unavailable');
+    const nonce=randomBytes(32).toString('base64url');
+    const scope=res.locals.tab as string|undefined;
+    const state=scope ? scope+'.'+nonce : nonce;
+    const verifier=randomBytes(32).toString('base64url');
+    const proof=scope ? 'cr_google_'+nonce : 'cr_google';
+    const returnTo=safeReturnPath(_req.query.returnTo);
+    res.cookie(proof,state+':'+verifier+':'+encodeURIComponent(returnTo??''),{...googleCookie,maxAge:600_000});
+    const query=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID!,redirect_uri:googleRedirect,
+      response_type:'code',scope:'openid email profile',state,
+      code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'});
+    res.redirect('https://accounts.google.com/o/oauth2/v2/auth?'+query);
+  });
+  routes.get('/auth/google/callback',slow,async(req,res)=>{
+    const presented=typeof req.query.state==='string'?req.query.state:'';
+    const scoped=/^([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(presented);
+    const proof=scoped?'cr_google_'+scoped[2]:'cr_google';
+    const [state,verifier,returnTo='']=String(req.cookies[proof] ?? '').split(':');
+    res.clearCookie(proof,googleCookie);
+    const unsuccessful=(reason:string)=>res.redirect(origin+'/login?google='+reason);
+    if(!googleEnabled || !state || !verifier || presented!==state || typeof req.query.code!=='string')
+      return unsuccessful('failed');
+    try {
+      const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',signal:AbortSignal.timeout(8000),
+        body:new URLSearchParams({code:req.query.code,client_id:env.GOOGLE_CLIENT_ID!,client_secret:env.GOOGLE_CLIENT_SECRET!,
+          redirect_uri:googleRedirect,grant_type:'authorization_code',code_verifier:verifier})});
+      if(!tokenResponse.ok) return unsuccessful('failed');
+      const token=z.object({access_token:z.string().min(1)}).parse(await tokenResponse.json());
+      const profileResponse=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{signal:AbortSignal.timeout(8000),
+        headers:{Authorization:'Bearer '+token.access_token}});
+      if(!profileResponse.ok) return unsuccessful('failed');
+      const profile=z.object({sub:z.string().min(1).max(255),email,email_verified:z.literal(true),
+        name:z.string().optional(),picture:z.url({protocol:/^https$/}).optional()}).parse(await profileResponse.json());
+      let user=await User.findOne({googleSubject:profile.sub});
+      if(!user){
+        if(await User.exists({email:profile.email})) return unsuccessful('existing-account');
+        try {
+          user=await User.create({googleSubject:profile.sub,email:profile.email,
+            name:profile.name?.trim().slice(0,100)||profile.email.slice(0,100),picture:profile.picture});
+        } catch(error) {
+          if((error as {code?:number}).code!==11000) throw error;
+          user=await User.findOne({googleSubject:profile.sub});
+          if(!user) return unsuccessful('existing-account');
+        }
+      }
+      if(user.disabled) return unsuccessful('failed');
+      await User.updateOne({_id:user._id},{lastSeen:new Date(),picture:profile.picture});
+      if(scoped) {
+        res.locals.tab=scoped[1];
+        res.locals.authPath='/api/tab/'+scoped[1];
+      }
+      await issue(res,String(user._id),user.sessionVersion);
+      return res.redirect(origin+destination(decodeURIComponent(returnTo),user.role));
+    } catch {
+      log.warn('Google sign-in could not be completed');
+      return unsuccessful('failed');
+    }
+  });
+  routes.post('/auth/google/mock',slow,async(req,res)=>{
+    if(!googleMock) return fail(404,'Route not found');
+    const {account,returnTo}=z.object({account:z.literal('demo'),returnTo:z.string().max(512).optional()}).parse(req.body);
+    const user=await User.findOne({email:account+'@example.com',role:'user',disabled:false});
+    if(!user) return fail(503,'The mock workspace has not seeded its demo account');
+    await replaceSession(req,res,String(user._id),user.sessionVersion);
+    await User.updateOne({_id:user._id},{lastSeen:new Date()});
+    res.json({name:user.name,role:user.role,redirectTo:destination(returnTo,user.role)});
+  });
   routes.post('/auth/signup',slow,async(req,res)=>{
-    const fields = z.object({email,name,password}).parse(req.body);
+    const {returnTo,...fields} = z.object({email,name,password,returnTo:z.string().max(512).optional()}).parse(req.body);
     if (await User.exists({email:fields.email})) return fail(409,'That email is already registered');
     const user=await User.create({email:fields.email,name:fields.name,hash:await bcrypt.hash(fields.password,12),lastSeen:new Date()});
-    await issue(res,String(user._id));
-    res.status(201).json({name:user.name});
+    await replaceSession(req,res,String(user._id),user.sessionVersion);
+    res.status(201).json({name:user.name,redirectTo:destination(returnTo,'user')});
   });
   routes.post('/auth/login',slow,async(req,res)=>{
-    const fields=z.object({email,password:z.string().max(72)}).parse(req.body);
+    const fields=z.object({email,password:z.string().max(72),returnTo:z.string().max(512).optional()}).parse(req.body);
     const user=await User.findOne({email:fields.email,disabled:false}).select('+hash');
-    if(!user || !await bcrypt.compare(fields.password,user.hash)) return fail(401,'Email or password is incorrect');
-    await issue(res,String(user._id));
+    if(!user?.hash || !await bcrypt.compare(fields.password,user.hash)) return fail(401,'Email or password is incorrect');
+    await replaceSession(req,res,String(user._id),user.sessionVersion);
     await User.updateOne({_id:user._id},{lastSeen:new Date()});
-    res.json({name:user.name});
+    res.json({name:user.name,role:user.role,redirectTo:destination(fields.returnTo,user.role)});
   });
   routes.post('/auth/refresh',async(req,res)=>{
-    const previous=await Session.findOneAndDelete({tokenHash:sessionKey(req.cookies.cr_refresh || ''),expires:{$gt:new Date()}});
-    if(!previous || !await User.exists({_id:previous.user,disabled:false})) return fail(401,'Session expired');
-    await issue(res,String(previous.user));
+    const refresh=randomBytes(48).toString('base64url');
+    const current=refreshMatch(req,res);
+    const previous=await Session.findOneAndUpdate({...current,expires:{$gt:new Date()}},{$set:{
+      tokenHash:sessionKey(refresh),previousTokenHash:current.tokenHash,expires:new Date(Date.now()+refreshAge*1000),
+    }});
+    const user=previous && await User.findOne({_id:previous.user,disabled:false}).select('sessionVersion').lean();
+    if(!user || !previous || (previous.version ?? 0)!==(user.sessionVersion ?? 0)) return fail(401,'Session expired');
+    writeAuthCookies(res,String(previous._id),String(previous.user),user.sessionVersion ?? 0,refresh);
     res.json({});
   });
   routes.post('/auth/logout',async(req,res)=>{
-    await Session.deleteOne({tokenHash:sessionKey(req.cookies.cr_refresh || '')});
-    res.clearCookie('cr_access',cookie).clearCookie('cr_refresh',cookie).json({});
+    await Session.deleteOne(logoutMatch(req,res));
+    res.clearCookie(accessName(res),authCookie(res)).clearCookie(refreshName(res),authCookie(res)).json({});
+  });
+  routes.post('/auth/logout-all',auth,async(req,res)=>{
+    await User.updateOne({_id:owner(res)},{$inc:{sessionVersion:1}});
+    res.clearCookie(accessName(res),authCookie(res)).clearCookie(refreshName(res),authCookie(res)).json({});
   });
   routes.post('/auth/forgot',slow,async(req,res)=>{
     const address=z.object({email}).parse(req.body).email;
     if(!env.SMTP_URL || !env.MAIL_FROM) return fail(503,'Password recovery email is unavailable');
     const token=randomBytes(32).toString('hex');
-    const user=await User.findOneAndUpdate({email:address,disabled:false},{resetHash:hash(token),resetExpiry:new Date(Date.now()+1800000)});
+    const user=await User.findOneAndUpdate({email:address,disabled:false,hash:{$type:'string'}},{resetHash:hash(token),resetExpiry:new Date(Date.now()+1800000)});
     if(user) await nodemailer.createTransport(env.SMTP_URL).sendMail({from:env.MAIL_FROM,to:address,subject:'Reset your Captionroom password',
       text:'Reset your password within 30 minutes: '+origin+'/reset-password?token='+token});
     res.json({});
@@ -231,9 +413,8 @@ export function createApp(env:Env) {
   routes.post('/auth/reset',slow,async(req,res)=>{
     const fields=z.object({token:z.string().regex(/^[a-f0-9]{64}$/),password}).parse(req.body);
     const user=await User.findOneAndUpdate({resetHash:hash(fields.token),resetExpiry:{$gt:new Date()},disabled:false},
-      {$set:{hash:await bcrypt.hash(fields.password,12)},$unset:{resetHash:1,resetExpiry:1}});
+      {$set:{hash:await bcrypt.hash(fields.password,12)},$unset:{resetHash:1,resetExpiry:1},$inc:{sessionVersion:1}});
     if(!user) return fail(400,'Reset link is invalid or expired');
-    await Session.deleteMany({user:user._id});
     res.json({});
   });
   routes.get('/templates/usage',async(_req,res)=>{
@@ -245,15 +426,68 @@ export function createApp(env:Env) {
     ]);
     res.json(Object.fromEntries(counts.map(({_id,users})=>[_id,users])));
   });
+  const readCatalog = async () => await OnboardingCatalog.findById('onboarding').select('revision videos').lean()
+    ?? {revision:0,videos:starterVideos};
+  routes.get('/onboarding-videos',async(_req,res)=>{
+    const catalog=await readCatalog();
+    res.set('Cache-Control','no-store').json(catalog.videos.filter(video=>video.published));
+  });
   routes.use(auth);
+  if(accountPreview) routes.use((req,_res,next)=>{
+    if(/^\/projects\/[^/]+\/(upload|transcribe|exports)(\/|$)|^\/jobs\/[^/]+\/(cancel|download)(\/|$)/.test(req.path))
+      return fail(503,'Cloud video processing is unavailable in the local account preview');
+    next();
+  });
+  routes.get('/billing',async(_req,res)=>res.json(await billing.account(owner(res))));
+  routes.get('/billing/payments/:id/receipt',async(req,res)=>{
+    const url=await billing.receipt(owner(res),billing.paymentId.parse(req.params.id));
+    if(!url) return fail(404,'Receipt unavailable');
+    res.json({url});
+  });
+  routes.post('/billing/checkout',async(req,res)=>{
+    const {plan}=z.object({plan:billing.planKey}).parse(req.body);
+    if(!billing.available(plan)) return fail(503,'Checkout is unavailable for this plan');
+    const checkout=await withQuota(res,()=>billing.checkout(owner(res),plan));
+    if(!checkout) return fail(409,'An existing subscription or checkout is already in progress for this product');
+    res.json(checkout);
+  });
+  routes.post('/billing/cancel',async(req,res)=>{
+    if(!billing.configured) return fail(503,'Billing is unavailable');
+    const {id}=z.object({id:billing.providerId}).parse(req.body);
+    if(!await withQuota(res,()=>billing.cancel(owner(res),id))) return fail(404,'Subscription unavailable');
+    res.json({});
+  });
   routes.get('/account',async(_req,res)=>{
     const user=res.locals.user;
-    res.json({name:user.name,email:user.email,role:user.role,templates:user.templates,...await usage(owner(res)),
-      storageLimit:user.storageLimit,jobLimit:user.jobLimit});
+    res.json({name:user.name,email:user.email,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await usage(owner(res)),
+      storageLimit:user.storageLimit,jobLimit:user.jobLimit,maxUploadBytes:env.MAX_UPLOAD_SIZE_MB*1024**2,
+      ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits)});
   });
-  routes.get('/account/usage',async(_req,res)=>res.json(await usage(owner(res))));
+  const activityQuery=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),
+    kind:z.enum(['transcription','render']).default('transcription'),
+    status:z.enum(['queued','running','retrying','completed','failed','cancelled','cancelling']).optional()});
+  async function accountActivity(target:string, query:unknown) {
+    const {page,kind,status}=activityQuery.parse(query);
+    const jobs=await Processing.find({owner:target,kind,...(status?{status}:{})})
+      .select('project kind status progress error createdAt generationSeconds apiCalls active')
+      .sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(26).lean();
+    const projectIds=jobs.map(job=>job.project).filter(Boolean);
+    const projects=await Project.find({owner:target,_id:{$in:projectIds}}).select('name deleted').lean();
+    const projectMap=new Map(projects.map(project=>[String(project._id),project]));
+    return {more:jobs.length>25,rows:jobs.slice(0,25).map(job=>{
+      const project=projectMap.get(String(job.project));
+      const quota=job.kind==='transcription' && typeof job.generationSeconds==='number'?
+        {seconds:job.generationSeconds,state:(job.apiCalls??0)>0?'used':job.active?'reserved':'released'}:undefined;
+      return {id:String(job._id),project:project?{id:String(project._id),name:project.name,deleted:project.deleted}:undefined,
+        status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota};
+    })};
+  }
+  routes.get('/account/activity',async(req,res)=>res.json(await accountActivity(owner(res),req.query)));
+  routes.get('/account/usage',async(_req,res)=>res.json({...await usage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits)}));
   routes.patch('/account',async(req,res)=>{
-    await User.updateOne({_id:owner(res)},z.object({name}).parse(req.body));
+    const fields=z.object({name,profile:profileFields.optional()}).parse(req.body);
+    const update={name:fields.name,...Object.fromEntries(Object.entries(fields.profile ?? {}).map(([key,value])=>['profile.'+key,value]))};
+    await User.updateOne({_id:owner(res)},{$set:update});
     res.json({});
   });
   routes.put('/account/templates',async(req,res)=>{
@@ -264,19 +498,27 @@ export function createApp(env:Env) {
   routes.post('/account/password',slow,async(req,res)=>{
     const data=z.object({current:z.string().max(72),password}).parse(req.body);
     const user=await User.findById(owner(res)).select('+hash');
-    if(!user || !await bcrypt.compare(data.current,user.hash)) return fail(400,'Current password is incorrect');
-    await User.updateOne({_id:user._id},{hash:await bcrypt.hash(data.password,12)});
-    await Session.deleteMany({user:user._id});
-    await issue(res,String(user._id));
+    if(!user?.hash || !await bcrypt.compare(data.current,user.hash)) return fail(400,'Current password is incorrect');
+    const updated=await User.findOneAndUpdate({_id:user._id,hash:user.hash,disabled:false},
+      {$set:{hash:await bcrypt.hash(data.password,12)},$unset:{resetHash:1,resetExpiry:1},$inc:{sessionVersion:1}},{new:true});
+    if(!updated) return fail(409,'The account changed. Sign in again before changing your password.');
+    await issue(res,String(updated._id),updated.sessionVersion);
     res.json({});
   });
   routes.get('/projects',async(req,res)=>{
     const {search,sort,page}=z.object({search:z.string().max(100).default(''),sort:z.enum(['recent','name']).default('recent'),page:z.coerce.number().int().min(1).max(1000).default(1)}).parse(req.query);
     const filter={owner:owner(res),deleted:false,...(search ? {name:{$regex:search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}} : {})};
-    const docs=await Project.find(filter).select(projectList).sort(sort==='name'?{name:1,_id:1}:{updatedAt:-1,_id:1}).skip((page-1)*24).limit(25).lean();
-    const slotOccupied=docs.length>0 || Boolean(await Project.exists({owner:owner(res),deleted:false}));
-    res.json({more:docs.length>24,slotOccupied,projects:await Promise.all(docs.slice(0,24).map(async p=>({
-      id:String(p._id),name:p.name,duration:p.duration,updatedAt:p.updatedAt,
+    const [docs,activeProject]=await Promise.all([
+      Project.find(filter).select(projectList).sort(sort==='name'?{name:1,_id:1}:{updatedAt:-1,_id:1}).skip((page-1)*24).limit(25).lean(),
+      Project.findOne({owner:owner(res),deleted:false}).select('name source uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
+    ]);
+    const slotOccupied=Boolean(activeProject);
+    res.json({more:docs.length>24,slotOccupied,activeProject:activeProject?{
+      id:String(activeProject._id),name:activeProject.name,uploaded:Boolean(activeProject.source),
+      uploading:Boolean(activeProject.uploadKey && activeProject.uploadExpires && activeProject.uploadExpires>new Date()),
+    }:null,projects:await Promise.all(docs.slice(0,24).map(async p=>({
+      id:String(p._id),name:p.name,duration:p.duration,updatedAt:p.updatedAt,bytes:p.bytes,width:p.width,height:p.height,
+      playback:p.preview ? await signMedia(p.preview) : null,
       thumbnail:p.thumbnail ? await signMedia(p.thumbnail) : null,status:p.duration ? 'Ready' : p.source ? 'Processing' : 'Awaiting video',
     })))});
   });
@@ -302,7 +544,8 @@ export function createApp(env:Env) {
     const p=await findProject(req,res);
     const latest=await withQuota(res,async()=>{
       if(await Processing.exists({project:p._id,active:true,kind:{$ne:'cleanup'}})) return fail(409,'Wait for processing or cancel the active job');
-      return await Project.findOneAndUpdate({_id:p._id,deleted:false},{$set:{deleted:true}}) ?? fail(404,'Project unavailable');
+      return await Project.findOneAndUpdate({_id:p._id,deleted:false},
+        {$set:{deleted:true,...(queue?{cleanupPending:true}:{})}}) ?? fail(404,'Project unavailable');
     });
     if(latest.uploadKey) {
       try {
@@ -310,8 +553,8 @@ export function createApp(env:Env) {
         await Project.updateOne({_id:p._id,uploadKey:latest.uploadKey},{$unset:uploadFields});
       } catch { log.warn('Project staging cleanup will be retried'); }
     }
-    const keys=[latest.source,latest.preview,latest.thumbnail].filter(Boolean);
-    await enqueue(res,String(p._id),'cleanup',{keys});
+    if(queue) await scheduleProjectCleanup(queue,latest)
+      .catch(()=>log.warn({project:String(latest._id)},'Project cleanup will be recovered'));
     res.json({});
   });
   routes.put('/projects/:id/editor',async(req,res)=>{
@@ -396,10 +639,43 @@ export function createApp(env:Env) {
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
     res.status(202).json(await enqueue(res,String(p._id),'metadata',{}));
   });
+  if(accountPreview) routes.post('/projects/:id/local-transcribe',async(req,res)=>{
+    const project=await findProject(req,res);
+    if(!req.is('application/octet-stream')) return fail(415,'Send the video as application/octet-stream');
+    const preferences=language.parse(req.query);
+    const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
+    const query=new URLSearchParams({spoken:preferences.spoken,script:preferences.script});
+    if(preferences.target) query.set('target',preferences.target);
+    const result=await withQuota(res,async()=>{
+      const user=owner(res);
+      await jobLimit(res);
+      const remaining=(await generationUsage(user,res.locals.user.generationCredits)).remainingSeconds;
+      if(remaining<1) return fail(429,'Monthly subtitle generation allowance exceeded');
+      const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
+        body:Readable.toWeb(req) as ReadableStream,
+        headers:{'Content-Type':'application/octet-stream',Origin:req.get('Origin')!,
+          'X-Generation-Allowance-Seconds':String(remaining)},
+        signal:AbortSignal.timeout(150_000)};
+      const response=await fetch('http://127.0.0.1:'+port+'/api/local-preview/transcribe?'+query,request)
+        .catch(()=>fail(503,'Local transcription service is unavailable'));
+      const data=await response.json().catch(()=>null);
+      if(!response.ok) return fail(response.status,typeof data?.error==='string'?data.error:'Local transcription failed');
+      const seconds=z.number().int().min(1).max(Math.min(remaining,900)).safeParse(data?.generationSeconds);
+      const parsed=z.array(captionSchema).min(1).max(2000).safeParse(data?.captions);
+      if(!seconds.success||!parsed.success) return fail(502,'Local transcription returned an invalid result');
+      const latest=await Project.exists({_id:project._id,owner:user,deleted:false});
+      if(!latest) return fail(404,'Project unavailable');
+      await Processing.create({owner:user,project:project._id,kind:'transcription',status:'completed',active:false,
+        progress:100,apiCalls:1,generationSeconds:seconds.data});
+      await recordAudit(req,user,'Subtitle generation completed',String(project._id),{generationSeconds:seconds.data});
+      return {captions:parsed.data};
+    },owner(res),180_000);
+    res.json(result);
+  });
   routes.post('/projects/:id/transcribe',async(req,res)=>{
     const p=await findProject(req,res);
     if(!p.duration || !p.audio) return fail(409,'A processed video with audio is required');
-    res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision}));
+    res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision},Math.ceil(p.duration)));
   });
   routes.post('/projects/:id/exports',async(req,res)=>{
     const p=await findProject(req,res);
@@ -434,30 +710,238 @@ export function createApp(env:Env) {
   routes.post('/jobs/:id/cancel',async(req,res)=>{
     const job=await Processing.findOneAndUpdate({_id:id(req.params.id),owner:owner(res),active:true,kind:{$ne:'cleanup'}},{status:'cancelling'});
     if(!job) return fail(409,'This job is no longer active');
-    const queued=await queue[job.kind as QueueName].getJob(String(job._id));
+    const queued=await queue?.[job.kind as QueueName].getJob(String(job._id));
     if(queued && ['waiting','delayed','prioritized'].includes(await queued.getState())) {
       const removed=await queued.remove().then(()=>true,()=>false);
       if(removed) await Processing.updateOne({_id:job._id,status:'cancelling'},{status:'cancelled',active:false});
     }
     res.json({});
   });
-  routes.get('/admin',admin,async(_req,res)=>{
-    const [users,activeUsers,projects,videos,usage,list,worker]=await Promise.all([
+  routes.get('/admin/onboarding',admin,async(_req,res)=>res.json(await readCatalog()));
+  routes.put('/admin/onboarding',admin,async(req,res)=>{
+    const {revision,videos}=z.object({revision:z.number().int().nonnegative(),videos:onboardingList}).parse(req.body);
+    const previous=await readCatalog();
+    if(previous.revision!==revision) return fail(409,'The catalog changed. Reload it before saving.');
+    const changed=(items:typeof videos,other:typeof videos)=>items.flatMap((video,position)=>{
+      const index=other.findIndex(item=>item.id===video.id);
+      if(index===position&&JSON.stringify(other[index])===JSON.stringify(video)) return [];
+      return [{...video,position:position+1}];
+    });
+    const result=await OnboardingCatalog.updateOne({_id:'onboarding',revision},{
+      $set:{videos,revision:revision+1},$push:{adminChanges:{actor:owner(res),action:'Onboarding catalog updated',
+        before:changed(previous.videos,videos),after:changed(videos,previous.videos),at:new Date()}},
+    },{upsert:revision===0}).catch(error=>{
+      if(error.code===11000) return fail(409,'The catalog changed. Reload it before saving.');
+      throw error;
+    });
+    if(!result.modifiedCount && !result.upsertedCount) return fail(409,'The catalog changed. Reload it before saving.');
+    res.json({revision:revision+1,videos});
+  });
+  const userFields='name email role disabled lastSeen jobLimit storageLimit generationCredits createdAt';
+  routes.get('/admin/users/:id/activity',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    if(!await User.exists({_id:target})) return fail(404,'User unavailable');
+    res.json(await accountActivity(target,req.query));
+  });
+  routes.get('/admin/users/:id',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    const user=await User.findById(target).select(userFields+' profile').lean() ?? fail(404,'User unavailable');
+    const {generationCredits,...account}=user;
+    const [generation,storage,projects,jobs,subscriptions,payments]=await Promise.all([
+      generationUsage(target,generationCredits),usage(target),
+      Project.find({owner:target,deleted:false}).select('name duration bytes updatedAt createdAt').sort({updatedAt:-1}).limit(25).lean(),
+      Processing.find({owner:target,kind:{$ne:'cleanup'}}).select('kind status progress error createdAt updatedAt project generationSeconds apiCalls')
+        .sort({createdAt:-1}).limit(50).lean(),
+      Subscription.find({owner:target}).select('plan status mode paidThrough cancelScheduled').sort({createdAt:-1}).limit(25).lean(),
+      SubscriptionPayment.find({owner:target}).select('plan mode amount currency paidAt').sort({paidAt:-1}).limit(25).lean(),
+    ]);
+    res.json({user:account,generation,storage,projects,jobs,subscriptions,payments});
+  });
+  const adminPage=z.coerce.number().int().min(1).max(10000).default(1);
+  const auditReason=z.string().trim().min(3).max(300);
+  routes.get('/admin/jobs',admin,async(req,res)=>{
+    const {page,kind,status,user,days,search}=z.object({page:adminPage,kind:z.enum(['metadata','render','transcription']).optional(),
+      status:z.enum(['queued','running','retrying','completed','failed','cancelled','cancelling','stalled']).optional(),user:z.string().optional(),
+      search:z.string().trim().max(100).default(''),
+      days:z.coerce.number().int().min(1).max(365).optional()}).parse(req.query);
+    const stale=status==='stalled'?{active:true,$or:[
+      {status:'running',updatedAt:{$lt:new Date(Date.now()-3600000)}},
+      {status:{$ne:'running'},updatedAt:{$lt:new Date(Date.now()-120000)}},
+    ]}:status?{status}:{};
+    const term=search?new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'):null;
+    const [accounts,projects]=term?await Promise.all([
+      User.distinct('_id',{email:term}),Project.distinct('_id',{name:term}),
+    ]):[[],[]];
+    const filter={kind:kind??{$ne:'cleanup'},...stale,...(user?{owner:id(user)}:{}),
+      ...(days?{createdAt:{$gte:new Date(Date.now()-days*86400000)}}:{}),
+      ...(term?{$and:[{$or:[{owner:{$in:accounts.map(String)}},{project:{$in:projects.map(String)}}]}]}:{})};
+    const rows=await Processing.find(filter).select('owner project kind status progress error createdAt updatedAt apiCalls generationSeconds')
+      .sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(26)
+      .populate('owner','email').populate('project','name').lean();
+    res.json({rows:rows.slice(0,25),more:rows.length>25,cloudProcessing:Boolean(queue)});
+  });
+  routes.post('/admin/jobs/:id/retry',admin,async(req,res)=>{
+    if(!queue) return fail(503,'Cloud video processing is unavailable');
+    const {reason}=z.object({reason:auditReason}).parse(req.body);
+    const original=id(req.params.id);
+    const job=await Processing.findOne({_id:original,kind:{$in:['metadata','render']},status:'failed',active:false}).lean()
+      ?? fail(404,'Failed upload processing or export job unavailable');
+    const target=String(job.owner);
+    const kind=job.kind as 'metadata'|'render';
+    const retry=await withQuota(res,async()=>{
+      const existing=await Processing.findOne({retryOf:original}).select('_id').lean();
+      if(existing) return {record:existing,created:false};
+      const user=await User.findOne({_id:target,disabled:false}).select('jobLimit').lean();
+      if(!user || !await Project.exists({_id:job.project,owner:target,deleted:false,source:{$type:'string'}}))
+        return fail(409,'The account or original video is unavailable');
+      if(await Processing.countDocuments({owner:target,active:true,kind:{$ne:'cleanup'}})>=(user.jobLimit ?? 2))
+        return fail(409,'The account is using all its processing slots');
+      try {
+        const record=await Processing.create({owner:job.owner,project:job.project,kind,snapshot:job.snapshot,retryOf:original,
+          adminChange:{actor:owner(res),action:'Job retried',reason,before:{job:original},after:{kind},at:new Date()}});
+        return {record,created:true};
+      } catch(error) {
+        if((error as {code?:number}).code===11000) return fail(409,'A job of this kind is already running for the project');
+        throw error;
+      }
+    },target);
+    const retryId=String(retry.record._id);
+    if(retry.created) await addProcessingJob(queue,kind,retryId).catch(()=>log.warn({job:retryId},'Retry awaits queue recovery'));
+    res.json({id:retryId});
+  });
+  routes.get('/admin/billing',admin,async(req,res)=>{
+    const {page,mode}=z.object({page:adminPage,mode:z.enum(['test','live']).optional()}).parse(req.query);
+    const filter=mode?{mode}:{};
+    const [subscriptions,payments]=await Promise.all([
+      Subscription.find(filter).select('owner plan status mode paidThrough cancelScheduled updatedAt').populate('owner','email')
+        .sort({updatedAt:-1,_id:-1}).skip((page-1)*25).limit(26).lean(),
+      SubscriptionPayment.find(filter).select('owner plan mode amount currency paidAt').populate('owner','email')
+        .sort({paidAt:-1,_id:-1}).skip((page-1)*25).limit(26).lean(),
+    ]);
+    res.json({subscriptions:subscriptions.slice(0,25),payments:payments.slice(0,25),more:subscriptions.length>25||payments.length>25,configured:billing.configured});
+  });
+  routes.get('/admin/audit',admin,async(req,res)=>{
+    const page=adminPage.parse(req.query.page);
+    const pipeline=[
+      {$unwind:'$adminChanges'},
+      {$project:{target:'$email',entry:'$adminChanges'}},
+      {$unionWith:{coll:OnboardingCatalog.collection.name,pipeline:[
+        {$unwind:'$adminChanges'},{$project:{target:{$literal:'Onboarding videos'},entry:'$adminChanges'}},
+      ]}},
+      {$unionWith:{coll:Processing.collection.name,pipeline:[
+        {$match:{adminChange:{$exists:true}}},{$project:{target:{$toString:'$_id'},entry:'$adminChange'}},
+      ]}},
+      {$sort:{'entry.at':-1 as const,_id:-1 as const}},{$skip:(page-1)*25},{$limit:26},
+      {$lookup:{from:User.collection.name,localField:'entry.actor',foreignField:'_id',as:'actors',pipeline:[{$project:{email:1}}]}},
+      {$project:{target:1,entry:1,actor:{$first:'$actors.email'}}},
+    ];
+    const rows=await User.aggregate(pipeline);
+    res.json({rows:rows.slice(0,25),more:rows.length>25});
+  });
+  routes.post('/admin/users/:id/credits',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    const {key,minutes,reason}=z.object({key:z.uuid(),minutes:z.number().int().min(1).max(10000),reason:auditReason}).parse(req.body);
+    const now=new Date(),month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+    const result=await User.updateOne({_id:target,'generationCredits.key':{$ne:key}},{$push:{
+      generationCredits:{key,month,minutes},adminChanges:{actor:owner(res),action:'Generation minutes granted',reason,after:{minutes,month},at:now},
+    }});
+    if(!result.matchedCount && !await User.exists({_id:target,'generationCredits.key':key})) return fail(404,'User unavailable');
+    res.json({});
+  });
+  routes.post('/admin/users/:id/revoke-sessions',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    if(target===owner(res)) return fail(400,'Use another administrator to revoke your sessions');
+    const {reason}=z.object({reason:auditReason}).parse(req.body);
+    const result=await User.updateOne({_id:target},{$inc:{sessionVersion:1},
+      $push:{adminChanges:{actor:owner(res),action:'Sessions revoked',reason,at:new Date()}},
+    });
+    if(!result.matchedCount) return fail(404,'User unavailable');
+    res.json({});
+  });
+
+  routes.get('/admin',admin,async(req,res)=>{
+    const page=z.coerce.number().int().min(1).max(10000).default(1).parse(req.query.page);
+    const search=z.string().trim().max(100).default('').parse(req.query.search);
+    const literal=search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const status=z.enum(['enabled','disabled']).optional().parse(req.query.status);
+    const days=z.coerce.number().int().min(1).max(90).default(30).parse(req.query.days);
+    const since=new Date(Date.now()-days*86400000);
+    const plan=z.enum(['free','web-creator','web-studio']).optional().parse(req.query.plan);
+    const joined=z.coerce.number().int().min(1).max(365).optional().parse(req.query.joined);
+    const now=new Date();
+    const paidWeb={mode:'live',plan:{$in:['web-creator','web-studio']},paidThrough:{$gt:now}};
+    const filteredOwners=plan ? await Subscription.distinct('owner',plan==='free'?paidWeb:{...paidWeb,plan}) : [];
+    const filter={...(search?{$or:[{name:{$regex:literal,$options:'i'}},{email:{$regex:literal,$options:'i'}}]}:{}),
+      ...(status?{disabled:status==='disabled'}:{}),...(joined?{createdAt:{$gte:new Date(Date.now()-joined*86400000)}}:{}),
+      ...(plan?{_id:plan==='free'?{$nin:filteredOwners}:{$in:filteredOwners}}:{})};
+    const month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+    const [users,activeUsers,projects,videos,usage,list,worker,matchingUsers,recentJobs,generation,signups,paidAccounts,exports,largestAccounts,cloud]=await Promise.all([
       User.countDocuments(),User.countDocuments({lastSeen:{$gte:new Date(Date.now()-86400000*30)},disabled:false}),
       Project.countDocuments({deleted:false}),Project.countDocuments({deleted:false,source:{$type:'string'}}),
       adminUsage(),
-      User.find().select('name email role disabled lastSeen jobLimit storageLimit').limit(100).lean(),
-      queue.metadata.getWorkers(),
+      User.find(filter).select(userFields).sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(25).lean(),
+      queue?.metadata.getWorkers().catch(()=>null) ?? null,
+      User.countDocuments(filter),
+      Processing.find({kind:{$in:['metadata','transcription','render']}}).select('owner kind status progress createdAt updatedAt')
+        .sort({createdAt:-1,_id:-1}).limit(25).populate<{owner:{email:string}|null}>('owner','email').lean(),
+      Processing.aggregate([{$match:{kind:'transcription',createdAt:{$gte:month}}},
+        {$group:{_id:null,completed:{$sum:{$cond:[{$eq:['$status','completed']},1,0]}},
+          failed:{$sum:{$cond:[{$eq:['$status','failed']},1,0]}},
+          seconds:{$sum:{$cond:[{$gt:['$apiCalls',0]},{$ifNull:['$generationSeconds',0]},0]}}}}]),
+      User.countDocuments({createdAt:{$gte:since}}),
+      Subscription.distinct('owner',{mode:'live',paidThrough:{$gt:now}}),
+      Processing.countDocuments({kind:'render',status:'completed',createdAt:{$gte:since}}),
+      Project.aggregate([{$match:{deleted:false}},{$group:{_id:'$owner',bytes:{$sum:{$add:[
+        {$ifNull:['$bytes',0]},{$ifNull:['$previewBytes',0]},{$ifNull:['$thumbnailBytes',0]},
+      ]}}}},{$sort:{bytes:-1}},{$limit:10},{$lookup:{from:User.collection.name,localField:'_id',foreignField:'_id',as:'users',
+        pipeline:[{$project:{email:1}}]}},{$project:{bytes:1,email:{$first:'$users.email'}}}]),
+      queue ? Promise.all((['metadata','transcription','render'] as const).map(async kind=>{
+        try { return {kind,...await queue[kind].getJobCounts('waiting','active','failed')}; }
+        catch { return {kind,unavailable:true}; }
+      })) : null,
     ]);
-    res.json({users,activeUsers,projects,videos,...usage,list,worker:worker.length});
+    const owners=list.map(user=>user._id);
+    const [activity,plans]=await Promise.all([Processing.aggregate([
+      {$match:{owner:{$in:owners},kind:{$in:['metadata','transcription','render']},
+        $or:[{createdAt:{$gte:month}},{active:true}]}},
+      {$set:{currentMonth:{$gte:['$createdAt',month]}}},
+
+      {$group:{_id:'$owner',
+        generated:{$sum:{$cond:[{$and:['$currentMonth',{$eq:['$kind','transcription']},{$eq:['$status','completed']}]},1,0]}},
+        exported:{$sum:{$cond:[{$and:['$currentMonth',{$eq:['$kind','render']},{$eq:['$status','completed']}]},1,0]}},
+        seconds:{$sum:{$cond:[{$and:['$currentMonth',{$eq:['$kind','transcription']},{$gt:['$apiCalls',0]}]},{$ifNull:['$generationSeconds',0]},0]}},
+        reserved:{$sum:{$cond:[{$and:['$currentMonth','$active',{$eq:['$kind','transcription']},
+          {$not:[{$gt:['$apiCalls',0]}]}]},{$ifNull:['$generationSeconds',0]},0]}},
+        active:{$sum:{$cond:['$active',1,0]}}}},
+    ]),Subscription.find({...paidWeb,owner:{$in:owners}}).select('plan owner').lean()]);
+    const planByOwner=new Map<string,string>();
+    for(const row of plans) {
+      const key=String(row.owner);
+      if(!planByOwner.has(key)||row.plan==='web-studio') planByOwner.set(key,row.plan);
+    }
+    const byOwner=new Map(activity.map(row=>[String(row._id),row]));
+    res.json({users,activeUsers,projects,videos,...usage,matchingUsers,recentJobs,worker:worker?.length ?? null,signups,paidAccounts:paidAccounts.length,exports,largestAccounts,cloud,accountPreview,
+      generation:generation[0]??{completed:0,failed:0,seconds:0},
+      list:await Promise.all(list.map(async ({generationCredits,...user})=>({...user,
+        activity:byOwner.get(String(user._id))??{generated:0,exported:0,seconds:0,active:0},
+        plan:planByOwner.get(String(user._id)) ?? 'Free',
+        generation:await generationAllowance(String(user._id),generationCredits,now,
+          byOwner.get(String(user._id))?.seconds,byOwner.get(String(user._id))?.reserved,byOwner.get(String(user._id))?.generated),
+      })))});
   });
   routes.get('/admin/usage',admin,async(_req,res)=>res.json(await adminUsage()));
   routes.patch('/admin/users/:id',admin,async(req,res)=>{
     const target=id(req.params.id);
     if(target===owner(res)) return fail(400,'Use another administrator to change your access');
-    const patch=z.object({disabled:z.boolean().optional(),storageLimit:z.number().int().min(0).optional(),jobLimit:z.number().int().min(0).max(10).optional()}).parse(req.body);
-    if(!await User.findByIdAndUpdate(target,patch)) return fail(404,'User unavailable');
-    if(patch.disabled) await Session.deleteMany({user:target});
+    const {reason,...patch}=z.object({reason:auditReason,disabled:z.boolean().optional(),storageLimit:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      jobLimit:z.number().int().min(0).max(10).optional()}).parse(req.body);
+    if(!Object.keys(patch).length) return fail(400,'Choose an account setting to update');
+    const previous=await User.findById(target).select('disabled storageLimit jobLimit updatedAt').lean() ?? fail(404,'User unavailable');
+    const result=await User.updateOne({_id:target,updatedAt:previous.updatedAt},{
+      $set:patch,...(patch.disabled?{$inc:{sessionVersion:1}}:{}),$push:{adminChanges:{actor:owner(res),action:'Account settings updated',reason,
+        before:Object.fromEntries(Object.keys(patch).map(key=>[key,previous[key as keyof typeof patch]])),after:patch,at:new Date()}},
+    });
+    if(!result.modifiedCount) return fail(409,'The account changed. Refresh and try again.');
     res.json({});
   });
   app.use((_req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
@@ -473,12 +957,11 @@ export function createApp(env:Env) {
   let stopMaintenance:(()=>Promise<void>)|undefined;
   return {
     app,
-    startMaintenance:()=>{stopMaintenance ??= startMaintenance(queue,s3,bucket,log);},
+    startMaintenance:()=>{if(queue) stopMaintenance ??= startMaintenance(queue,s3,bucket,log);},
     close:async()=>{
       await stopMaintenance?.();
-      await Promise.all(Object.values(queue).map(q=>q.close()));
+      await Promise.all(Object.values(queue ?? {}).map(q=>q.close()));
       s3.destroy();
     },
   };
 }
-

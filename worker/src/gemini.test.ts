@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GeminiProvider } from './gemini.js';
+import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
 
 const {generate}=vi.hoisted(()=>({generate:vi.fn()}));
 vi.mock('@google/genai',()=>({
@@ -18,6 +19,39 @@ beforeAll(async()=>{
   await writeFile(file,'fixture');
 });
 afterAll(async()=>{await rm(dir,{recursive:true,force:true});});
+
+it('retries blank or missing translations while keeping cue order and timing',async()=>{
+  generate.mockResolvedValueOnce({text:JSON.stringify([{index:2,text:'Bye'},{index:0,text:''}])});
+  generate.mockResolvedValueOnce({text:JSON.stringify([{index:1,text:'Yes'},{index:0,text:'Hello'}])});
+  const captions=['नमस्ते','हाँ','अलविदा'].map((text,index)=>({id:String(index),start:index,end:index+1,text}));
+  const result=await provider.translateCaptions(captions,'English',false,new AbortController().signal);
+  expect(result.calls).toBe(2);
+  expect(JSON.parse(generate.mock.lastCall?.[0].contents).translate).toEqual([
+    {index:0,text:'नमस्ते'},{index:1,text:'हाँ'},
+  ]);
+  expect(result.captions.map(({text,start,end})=>({text,start,end}))).toEqual([
+    {text:'Hello',start:0,end:1},{text:'Yes',start:1,end:2},{text:'Bye',start:2,end:3},
+  ]);
+});
+
+it('translates Deepgram captions to Malayalam and preserves cue timing without source words',async()=>{
+  const speech=vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({results:{channels:[{alternatives:[
+    {transcript:'नमस्ते',words:[{word:'नमस्ते',start:.2,end:.8}]},
+  ]}]}}));
+  generate.mockResolvedValueOnce({text:'[{"index":0,"text":"നമസ്കാരം"}]',usageMetadata:{totalTokenCount:23}});
+  try {
+    const transcriber=createTranscriber(transcriptionEnv.parse({
+      TRANSCRIPTION_PROVIDER:'deepgram',DEEPGRAM_API_KEY:'test',GEMINI_API_KEY:'test',
+    }));
+    const result=await transcriber!.transcribe(file,3,{spoken:'Hindi',script:'original',target:'ml'},new AbortController().signal);
+    expect(generate.mock.lastCall?.[0].config.systemInstruction).toContain('Malayalam');
+    expect(result).toMatchObject({original:'नमस्ते',timing:'provider-segments',usage:{translationCalls:1,totalTokenCount:23}});
+    expect(result.captions[0]).toMatchObject({start:.2,end:.8,text:'നമസ്കാരം'});
+    expect(result.captions[0].words).toBeUndefined();
+  } finally {
+    speech.mockRestore();
+  }
+});
 
 describe('Gemini provider normalization',()=>{
   it('corrects Devanagari captions without changing word timestamps',async()=>{

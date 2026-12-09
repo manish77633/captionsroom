@@ -1,0 +1,230 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, ImagePlus, Plus, X } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useRouter } from 'next/navigation';
+import { api, message, uploadProjectVideo, openAccountDownload } from '../api';
+import { localPreviewMaxBytes } from '../../../shared/local-preview';
+import { listLocalExports, loadPreviewVideo, saveLocalExport, savePreviewVideo, videoFingerprint, type LocalExport } from '../preview/saved-captions';
+import { readVideoMetadata } from '../preview/video-metadata';
+import { AccountStudio } from '../studio-ui/account-studio';
+import { SearchField } from '../studio-ui/shell';
+import { ProjectCard } from './project-card';
+import { useOnboardingVideos } from '../studio-ui/onboarding';
+import type { OnboardingVideo } from '../../../shared/onboarding';
+import { VideoPreview } from './video-preview';
+
+type Project = {id:string; name:string; thumbnail?:string; playback?:string; bytes?:number; width?:number; height?:number; duration?:number; status:string; updatedAt:string};
+type ActiveProject={id:string;name:string;uploaded:boolean;uploading:boolean};
+type Export = {id:string; createdAt:string; bytes:number};
+const videoTypes: Record<string,string> = {mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
+
+export default function Studio() {
+  return <AccountStudio>{account => <Projects key={account.email} name={account.name}
+    maxUploadBytes={account.accountPreview ? localPreviewMaxBytes : account.maxUploadBytes} local={account.accountPreview} previewOwner={account.previewOwner} />}</AccountStudio>;
+}
+
+function LocalVideo({item}: {item:LocalExport}) {
+  const [url,setUrl]=useState('');
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    const next=URL.createObjectURL(item.video);
+    setUrl(next);
+    return ()=>URL.revokeObjectURL(next);
+  },[item.video]);
+  return <article className="desk-video-card">
+    <VideoPreview src={url} label={'Play '+item.name} onOpen={()=>setOpen(true)}/>
+    <div className="desk-video-info"><div><h3>{item.name}</h3>
+      <p>{new Date(item.createdAt).toLocaleString()} · {(item.video.size/1048576).toFixed(1)} MB</p></div>
+      {url && <a className="desk-export-download" href={url} download={item.name} aria-label="Download MP4" title="Download MP4"><Download size={19}/></a>}
+    </div>
+    <Dialog.Root open={open} onOpenChange={setOpen}><Dialog.Portal>
+      <Dialog.Overlay className="overlay"/><Dialog.Content className="panel modal desk-sample-modal">
+        <div className="heading-row"><Dialog.Title>{item.name}</Dialog.Title><Dialog.Close asChild><button type="button" aria-label="Close video"><X size={17}/></button></Dialog.Close></div>
+        <Dialog.Description>Exported video</Dialog.Description><video src={url} controls playsInline autoPlay aria-label={item.name}/>
+      </Dialog.Content>
+    </Dialog.Portal></Dialog.Root>
+  </article>;
+}
+
+function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;maxUploadBytes:number;local?:boolean;previewOwner?:string}) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const picker = useRef<HTMLInputElement>(null);
+  const exportPicker = useRef<HTMLInputElement>(null);
+  const working = useRef(false);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('recent');
+  const [page, setPage] = useState(1);
+  const [history, setHistory] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState<number>();
+  const [sample, setSample] = useState<OnboardingVideo>();
+  const onboarding=useOnboardingVideos('studio');
+  const projects = useQuery({
+    queryKey:['projects',search,sort,page],
+    queryFn:() => api<{projects:Project[]; more:boolean; slotOccupied:boolean; activeProject?:ActiveProject|null}>('/projects?' + new URLSearchParams({search,sort,page:String(page)})),
+    refetchInterval: data => data.state.data?.projects.some(project => project.status === 'Processing') ? 2500 : false,
+  });
+  const exports = useQuery({queryKey:['exports'],queryFn:() => api<Export[]>('/exports'),enabled:history&&!local});
+  const localExports=useQuery({queryKey:['local-export-history',previewOwner],queryFn:()=>listLocalExports(previewOwner!),enabled:Boolean(previewOwner)});
+  const activeProject=projects.data?.activeProject;
+  const localMedia=useQuery({queryKey:['studio','active-media',activeProject?.id],enabled:local&&Boolean(activeProject),
+    queryFn:()=>loadPreviewVideo(activeProject!.id).then(video=>Boolean(video&&video!=='empty')),
+    staleTime:0,refetchOnMount:'always'});
+  const canUseProjects=Boolean(projects.data&&!projects.isError&&!busy&&!projects.isPlaceholderData);
+  const canCreate=canUseProjects&&!projects.data?.slotOccupied;
+  const canUploadToActive=canUseProjects&&Boolean(activeProject&&!activeProject.uploaded&&!activeProject.uploading&&(!local||localMedia.data===false));
+  const canUpload=canCreate||canUploadToActive;
+
+  async function action(work: () => Promise<void>) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setError('');
+    try { await work(); }
+    catch (problem) { setError(message(problem)); }
+    finally {
+      working.current = false;
+      setBusy(false);
+      setProgress(undefined);
+      await Promise.all([client.invalidateQueries({queryKey:['projects']}),client.invalidateQueries({queryKey:['account']}),client.invalidateQueries({queryKey:['studio','active-media']})]);
+    }
+  }
+  async function create(title: string, getFile?: () => Promise<File>, existing?:ActiveProject) {
+    if (existing ? !canUploadToActive : !canCreate) return;
+    await action(async () => {
+      const file = await getFile?.();
+      const mime = file && videoTypes[file.name.split('.').pop()?.toLowerCase() ?? ''];
+      if (file && (!mime || !file.size)) throw new Error('Choose a nonempty MP4, MOV or WebM video.');
+      if (file && file.size > maxUploadBytes) throw new Error('Choose a video up to ' + maxUploadBytes/1048576 + ' MiB.');
+      if (file && local) {
+        const url=URL.createObjectURL(file);
+        try {
+          const info=await readVideoMetadata(url);
+          if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
+          const fingerprint=await videoFingerprint(file);
+          const project=existing ?? await api<{id:string}>('/projects','POST',{name:title.trim().slice(0,100) || 'Untitled project'});
+          try { await savePreviewVideo({file,key:project.id+':'+fingerprint,...info},project.id); }
+          catch(problem) { throw new Error(message(problem)+' Open your project to choose the video again.'); }
+          router.push('/editor/'+project.id);
+        } finally { URL.revokeObjectURL(url); }
+        return;
+      }
+      const project = existing ?? await api<{id:string}>('/projects','POST',{name:title.trim().slice(0,100) || 'Untitled project'});
+      if (file && mime) {
+        setProgress(0);
+        try { await uploadProjectVideo('/projects/'+project.id,file,mime,new AbortController().signal,setProgress); }
+        catch (problem) { throw new Error(message(problem) + ' Open your project to retry the upload.'); }
+      }
+      router.push('/editor/'+project.id);
+    });
+  }
+  function openFile(file?: File) {
+    if (file) void create(file.name.replace(/\.[^.]+$/, ''), async () => file,canUploadToActive?activeProject??undefined:undefined);
+  }
+  return <div className="desk-container">
+    <header className="desk-section-head desk-project-header">
+      <div><h1>Your projects</h1><p>Welcome, {name}. {local ? 'Videos and caption edits stay in this browser.' : 'Open a video to edit captions and export.'}</p></div>
+      {activeProject ? <Link className="desk-button desk-primary" href={'/editor/'+activeProject.id}>Open current project</Link>
+        : <button className="desk-primary" type="button" disabled={!canCreate} onClick={() => void create('Untitled project')}><Plus size={18} /> New project</button>}
+    </header>
+    <input ref={picker} hidden type="file" accept=".mp4,.mov,.webm" onChange={event => {
+      openFile(event.target.files?.[0]); event.target.value='';
+    }} />
+    {(!activeProject || canUploadToActive || progress!==undefined) && <button type="button" className="desk-drop desk-drop-button" disabled={!canUpload} onClick={() => picker.current?.click()}
+      onDragOver={event => event.preventDefault()} onDrop={event => {event.preventDefault(); if (canUpload) openFile(event.dataTransfer.files[0]);}}>
+      <ImagePlus size={38} />
+      <strong>{progress !== undefined ? 'Uploading video…' : projects.isPending ? 'Checking project availability…' : projects.isError ? 'Project availability could not load' : canUploadToActive ? 'Upload to '+activeProject?.name : projects.data?.slotOccupied ? 'Your project limit is reached' : 'Drop a video or choose a file'}</strong>
+      <span>MP4, MOV or WebM · Up to {maxUploadBytes/1048576} MiB</span>
+    </button>}
+    {projects.isError && <p role="alert">Project actions are unavailable. <button type="button" onClick={()=>void projects.refetch()}>Retry loading projects</button></p>}
+    {projects.data?.slotOccupied && <p>One active project per account. {canUploadToActive?'Uploads go into your current project.':'Open your current project to keep editing, or delete it from Recent Videos to start over.'}</p>}
+    {progress !== undefined && <progress aria-label="Video upload progress" value={progress} max={100} />}
+    <section className="desk-recent">
+      <header className="desk-section-head"><h2>{history ? 'Export history' : 'Recent Videos'}</h2>
+        <button type="button" onClick={() => setHistory(!history)}>{history ? 'Back to projects' : 'Export history'}</button></header>
+      {(error || (history ? local ? localExports.error : exports.error : projects.error)) && <p role="alert">{error || message(history ? local ? localExports.error : exports.error : projects.error)}</p>}
+      {history && local ? <>
+        {localExports.isLoading ? <p role="status">Loading exports…</p> : !localExports.data?.length && <p>Finished exports from this browser appear here.</p>}
+        {previewOwner && <div className="desk-actions">
+          <input ref={exportPicker} type="file" accept=".mp4,video/mp4" hidden onChange={event=>{
+            const file=event.currentTarget.files?.[0];
+            event.currentTarget.value='';
+            if(!file) return;
+            void action(async()=>{
+              if(!file.size || !/\.mp4$/i.test(file.name)) throw new Error('Choose a downloaded MP4 file.');
+              const url=URL.createObjectURL(file);
+              try {await readVideoMetadata(url);} finally {URL.revokeObjectURL(url);}
+              await saveLocalExport(previewOwner,file.name,file);
+              await localExports.refetch();
+            });
+          }}/>
+          <button type="button" disabled={busy} onClick={()=>exportPicker.current?.click()}><Plus size={16}/> Add downloaded MP4</button>
+        </div>}
+        <div className="desk-video-grid">{localExports.data?.map(item=><LocalVideo key={item.id} item={item}/>)}</div>
+      </> : history ? <div className="desk-panel desk-plan">
+        {exports.isPending ? <p role="status">Loading exports…</p> : exports.data?.length ? exports.data.map(item => <div className="desk-section-head" key={item.id}>
+          <p>{new Date(item.createdAt).toLocaleString()} · {(item.bytes/1048576).toFixed(1)} MB</p>
+          <button type="button" disabled={busy} onClick={() => void action(async () => {
+            await openAccountDownload('/jobs/'+item.id+'/download');
+          })}><Download size={16} /> Download MP4</button>
+        </div>) : exports.isSuccess && <p>Finished exports appear here.</p>}
+      </div> : <>
+        <div className="desk-section-head desk-project-filters">
+          <SearchField label="Search projects" value={search} onChange={value => {setSearch(value);setPage(1);}} />
+          <select aria-label="Sort projects" value={sort} onChange={event => {setSort(event.target.value);setPage(1);}}>
+            <option value="recent">Last edited</option><option value="name">Name</option>
+          </select>
+        </div>
+        {projects.isPending && <p role="status">Loading projects…</p>}
+        {projects.isSuccess && !projects.data.projects.length && <p>{search ? 'No projects match your search.' : 'Your account has no videos yet.'}</p>}
+        <div className="desk-video-grid">{projects.data?.projects.map(project=><ProjectCard key={project.id} project={project} local={local} busy={busy}
+          onRename={()=>{
+            const title=window.prompt('Project name',project.name)?.trim();
+            if(title) void action(async()=>{await api('/projects/'+project.id,'PATCH',{name:title});});
+          }}
+          onDelete={()=>{
+            if(window.confirm(local?'Delete this project?':'Delete this project and its exports?')) void action(async()=>{
+              await api('/projects/'+project.id,'DELETE');
+              if(local) await savePreviewVideo(null,project.id);
+            });
+          }}/>)}</div>
+        {(page>1 || projects.data?.more) && <div className="desk-actions">
+          <button type="button" disabled={page===1} onClick={() => setPage(page-1)}>Previous</button>
+          <span>Page {page}</span>
+          <button type="button" disabled={!projects.data?.more} onClick={() => setPage(page+1)}>Next</button>
+        </div>}
+      </>}
+    </section>
+    {!history && Boolean(localExports.data?.length) && <section className="desk-library">
+      <h2>Recent exports</h2><div className="desk-video-grid">{localExports.data?.slice(0,3).map(item=><LocalVideo key={item.id} item={item}/>)}</div>
+    </section>}
+    {onboarding.videos.length>0 && <section className="desk-library">
+      <h2>Sample videos</h2><p>Play a sample here, or use an available project slot to edit it.</p>
+      <div className="desk-video-grid">{onboarding.videos.map(item => <article className="desk-video-card" key={item.id}>
+        <VideoPreview src={item.path} poster={item.poster} label={item.title} onOpen={()=>setSample(item)}/>
+        <div className="desk-video-info"><h3>{item.title}</h3></div>
+      </article>)}</div>
+    </section>}
+    <Dialog.Root open={Boolean(sample)} onOpenChange={open=>{if(!open)setSample(undefined);}}>
+      {sample && <Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="panel modal desk-sample-modal">
+        <div className="heading-row"><Dialog.Title>{sample.title}</Dialog.Title><Dialog.Close asChild><button type="button" aria-label="Close sample"><X size={17}/></button></Dialog.Close></div>
+        <Dialog.Description>{sample.description || 'Preview this sample video.'}</Dialog.Description>
+        <video src={sample.path} poster={sample.poster} controls playsInline preload="metadata"/>
+        {canCreate && sample.editable && <button type="button" className="accent" onClick={()=>{
+          setSample(undefined);
+          void create(sample.title,async()=>{
+            const response=await fetch(sample.path);
+            if(!response.ok) throw new Error('The sample video could not be loaded.');
+            return new File([await response.blob()],sample.path.split('/').at(-1) ?? 'sample.mp4',{type:'video/mp4'});
+          });
+        }}>Edit sample</button>}
+      </Dialog.Content></Dialog.Portal>}
+    </Dialog.Root>
+  </div>;
+}

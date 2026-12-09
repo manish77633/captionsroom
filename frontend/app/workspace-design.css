@@ -11,6 +11,26 @@
 .workspace-light :focus-visible { outline:2px solid #286c46; outline-offset:3px; }
 .workspace-light :is(.panel,input,select) { box-shadow:none; }
 .dashboard-overview { width:min(1100px,calc(100% - 2rem)); margin-inline:auto; }
+.admin-layout { display:grid; grid-template-columns: 11rem minmax(0,1fr); gap:2rem; width:min(1280px,calc(100% - 2rem)); margin:2rem auto; }
+.admin-nav { display:flex; flex-direction:column; align-self:start; gap:.25rem; }
+.admin-nav a { color:inherit; padding:.65rem .85rem; border-radius:6px; text-decoration:none; }
+.admin-nav a:hover,.admin-nav a:focus-visible { background:#e4ece5; }
+.admin-content { display:grid; gap:1rem; min-width:0; }
+.admin-content h1 { margin:0; }
+.admin-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); margin:0; gap:1px; padding:1px; border-radius:10px; overflow:hidden; background:#dce5dd; }
+.admin-metrics > div { background:#f7faf7; color:#22362b; padding:1rem; }
+.admin-metrics dt { font-size:.85rem; }
+.admin-metrics dd { margin:.25rem 0 0; font-size:1.55rem; font-weight:650; font-variant-numeric:tabular-nums; }
+.admin-user { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; padding:.85rem 0; border-top:1px solid #dce5dd; overflow-wrap:anywhere; }
+.admin-user p { margin:.2rem 0; }
+.admin-user input { width:7rem; }
+.admin-table { overflow-x:auto; }
+.admin-table table { width:100%; border-collapse:collapse; }
+.admin-table th,.admin-table td { padding:.65rem .5rem; text-align:left; border-bottom:1px solid #dce5dd; }
+@media (max-width:720px) {
+  .admin-layout { grid-template-columns:minmax(0,1fr); gap:1rem; margin-block:1rem; }
+  .admin-nav { flex-direction:row; flex-wrap:wrap; }
+}
 .dashboard-heading { margin-bottom:1.4rem; }
 .dashboard-heading h1 { font:650 clamp(2.1rem,5vw,3.6rem)/1.08 'Bricolage Grotesque Variable','Inter Variable',sans-serif; }
 .dashboard-heading p:not(.kicker) { color:var(--muted); margin-top:.45rem; }

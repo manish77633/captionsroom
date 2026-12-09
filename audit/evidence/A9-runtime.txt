@@ -1,0 +1,17 @@
+/api/health HTTP 500
+/api/local-preview/health HTTP 200
+.env.example
+backend/.env.example
+frontend/.env.example
+worker/.env.example
+.env
+backend/.env
+worker/.env
+frontend/.env.local
+docker: E:\kalakar\audit\evidence\A9-readiness.ps1:8
+Line |
+   8 |  docker version --format '{{.Server.Version}}'
+     |  ~~~~~~
+     | The term 'docker' is not recognized as a name of a cmdlet, function, script file, or executable program. Check
+     | the spelling of the name, or if a path was included, verify that the path is correct and try again.
+

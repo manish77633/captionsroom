@@ -1,0 +1,796 @@
+[
+  {
+    "path": "/signup",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/login",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram",
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram"
+    ],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4"
+      ]
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "button[aria-label=\"Emerald bubbles\"]"
+            ],
+            "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+          }
+        ]
+      },
+      {
+        "id": "scrollable-region-focusable",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "pre"
+            ],
+            "failureSummary": "Fix any of the following:\n  Element should have focusable content\n  Element should be focusable"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "path": "/forgot-password",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/reset-password",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/preview",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/local-preview/gemini-usage"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/workbench",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/admin",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/studio",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/profile",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/dashboard",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/account",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/refer",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/subscription",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/plugins",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/editor/0123456789abcdef01234567",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/projects/0123456789abcdef01234567"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/support",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/tutorials",
+    "width": 390,
+    "status": 200,
+    "sizes": {
+      "window": 390,
+      "document": 390
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ],
+      [
+        500,
+        "/api/tab/[scope]/onboarding-videos"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-1.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/login",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/signup",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/auth/options"
+      ],
+      [
+        500,
+        "/api/auth/options"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram",
+      "GSAP target .cr-export-diagram > div not found. https://gsap.com",
+      "GSAP target  not found. https://gsap.com",
+      "Element not found: .cr-export-diagram"
+    ],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-0.mp4"
+      ]
+    ],
+    "violations": [
+      {
+        "id": "label-content-name-mismatch",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "button[aria-label=\"Emerald bubbles\"]"
+            ],
+            "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+          }
+        ]
+      },
+      {
+        "id": "scrollable-region-focusable",
+        "impact": "serious",
+        "nodes": [
+          {
+            "target": [
+              "pre"
+            ],
+            "failureSummary": "Fix any of the following:\n  Element should have focusable content\n  Element should be focusable"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "path": "/forgot-password",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/reset-password",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [],
+    "violations": []
+  },
+  {
+    "path": "/preview",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/api/local-preview/gemini-usage"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/admin",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/workbench",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [],
+    "warnings": [],
+    "network": [
+      [
+        "net::ERR_ABORTED",
+        "/mr-finance-demo.mp4"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/studio",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/profile",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/account",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/dashboard",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/refer",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/plugins",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/subscription",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/support",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/editor/0123456789abcdef01234567",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/projects/0123456789abcdef01234567"
+      ]
+    ],
+    "violations": []
+  },
+  {
+    "path": "/tutorials",
+    "width": 1440,
+    "status": 200,
+    "sizes": {
+      "window": 1440,
+      "document": 1440
+    },
+    "errors": [
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+    ],
+    "warnings": [],
+    "network": [
+      [
+        500,
+        "/api/tab/[scope]/account"
+      ],
+      [
+        500,
+        "/api/tab/[scope]/onboarding-videos"
+      ],
+      [
+        "net::ERR_ABORTED",
+        "/videos/finance-1.mp4"
+      ]
+    ],
+    "violations": []
+  }
+]

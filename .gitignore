@@ -11,5 +11,7 @@ test-results/
 .playwright-cli/
 /storage/
 output/
+/measure/in/
+/measure/out/
 /.venv-whisperx/
 __pycache__/

@@ -1,5 +1,14 @@
 # Landing audit
 
+## Local workspace
+
+- `npm run check`: exit 0.
+- `npm run lint`: exit 0.
+- `npm test`: 65 passed, 2 skipped.
+- `npm run e2e -- workbench.spec.ts` with Edge and localhost: 2 passed on rerun.
+- `npm run build` with isolated Next output: exit 0.
+- Full workflow matrix, axe, console/network crawl, and pixel diff: NOT VERIFIED.
+
 ## Round 1
 
 Added the six-step product demo with a pinned desktop walkthrough, live finance video, source captions and waveform, playback scrubbing and timeline zoom. TypeScript, lint and the production build passed. Browser audit found a step button overlapped by the studio panel. The media audit found the seven carousel excerpts had a 540 px short edge.

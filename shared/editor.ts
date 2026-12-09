@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { videoClipSchema } from './video-clip.ts';
+import { deepgramLanguages } from './transcription-languages.ts';
+import { templateIds } from './templates/ids.ts';
 
 const multiFaceFonts=['Poppins','Barlow','Barlow Condensed'] as const;
 const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
@@ -15,6 +17,7 @@ export const captionTransitions={
 } as const;
 const color = z.string().regex(/^#[\da-f]{6}$/i);
 export const styleSchema = z.object({
+  templateId: z.enum(templateIds).nullable().optional(),
   font: z.enum(fonts), size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
   opacity: z.number().min(0).max(1), x: z.number().min(0.05).max(0.95),
@@ -102,9 +105,19 @@ const builtInTemplateSchema=z.custom<BuiltInTemplate>(
   value=>typeof value==='string' && Object.hasOwn(templates,value),
   'Unknown built-in template',
 );
+export const wordEmphasis = ['none','soft','strong'] as const;
+export type WordEmphasis = typeof wordEmphasis[number];
+export const cueTags = ['none','callout','escalate'] as const;
+export const cueGroupingModes = ['single','phrase','full','two-line'] as const;
+const untimedEmphasisSchema=z.object({
+  index:z.number().int().min(0).max(249),
+  text:z.string().regex(/^\S+$/u).max(500),
+  emphasis:z.enum(['soft','strong']),
+});
 export const captionWordSchema = z.object({
   text: z.string().regex(/^\S+$/u).max(500),
   start: z.number().nonnegative(), end:z.number().positive(),
+  emphasis:z.enum(wordEmphasis).optional(),
 });
 export type CaptionWord = z.infer<typeof captionWordSchema>;
 export const tokenizeCaption = (value:string) => value.match(/\S+/gu) || [];
@@ -113,8 +126,12 @@ export const captionSchema = z.object({
   id: z.string().min(1).max(64), start: z.number().min(0), end: z.number().positive(),
   text: z.string().max(500),
   words: z.array(captionWordSchema).min(1).max(250).optional(),
+  untimedEmphasis: z.array(untimedEmphasisSchema).max(250).optional(),
+  tag:z.enum(cueTags).optional(),
+  groupingMode:z.enum(cueGroupingModes).optional(),
   timingSource: z.enum(['estimated','manual','aligned']).optional(),
   timingReview:z.boolean().optional(),
+  translated:z.literal(true).optional(),
   style: styleSchema.partial().optional(),
   builtInTemplate:builtInTemplateSchema.nullable().optional(),
 }).refine(c => c.end - c.start >= .0499, { message: 'Captions must span at least 50 ms' }).superRefine((caption, ctx)=>{
@@ -145,10 +162,28 @@ export function exportedTemplates(editor:Editor){
   }
   return [...names];
 }
-export function estimateWordTimings(caption:Pick<Caption,'start'|'end'|'text'>):CaptionWord[] {
+type CaptionEmphasisSource=Pick<Caption,'words'|'untimedEmphasis'>;
+export function captionEmphasisAt(caption:CaptionEmphasisSource,index:number,text:string):WordEmphasis {
+  const word=caption.words?.[index];
+  if(word?.text===text) return word.emphasis??'none';
+  return caption.untimedEmphasis?.find(item=>item.index===index&&item.text===text)?.emphasis??'none';
+}
+export function writeCaptionEmphasis(caption:Caption,emphasis:readonly WordEmphasis[]):Partial<Caption> {
+  if(caption.words) return {words:caption.words.map((word,index)=>({...word,emphasis:emphasis[index]??'none'}))};
+  const untimedEmphasis=tokenizeCaption(caption.text).slice(0,250).flatMap((text,index)=>{
+    const value=emphasis[index];
+    return value&&value!=='none'?[{text,index,emphasis:value}]:[];
+  });
+  return {untimedEmphasis:untimedEmphasis.length?untimedEmphasis:undefined};
+}
+export function estimateWordTimings(caption:Pick<Caption,'start'|'end'|'text'>&CaptionEmphasisSource):CaptionWord[] {
   const tokens=tokenizeCaption(caption.text);
   const step=(caption.end-caption.start)/tokens.length;
-  return tokens.map((text,i)=>({text,start:caption.start+i*step,end:i===tokens.length-1?caption.end:caption.start+(i+1)*step}));
+  return tokens.map((text,i)=>{
+    const emphasis=captionEmphasisAt(caption,i,text);
+    return {text,start:caption.start+i*step,end:i===tokens.length-1?caption.end:caption.start+(i+1)*step,
+      ...(emphasis!=='none'?{emphasis}:{})};
+  });
 }
 
 interface SplitSettings { maxWords?:number; maxCharacters?:number; maxDuration?:number }
@@ -162,7 +197,7 @@ function splitParts(caption:Caption, words:CaptionWord[], breakAt:number[], crea
     const next=words.slice(offset,index);
     const start=offset===0?caption.start:words[offset].start;
     const end=index===words.length ? caption.end : Math.min(words[index].start,Math.max(next.at(-1)!.end,start+.05));
-    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,
+    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,
       timingSource:caption.timingSource ?? 'estimated'});
     offset=index;
   }
@@ -201,8 +236,9 @@ export function splitCaptionAt(caption:Caption, time:number, createId:()=>string
   return [{...left,end:boundary},{...right,start:boundary}];
 }
 export const language = z.object({
-  spoken: z.enum(['auto','Hindi','English','mixed Hindi-English']),
+  spoken: z.enum(['auto','Hindi','English','mixed Hindi-English',...deepgramLanguages]),
   script: z.enum(['original','Devanagari','Roman Hindi']),
+  target: z.enum(['Hindi','English',...deepgramLanguages]).optional(),
 });
 export const exportSettings = z.object({
   resolution: z.enum(['original','720','1080']), quality: z.enum(['standard','high','maximum']),

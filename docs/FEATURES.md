@@ -42,6 +42,10 @@ Use **Collapse caption controls** beside an expanded caption to close its timing
 
 Use **Generate** in the Captions header to show language, script and transcription controls. The list returns to its first captions after generation succeeds.
 
+Choose **Hindi** with **Hindi (देवनागरी)** or **Roman Hindi**. For Hinglish choose **mixed Hindi-English**. The **More languages** group includes the languages and regional variants documented for Deepgram Nova-3 batch transcription. Choose **Original** for the language's native script.
+
+**Output language** defaults to **Same as spoken**. Select another language to translate the generated subtitles while retaining cue start and end times. Select Hindi as the output language to choose between Devanagari and Roman Hindi for the translated text.
+
 On localhost, **Sync** in the same header aligns captions to the current audio for both the demo and uploaded clips. Captions without confident matches remain flagged for review.
 
 Drag the dividers to change panel width and caption-list height. Pinch over the timeline to adjust horizontal zoom, or pinch over **Track height** to resize the lanes. Pinch over a divider to resize its panel. Ctrl + wheel also works over these controls.

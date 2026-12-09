@@ -12,7 +12,7 @@ import { storageEnv,redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import { editorSchema, exportSettings, exportedTemplates, language, queues, type QueueName } from '../../shared/editor.js';
 import { outputDimensions, subtitleFile } from '../../shared/subtitles.js';
-import { runMedia, download, upload, videoInputOptions, renderArguments } from './media.js';
+import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio } from './media.js';
 import { copyCaptionFonts } from './caption-fonts.js';
 import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
 
@@ -88,6 +88,7 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
         await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:item.result!}),{abortSignal:signal});
       }
       await Processing.updateMany({project:project._id,kind:'render'},{$set:{status:'deleted'},$unset:{result:1,bytes:1}});
+      await Project.updateOne({_id:project._id,deleted:true},{$unset:{cleanupPending:1,cleanupCheckedAt:1}});
       await Processing.updateOne({_id:jobId},{status:'completed',progress:100,active:false});
       return;
     }
@@ -137,13 +138,15 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       committed=true;
     }
     if(kind==='transcription') {
-      await ff(['-i',source,'-map','0:a:0','-vn','-af','aresample=async=1:first_pts=0','-ac','1','-ar','16000','-b:a','48k','audio.mp3']);
+      const audio=transcriptionAudio(env.TRANSCRIPTION_PROVIDER==='deepgram');
+      await ff(['-i',source,...audio.args,audio.name]);
       await progress(35);
       await Processing.updateOne({_id:jobId},{$inc:{apiCalls:1}});
-      const {captions,usage,...transcript}=await provider.transcribe(join(cwd,'audio.mp3'),project.duration!,language.parse(record.snapshot),signal);
+      const {captions,usage,...transcript}=await provider.transcribe(join(cwd,audio.name),project.duration!,language.parse(record.snapshot),signal);
       if(!captions.length) throw new Error('Gemini found no clear speech');
-      const tokens=(usage as {totalTokenCount?:number}|undefined)?.totalTokenCount;
-      await Processing.updateOne({_id:jobId},{$set:{usage},$inc:{apiTokens:tokens || 0}});
+      const counts=usage as {totalTokenCount?:number;translationCalls?:number}|undefined;
+      await Processing.updateOne({_id:jobId},{$set:{usage},
+        $inc:{apiTokens:counts?.totalTokenCount??0,apiCalls:counts?.translationCalls??0}});
       await progress(90);
       const result=await Project.updateOne({_id:project._id,revision:record.snapshot.revision,deleted:false},
         {$set:{'editor.captions':captions,transcript,transcribedBy:jobId},$inc:{revision:1}});

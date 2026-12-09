@@ -1,0 +1,2 @@
+{"path":"/","width":390,"status":200,"overflow":0,"errors":0,"warnings":0,"network":0,"cancelledMedia":1,"axe":[["label-content-name-mismatch","serious",1]]}
+{"path":"/","width":1440,"status":200,"overflow":0,"errors":0,"warnings":0,"network":0,"cancelledMedia":1,"axe":[["label-content-name-mismatch","serious",1]]}

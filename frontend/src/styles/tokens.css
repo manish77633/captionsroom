@@ -1,0 +1,14 @@
+/* Reference samples from Screenshot 2026-12-07 152526.png, 1912 × 937:
+   canvas #09090b (340,100), rail #1c1c1c (15,220),
+   upload #383838 (370,160), action #49a781 (1560,50).
+   Workspace values below use Captionroom's own palette and sizing. */
+.studio-shell {
+  --studio-bg:#14171d;
+  --studio-surface:#1c222b;
+  --studio-raised:#242c38;
+  --studio-border:#394452;
+  --studio-text:#f0f4fa;
+  --studio-muted:#b7c3d4;
+  --studio-action:#b5edcb;
+  --studio-radius:12px;
+}

@@ -1,18 +1,24 @@
 'use client';
 
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAttributes } from 'react';
-import { captionFontWeight, estimateWordTimings, tokenizeCaption, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
-import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, emphasizedText } from '../../../shared/subtitles';
+import { captionEmphasisAt, captionFontWeight, estimateWordTimings, tokenizeCaption, writeCaptionEmphasis, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
+import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, emphasizedText, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
+import {useReducedMotion} from 'motion/react';
 import { time } from '../api';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../shared/caption-ink';
 
 export function withEstimatedWords(caption:Caption):Caption {
   const words=estimateWordTimings(caption);
-  return words.length ? {...caption,words,timingSource:'estimated'} : caption;
+  return words.length ? {...caption,words,untimedEmphasis:undefined,timingSource:'estimated'} : caption;
 }
 
 export function changeCaption(caption:Caption,patch:Partial<Caption>):Caption {
   const next={...caption,...patch};
+  if(patch.text!==undefined&&patch.text!==caption.text&&next.untimedEmphasis?.length) {
+    const tokens=tokenizeCaption(next.text);
+    const compatible=next.untimedEmphasis.filter(mark=>tokens[mark.index]===mark.text);
+    next.untimedEmphasis=compatible.length?compatible:undefined;
+  }
   if('words' in patch || !next.words || !caption.words) return next;
   if(patch.text!==undefined && patch.text!==caption.text) {
     const tokens=tokenizeCaption(next.text);
@@ -34,10 +40,13 @@ export function changeCaption(caption:Caption,patch:Partial<Caption>):Caption {
 }
 
 export function mergeCaptionPair(left:Caption,right:Caption):Caption {
-  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim()};
-  if(!left.words && !right.words) return merged;
+  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim(),untimedEmphasis:undefined};
+  const marks=[left,right].flatMap(caption=>tokenizeCaption(caption.text).map((text,index)=>captionEmphasisAt(caption,index,text)));
+  const marksWithoutTiming=()=>writeCaptionEmphasis({...merged,words:undefined},marks);
+  if(!left.words && !right.words) return {...merged,...marksWithoutTiming()};
+
   const words=[...(left.words ?? estimateWordTimings(left)),...(right.words ?? estimateWordTimings(right))];
-  if(words.length>250) return {...merged,words:undefined,timingSource:undefined};
+  if(words.length>250) return {...merged,words:undefined,timingSource:undefined,...marksWithoutTiming()};
   return {...merged,words,timingSource:left.timingSource==='manual' && right.timingSource==='manual'?'manual':'estimated'};
 }
 
@@ -103,20 +112,24 @@ export function WordTimingEditor({caption,timecode,onSeek,onChange}:{
           </div>)}
         </div>
         <button onClick={makeEstimate}>Re-estimate timing</button>
-        <button onClick={()=>onChange({words:undefined,timingSource:undefined})}>Clear word timings</button>
+        <button onClick={()=>onChange({words:undefined,timingSource:undefined,...writeCaptionEmphasis({...caption,words:undefined},
+          words.map(word=>word.emphasis??'none'))})}>Clear word timings</button>
       </>}
     </div>
   </details>;
 }
 
-export function CaptionOverlay({caption,style,timecode,width,height,editing=false,className,children,...attributes}:{
-  caption:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;
+export function CaptionOverlay({caption,style,timecode,width,height,editing=false,liveMotion=false,className,children,...attributes}:{
+  caption:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;liveMotion?:boolean;
 }&Omit<HTMLAttributes<HTMLDivElement>,'style'>){
-  const data=useMemo(()=>width&&height ? captionPresentation(style,caption,width,height) : undefined,[style,caption,width,height]);
-  const words=useMemo(()=>data?captionPlaybackWords(caption,data.style):[],[caption,data]);
+  const reduced=useReducedMotion();
+  const groups=useMemo(()=>templateDisplayCues(style,caption),[style,caption]);
+  const shown=editing?caption:templateDisplayCueAt(groups,timecode);
+  const data=useMemo(()=>width&&height ? captionPresentation(style,shown,width,height) : undefined,[style,shown,width,height]);
+  const words=useMemo(()=>data?captionPlaybackWords(shown,data.style):[],[shown,data]);
   if(!data) return null;
   const s=data.style;
-  const playback=captionPlayback(caption,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height);
+  const playback=captionPlayback(shown,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
   const pillWord=s.appearance==='wordPill';
   const lineBox=s.backgroundOpacity>0 && !pillWord;
   const shadow=captionShadow(s,height);
@@ -127,10 +140,12 @@ export function CaptionOverlay({caption,style,timecode,width,height,editing=fals
   const visible=playback.revealed>=0 && playback.lines.length>0;
   const ink=s.decoration==='inkLoop' && !editing && visible?inkSize(data.fontSize,data.maxWidth):undefined;
   return <div title="Drag to position caption" {...attributes}
-    className={['video-caption','caption-overlay-layout',className].filter(Boolean).join(' ')}
+    className={['video-caption','caption-overlay-layout',liveMotion&&s.templateId?'live-motion-caption':'',className].filter(Boolean).join(' ')}
     style={{
-      left:data.x+playback.offsetX,top:data.y+playback.offset,transform:'translate('+(s.alignment==='left'?'0':s.alignment==='right'?'-100%':'-50%')+',-50%)'+(playback.scale!==1?` scale(${playback.scale})`:''),
-      fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:s.opacity*playback.opacity,
+      left:data.x+playback.offsetX,top:data.y+playback.offset,transform:'translate('+(s.alignment==='left'?'0':s.alignment==='right'?'-100%':'-50%')+',-50%)'+(playback.scale!==1?` scale(${playback.scale})`:'')+
+        (liveMotion&&s.templateId?' translate(var(--live-offset-x,0px),var(--live-offset-y,0px)) scale(var(--live-scale,1))':''),
+      '--live-base-opacity':s.opacity*playback.opacity,
+      fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:liveMotion&&s.templateId?'calc(var(--live-base-opacity) * var(--live-opacity,1))':s.opacity*playback.opacity,
       fontWeight:captionFontWeight(s),fontStyle:s.italic?'italic':'normal',textAlign:s.alignment,
       lineHeight:data.lineHeight+'px',letterSpacing:data.letterSpacing,
       backgroundColor:visible&&lineBox?s.background+Math.round(s.backgroundOpacity*255).toString(16).padStart(2,'0'):undefined,
@@ -140,11 +155,16 @@ export function CaptionOverlay({caption,style,timecode,width,height,editing=fals
       '--subtitle-pill':pillWord?s.background+Math.round((s.backgroundOpacity||.94)*255).toString(16).padStart(2,'0'):undefined,
     } as CSSProperties}>
     {(playback.lines.length?playback.lines:[[]]).map((line,index)=><span className="caption-copy-line" key={index}>
-      {line.length?line.map(({text,index:word},i)=>{const emphasis=word===current;const font=captionRunFont(text,s,emphasis);return <Fragment key={i}>
+      {line.length?line.map(({text,index:word},i)=>{const emphasis=word===current;const font=captionRunFont(text,s,emphasis);const effect=templateWordEffect(s,shown,word,emphasis);return <Fragment key={i}>
         {i>0?' ':''}<span className={'caption-preview-word'+(word===current?' is-current'+(pillWord?' is-pill':''):'')}
-          style={{fontFamily:font,fontWeight:captionFontWeight(s,font,emphasis),fontSize:emphasis?data.fontSize*(s.emphasisScale??1):undefined,
-            textDecoration:(emphasis?s.emphasisUnderline??s.underline:s.underline)?'underline':undefined,
-            opacity:(emphasis?1:s.inactiveWordOpacity??1)*(editing?1:captionWordRevealOpacity(s,words[word],timecode)),
+          data-timing-cue={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?caption.id:undefined}
+          data-timing-word={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?word:undefined}
+          data-timing-start={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?words[word]?.start:undefined}
+          style={{color:effect?.color,fontFamily:font,fontWeight:captionFontWeight(s,font,emphasis),fontSize:(emphasis||effect?.scale)?data.fontSize*Math.max(emphasis?s.emphasisScale??1:1,effect?.scale??1):undefined,
+            backgroundColor:effect?.chip==='fill'&&!(emphasis&&pillWord)?effect.border:undefined,
+            outline:effect?.chip==='outline'?'1px solid '+effect.border:undefined,borderRadius:effect?.chip?'.15em':undefined,
+            textDecoration:(effect?.underline || (emphasis?s.emphasisUnderline??s.underline:s.underline))?'underline':undefined,
+            opacity:(emphasis?1:s.inactiveWordOpacity??1)*(editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis)),
             visibility:word>playback.revealed?'hidden':undefined}}>{emphasis?emphasizedText(text,s):text}</span>
       </Fragment>;}):'\u00a0'}
     </span>)}

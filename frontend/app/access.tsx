@@ -1,11 +1,14 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import { useEffect,useState } from 'react';
 import { Brand } from './brand';
-import { api,message } from './api';
+import { tabApiUrl } from './tab-session';
+import { ApiError,api,message } from './api';
 
 const forms={
   login:{title:'Welcome back',button:'Log in',endpoint:'login'},
@@ -17,20 +20,57 @@ export function AccessForm({mode,token}:{mode:keyof typeof forms;token:string}){
   const {register,handleSubmit,formState:{isSubmitting}}=useForm<{name:string;email:string;password:string}>();
   const [status,setStatus]=useState('');
   const [error,setError]=useState('');
+  const [google,setGoogle]=useState('');
+  const [googleError,setGoogleError]=useState('');
+  const [showPassword,setShowPassword]=useState(false);
+  useEffect(()=>{
+    if(mode!=='login' && mode!=='signup') return;
+    const result=new URLSearchParams(window.location.search).get('google');
+    if(result) setGoogleError(result==='existing-account'
+      ?'This email already has an account. Sign in with its existing method.'
+      :'Google sign-in could not be completed. Try again.');
+    const controller=new AbortController();
+    void fetch('/api/auth/options',{signal:controller.signal}).then(async response=>{
+      if(response.ok && (await response.json()).google===true) {
+        const url=await tabApiUrl('/auth/google');
+        if(!controller.signal.aborted) setGoogle(url);
+      }
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[mode]);
   const router=useRouter(), form=forms[mode];
+  const queryClient=useQueryClient();
   return <main className="access"><Brand/><motion.section initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="panel authcard">
     <h1>{form.title}</h1>
+    {googleError && <p role="alert" className="error">{googleError}</p>}
+    {google && <a className="button" href={google}>Continue with Google</a>}
     <form onSubmit={handleSubmit(async values=>{
       setError('');setStatus('');
       try {
-        await api('/auth/'+form.endpoint,'POST',{...values,token});
+        const result=await api<{role?:string}>('/auth/'+form.endpoint,'POST',{...values,token});
         if(mode==='forgot-password') setStatus('If an account exists, a reset link will arrive by email.');
-        else router.replace(mode==='reset-password'?'/login':'/dashboard');
-      } catch(e){setError(message(e));}
+        else {
+          await queryClient.cancelQueries();
+          queryClient.clear();
+          router.replace(mode==='reset-password'?'/login':result.role==='admin'?'/admin':'/dashboard');
+        }
+      } catch(e){
+        if(e instanceof ApiError && (e.message==='Service unavailable' || e.status===502 || e.status===503 || e.status===504)) {
+          setError(mode==='signup'?'Registration is temporarily unavailable because the account server is offline.':'The account server is temporarily unavailable. Try again shortly.');
+        } else setError(message(e));
+      }
     })}>
       {mode==='signup' && <label>Name<input required autoComplete="name" {...register('name')}/></label>}
       {mode!=='reset-password' && <label>Email<input type="email" required autoComplete="email" {...register('email')}/></label>}
-      {mode!=='forgot-password' && <label>Password<input type="password" required minLength={mode==='login'?undefined:10} maxLength={72} autoComplete={mode==='login'?'current-password':'new-password'} {...register('password')}/></label>}
+      {mode!=='forgot-password' && <div className="auth-password">
+        <label htmlFor="auth-password">Password</label>
+        <div className="auth-password-field">
+          <input id="auth-password" type={showPassword?'text':'password'} required minLength={mode==='login'?undefined:10} maxLength={72} autoComplete={mode==='login'?'current-password':'new-password'} {...register('password')}/>
+          <button type="button" aria-label={showPassword?'Hide password':'Show password'} aria-controls="auth-password" onClick={()=>setShowPassword(value=>!value)}>
+            {showPassword?<EyeOff size={19}/>:<Eye size={19}/>}
+          </button>
+        </div>
+      </div>}
       {error && <p role="alert" className="error">{error}</p>}{status && <p role="status">{status}</p>}
       <button className="accent" disabled={isSubmitting}>{isSubmitting?'Working…':form.button}</button>
     </form>

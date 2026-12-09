@@ -1,0 +1,19 @@
+
+Running 10 tests using 1 worker
+
+(node:20340) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:20340) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  1 tests\motion-template-frames.spec.ts:17:3 › Pop Single records three browser and 30 fps libass frame pairs (9.2s)
+  ok  2 tests\motion-template-frames.spec.ts:17:3 › Karaoke Sweep records three browser and 30 fps libass frame pairs (5.2s)
+  ok  3 tests\motion-template-frames.spec.ts:17:3 › Pill Marker records three browser and 30 fps libass frame pairs (4.8s)
+  ok  4 tests\motion-template-frames.spec.ts:17:3 › Typewriter records three browser and 30 fps libass frame pairs (4.9s)
+  ok  5 tests\motion-template-frames.spec.ts:17:3 › Spring Bounce records three browser and 30 fps libass frame pairs (5.0s)
+  ok  6 tests\motion-template-frames.spec.ts:17:3 › Editorial Softline records three browser and 30 fps libass frame pairs (5.5s)
+  ok  7 tests\motion-template-frames.spec.ts:17:3 › Neon Glow records three browser and 30 fps libass frame pairs (5.4s)
+  ok  8 tests\motion-template-frames.spec.ts:17:3 › Heavy Outline records three browser and 30 fps libass frame pairs (4.8s)
+  ok  9 tests\motion-template-frames.spec.ts:17:3 › Stacked Two-Line records three browser and 30 fps libass frame pairs (5.1s)
+  ok 10 tests\motion-template-frames.spec.ts:17:3 › Minimal Clean records three browser and 30 fps libass frame pairs (4.7s)
+
+  10 passed (59.3s)

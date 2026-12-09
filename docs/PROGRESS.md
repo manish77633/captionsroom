@@ -1,7 +1,109 @@
 # Progress
 
+## Account preview generation accounting (2026-12-08)
+
+- Signed-in account preview transcription now goes through the owner-scoped API. The renderer measures clip duration with FFprobe, checks the remaining allowance before provider use, and the account API records a successful result in the same transcription ledger read by the user dashboard, activity history and admin views. The free allowance remains 30 minutes.
+- A fresh local preview account sent an eight-second video through live Deepgram. The provider returned three captions. User and both admin views agreed on one completion, eight seconds used and 1,792 seconds remaining. Older standalone or account-preview requests that bypassed the account API did not record project ownership and cannot be attributed retrospectively.
+- Verified two separate preview accounts through live transcription. Each received one completion and its own eight-second deduction. After the first generation the second account still showed zero used seconds. Signed-in standalone preview now directs generation to Studio, verified in Edge. Usage updates notify other open tabs to refetch their own account and admin data.
+
+## Route access and security review (2026-12-07)
+
+- Local checks denied anonymous access to all 40 private API routes across three prefixes. Regression tests cover regular-user denial for all 13 admin endpoints, project and export ownership, and reuse of an access token under another tab path.
+- Added private API cache controls and frontend security headers. Password reset and change now invalidate existing session versions atomically. Three Edge scenarios passed, including password-change revocation, multi-tab separation and the admin/account flow.
+- TypeScript, lint, production build and 71 unit tests passed, with two skipped. npm audit reported no known advisories. The [security review](security_best_practices_report.md) records live deployment checks and pending functionality.
+
+## Independent browser tab sessions (2026-12-07)
+
+- Each web tab uses a separate API path and HttpOnly access and refresh cookies. Login, session refresh, downloads, and logout use that tab's session. Reload retains the tab's account, and a new tab that inherits storage from an opener gets its own scope when browser locks are available.
+- Google OAuth binds PKCE proof to each attempt at the fixed callback and issues cookies for the originating tab. The mocked callback test covers scoped and legacy sessions. Live Google OAuth requires configured credentials.
+- The browser app uses scoped sessions for new logins. Existing browser-wide sessions require signing in again.
+- Edge verified two client accounts and one administrator in the same browser context, with independent reload, access-cookie refresh, new-tab isolation and logout. The account and onboarding regression test also passed. TypeScript, lint and 69 unit tests passed, with two skipped.
+
+## Admin visual alignment and video picker (2026-12-07)
+
+- The role-gated /admin route now uses the user Studio shell, typography, navigation styling, surfaces, and account menu, with its own administration navigation.
+- Onboarding Videos includes a file picker and drag-and-drop area with local browser playback and removal. Publishing continues to use a video URL while upload storage is pending review.
+- Edge verified shared canvas and font, MP4 selection, playback and removal, and the layout at 390 px. TypeScript and lint passed.
+
+## Separate user and admin dashboards (2026-12-07)
+
+- Regular login opens /dashboard, which shows the signed-in user's account, current monthly allowance and paginated generation and MP4 export history. Projects remain in /studio.
+- Owner login opens /admin. User detail uses a reloadable admin URL and shows the selected user's profile, quota and the same account activity inside the console. Customers can only retrieve their own activity. Local preview processing is outside server job history.
+- Edge verified the existing Demo Editor detail stays inside /admin after refresh and that /dashboard opens separately. The isolated browser test used a completed job fixture to verify matching generation history on both screens, the status filter, and server-side access denial. TypeScript, lint, the production build and 68 unit tests passed. Two unit tests were skipped.
+
+## Owner console and onboarding (2026-12-07)
+
+- Added a dedicated /admin shell and role-based login routing. The console covers account details, monthly allowance and reservations, session revocation, audited limit and credit changes, job history, Razorpay record visibility, storage and queue health.
+- Studio and Tutorials read the published onboarding catalog. Admins can add direct HTTPS or bundled video assets, edit descriptions and posters, select placement, reorder, preview, publish, unpublish, and remove entries. Catalog revisions prevent stale writes. Website page editing is deferred.
+- Kept one active project. Studio now links directly to the current project, and Home upload can populate an empty project in place. The existing Demo Editor was checked in Edge with one project and 30 generation minutes remaining.
+- The isolated MongoDB account preview passed the browser flow for owner and regular-user access, one-slot enforcement, uploading into the existing empty project, limit and credit updates, catalog publication in both surfaces, stale-revision rejection, unpublishing, log review, session revocation for access and refresh cookies, and 390 px layout. TypeScript, ESLint, production build and 68 unit tests passed, with two unit tests skipped.
+- Live Razorpay payments, external hosted onboarding assets, and cloud queue retries still require verification with those services. Upload-processing and export retries are available in cloud mode. Billing views show stored records and subscription status.
+
+## Account studio and Razorpay (2026-12-07)
+
+- Unified project, sample, and local export cards around the same square video preview, muted hover playback, and outlined play icon. Reduced heading, control, and icon weights across account pages, auth screens, and the editor. Edge verified square sample and export cards, hover playback, both playback dialogs, and computed text and icon weights.
+
+- Changed Recent Videos to square project cards with muted mouse-hover playback, duration and file details, edited dates, and a three-dot menu for rename and delete. Usage indicators now distinguish consumed amounts and remaining or total limits, with mint progress fills. Edge verified square dimensions, hover play and pause, usage color, rename, and delete with a signed-in test account. Cloud cards use owner-scoped signed previews when available.
+
+- Polished both pricing catalogs with tier-specific Lucide SVGs, an editorial timeline motif, clearer price and button typography, and verified feature details. Edge checked web and plugin plans, hover motion, reduced motion, and a 390 px mobile layout. TypeScript and lint passed.
+
+- Aligned the dashboard, billing, and sign-in colors with the editor’s dark surfaces and mint accent. Restyled the sidebar, plan tabs, and web and plugin pricing cards. Added password visibility to sign-in, signup, and password reset. Edge verified reveal and mask, demo login, both pricing catalogs, card hover, and the mobile layout at 390 px.
+
+- Samples can play on the dashboard while a project occupies the account slot. Local MP4 exports are stored by account in this browser and appear in Recent exports and Export history. An existing downloaded MP4 can be added to local history. The editor now shows export settings, progress, cancellation, and completion in the right inspector with reduced-motion support. Profile opens with personal details first. Edge verified sample playback, profile navigation, real FFmpeg MP4 rendering, export playback after reload, adding a previous download, and account separation in the same browser. Cloud export UI shares the inspector, with the live cloud worker still pending R2 and Redis.
+
+- Account-preview projects now open the local editor and store video files and caption edits in IndexedDB under their project ID. The dashboard upload and sample controls use the same project-scoped local storage. Both supported loopback frontend origins can call the local FFmpeg renderer. Edge verified video import, reload persistence, a captioned MP4 download, and opening a dashboard sample in its signed-in project. The cloud project upload path still uses R2.
+
+- Verified demo login on both local hostnames. The account preview accepts `localhost:3000` and `127.0.0.1:3000` for browser writes.
+
+- Added `npm run preview:accounts` for testing account screens while R2 and Redis are pending. The loopback API uses a separate MongoDB database, `captionroom_local_account_preview`, and seeds an administrator whose credentials are stored in the ignored `backend/.env.account-preview` file. It supports real email/password registration and login, private empty projects, and admin views. Video processing, OAuth, and billing require the normal cloud stack. Edge verified signup, private project creation, regular-user admin denial, and administrator login with the new user listed in the report.
+
+- Populated ignored local environment files and the Docker Compose environment file from their templates. Verified every template key parses with a value and Git ignores all four files. External credentials are placeholders until real service values are supplied. Existing nonempty values were preserved.
+
+- Verified the signup outage in Edge. The form now identifies an unavailable account server. Express on port 5000 cannot start without MongoDB and R2 configuration in `backend/.env`. No Redis service is responding on the configured local port 6379. The local renderer health check remains available on port 5001.
+
+- Google and email sign-in now land in the shared account studio. The studio lists private projects and imports bundled sample videos through the same authenticated upload and processing path as user videos. Profile fields save to the current account. Administration uses the shared visual shell with server-side role enforcement. Tutorials use bundled clips, and Plugins shows the upcoming integrations with generated artwork.
+- Added Razorpay hosted subscriptions, account-scoped payment history and receipts, cancellation, signed webhook processing, and paid web transcription allowances. Plugin checkout uses Razorpay Test mode while native installers and licensing remain pending. The initial web prices are ₹499 and ₹999 per month. The plugin catalog uses ₹670, ₹950, and ₹2,400 per month. Setup and activation checks are in DEPLOYMENT.md.
+- Verified the production build, TypeScript, lint, 68 passing unit tests (two skipped), two existing workspace browser tests, and an Edge account-flow check with mocked API responses. The account-flow check covered anonymous and regular-user access, private sample upload handoff, profile save and reload, both plan tabs, plugin artwork, and the admin report. Live OAuth, MongoDB-backed account and media processing, and Razorpay test and live payment verification require configured services. The frontend and local FFmpeg renderer continue to run independently.
+
+## Studio UI preview (2026-12-07)
+
+- Added `/studio`, `/profile`, `/subscription`, `/plugins`, and `/refer` with a shared Captionroom shell. Tutorials and support use the same navigation. The profile uses a fictional account. Billing, licensing, downloads, referral actions, and profile persistence remain UI preview scope. The studio upload panel links to the existing local upload flow.
+- Verified the local FFmpeg renderer health endpoint, 65 passing unit tests (two skipped), two existing workbench browser tests, and an Edge smoke check across profile, all five subscription tabs, plugins, referrals, and mobile tutorials and support. The cloud API startup failed because its local environment file and MongoDB, Redis, R2, frontend origin, and JWT configuration are missing.
+
+- Added a keyless local workspace with file picker, drop zone, bundled sample, tutorial and support pages. Valid files hand off to the existing preview through its browser store. TypeScript, lint, production build, 65 unit tests and two focused Edge tests passed. Two unit tests were skipped. Local account, billing and external integration mocks remain pending.
+
+- Made the admin layout render overview, users, jobs and storage when account data is unavailable, using placeholders instead of zero counts. Localhost returned HTTP 200 for the page with all four sections present. The admin API still requires the full account backend, which was not listening on port 5000 and had no local environment configuration.
+
+- Extended the admin dashboard with monthly generation totals, recent processing jobs, searchable account pages and per-account generation and export activity. Existing account enable/disable and job and storage limit controls remain available. TypeScript, lint and 11 API tests passed, including signed-in regular-user denial. Live hosted metrics remain unverified.
+
+## Account generation beta
+
+- Added a UTC monthly allowance for signed-in accounts, configurable via `MONTHLY_GENERATION_MINUTES` (default 30). Usage is scoped to the authenticated account. A queued job reserves duration, and a job that reaches a provider attempt consumes its reservation once. The dashboard shows completed generations, used and remaining minutes, and the reset date.
+- Added optional Google sign-in using the existing session system, verified Google profile data, state, and PKCE. Existing email collisions require the original sign-in method. TypeScript, ESLint and 21 focused tests passed. Live Google OAuth and a two-account upload, transcription and export run remain pending with staging configuration.
+
+- Fixed mixed Hindi-English generation with Hindi / Roman Hindi output so the provider preserves word timestamps. Translated captions can use phrase-level appearances and transitions. After restarting the local renderer, a live Deepgram sample produced three cues with word timing in all three. The focused suite passed 41 tests. The reported clip has not been rechecked.
+
+## Playback highlight timing (2026-12-07)
+
+- Bracketed browser highlight commits with frame callbacks from the same playback epoch, recorded rAF intervals, and logged pairings more than one source frame early. The new V0/V0 controls used 30 and 60 fps fixtures, with two runs per arm at each speed. Each arm and speed accepted 40 pairs. The 30 fps run logged one rejected early commit and the 60 fps run logged zero. A 90-second synthetic 2× export measured a 15.011 ms video/audio tail difference, compared with 18.911 ms for the five-second fixture. Local FFmpeg waveform correlation found a 33.0625 ms MP3 decode offset on the Hindi control. Deepgram decoder behavior and real spoken onsets remain unmeasured. TypeScript and lint passed, with 63 Vitest and five Python tests.
+
+- Added the opt-in `NEXT_PUBLIC_SYNC_DEBUG=1` browser benchmark and timestamped evidence under `measure/out`. The run report includes the input inventory, a Deepgram and WhisperX control clip comparison, an Edge synthetic smoke matrix, a synthetic FFmpeg export matrix, and regression logs. The user's problem clip, onset labels, and high-speed recording were absent. The experimental DOM variants are limited to plain phrase highlighting.
+- Added a local onset capture/report CLI and opt-in browser timing logging. The bundled Hindi sample produced 17 timed words in each Deepgram format and direct alignment. Fallback produced zero accepted words on that fixture. A synthetic label report verified signed and absolute error, p95, drift, and misses. Edge recorded frame and highlight events at 1×, 1.5×, and 2×, and the logger stayed off on the normal preview URL. Independent labels for the user's fast-speech clip remain pending.
+
+- Switched Deepgram to PCM WAV. In a live A/B test on the same eight-second Hindi sample, 15 of 17 matching words started 80 ms earlier with WAV and two were unchanged. This comparison does not establish absolute spoken onsets. Live generation returned three cues with 17 timed words, and the latest local Hindi Sync request returned three cues with updated bounds.
+- Kept ordinary word highlights on an independent media clock and committed changes at word boundaries. Word Spotlight and highlighted Soft Reveal words show at full foreground opacity at onset, subject to cue transitions. Translated captions now render as whole cues. A five-second browser run at 2× observed all 15 sampled words after the change, compared with 11 of 15 in one earlier run. Occasional delays remain.
+- Verified local 2× MP4 export from the eight-second fixture. Video duration was 4.017 s and audio duration was 4.006 s. FFmpeg frame checks verified word highlights at the expected frames at 1× and 2×. TypeScript and lint passed, with 60 Vitest tests including FFmpeg and five Python alignment tests. The user's fast-speech source clip and absolute onset accuracy remain unverified.
+
+- Reproduced late highlight updates during continuous browser playback. The preview overlay now samples the media clock independently of the main editor controls and decoded video frames. In a five-second Edge demo sample at normal speed, the median first-observed highlight delay relative to saved word starts fell from 41 ms to 24 ms. The detailed post-change run observed all 15 words, with a 128 ms maximum in that run. A 1.5× run also observed all 15 words but retained occasional longer delays. These measurements compare against the saved word timeline. Acoustic accuracy on the user's clip remains unverified. TypeScript, lint and 58 unit tests passed with two media tests skipped.
+
 ## Deepgram provider preparation (2026-12-07)
 
+- Reproduced intermittent incomplete or blank Gemini translations on the Mr Finance demo. Translation now retries missing cues by index and preserves their source intervals. Live Hindi-to-English and Hindi-to-Malayalam requests each returned 23 translated cues. The same demo returned the brand name in both original Hinglish and Roman Hindi on the latest runs. TypeScript, lint and 58 unit tests passed with two media tests skipped.
+- Verified live browser generation on the Mr Finance demo with 23 Hindi captions. Browser seeks at sampled caption word midpoints showed the expected current word. Live Roman Hindi transcriptions of a sample and a copy with four seconds of leading silence matched all 17 words, with at most 80 ms deviation from the expected onset shift. This measures relative timing on one fixture. All 59 Vitest tests passed with FFmpeg and FFprobe enabled, including burned-in highlight frame and audio stream checks.
+- Enabled uncapped local generation with the routine cooldown disabled for testing. The renderer still backs off when the provider returns HTTP 429. TypeScript and lint passed, and Vitest reported 57 passed and two skipped. The current Deepgram key can discover its project, but its billing balance endpoint returns HTTP 403.
+- Enabled Deepgram on localhost using the private preview environment. A live Hindi request through the local renderer returned three Devanagari captions with 17 words and provider timing on all three cues. Translation and broader footage comparisons remain pending.
+- Added same-language and translated subtitle output to the local and queued flows. Deepgram provides source word timings, and Gemini receives only cue text when a separate output language is selected. Translated cues retain start and end times. TypeScript, lint and 56 unit tests passed with two skipped, including a Hindi-to-Malayalam fixture that verifies cue timing. Live Deepgram and translation verification remain pending.
+- Added the general-purpose Nova-3 batch language and regional options to the editor, local transcription and queued jobs. The Hindi script choices retain provider word intervals in Devanagari and Roman Hindi. TypeScript and lint passed, and Vitest reported 55 passed and two skipped. The local preview and renderer health endpoint returned HTTP 200. Live Deepgram transcription remains pending a configured key.
 - Added opt-in Deepgram Nova-3 Multilingual for local preview and the signed-in worker, including Docker Compose. Gemini remains the default. Deepgram word timestamps feed the existing caption editor and export pipeline. Roman Hindi changes word spelling while retaining intervals. Each local provider has its own generation ledger.
 - TypeScript and lint passed. Vitest reported 50 passed and two skipped. Provider fixtures verify bilingual hints, native word timing, Roman Hindi, and rate-limit errors. An isolated local startup confirmed Deepgram selection with the key absent. A live request and footage comparison are pending the API key.
 - The provider trial and its remaining acceptance checks are documented in the project handoff. [Trial and handoff](AI-INTEGRATION.md#deepgram-trial-and-handoff)

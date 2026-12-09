@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { extname } from 'node:path';
 import { z } from 'zod';
 import { captionSchema, language, type Caption, type CaptionWord } from '../../shared/editor.js';
 import { romanizeHindi } from '../../shared/roman-hindi.js';
@@ -15,21 +16,31 @@ const responseSchema=z.object({
     })),
   }))}))}),
 });
+type ProviderWord=z.infer<typeof responseSchema>['results']['channels'][number]['alternatives'][number]['words'][number];
 
 export class DeepgramProvider implements TranscriptionProvider {
   constructor(private readonly key:string){}
 
-  async transcribe(audio:string,duration:number,preferences:z.infer<typeof language>,signal:AbortSignal){
-    const query=new URLSearchParams({model:'nova-3',language:'multi',punctuate:'true'});
-    const hints={auto:[],Hindi:['hi'],English:['en'],'mixed Hindi-English':['hi','en']}[preferences.spoken];
+  async transcribe(audio:string,duration:number,preferences:z.infer<typeof language>,signal:AbortSignal,
+    inspectWords?:(words:ProviderWord[],raw:unknown)=>void){
+    const {spoken,script}=preferences;
+    const bilingual=spoken==='mixed Hindi-English';
+    // These two choices are listed for multilingual mode only.
+    const multilingualHint=spoken==='xh' || spoken==='en-CA';
+    const code=spoken==='Hindi'?'hi':spoken==='English'?'en':spoken;
+    const languageCode=spoken==='auto' || bilingual || multilingualHint?'multi':code;
+    const query=new URLSearchParams({model:'nova-3',language:languageCode,punctuate:'true'});
+    const hints=bilingual?['hi','en']:multilingualHint?[code]:[];
     for(const hint of hints) query.append('language_hint',hint);
     const response=await fetch('https://api.deepgram.com/v1/listen?'+query,{
-      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':'audio/mpeg'},
+      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':extname(audio)==='.wav'?'audio/wav':'audio/mpeg'},
       body:await readFile(audio,{signal}),signal,
     });
     if(!response.ok) throw Object.assign(new Error('Deepgram transcription request failed'),{status:response.status});
-    const result=responseSchema.parse(await response.json());
+    const payload:unknown=await response.json();
+    const result=responseSchema.parse(payload);
     const alternative=result.results.channels[0]?.alternatives[0];
+    inspectWords?.(alternative?.words??[],payload);
     const captions:Caption[]=[];
     let words:CaptionWord[]=[];
     let review=false;
@@ -45,7 +56,8 @@ export class DeepgramProvider implements TranscriptionProvider {
     for(const word of alternative?.words??[]){
       const punctuated=word.punctuated_word?.trim();
       const raw=punctuated && /^\S+$/u.test(punctuated)?punctuated:word.word.trim();
-      const text=preferences.script==='Roman Hindi'?romanizeHindi(raw):raw;
+      const hindi=spoken==='Hindi' || (bilingual || spoken==='auto') && (!word.language || word.language==='hi');
+      const text=script==='Roman Hindi' && hindi?romanizeHindi(raw):raw;
       const start=Math.max(previousEnd,word.start);
       const end=Math.min(duration,word.end);
       if(!/^\S+$/u.test(text) || text.length>500 || end<=start) continue;

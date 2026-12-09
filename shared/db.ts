@@ -2,16 +2,36 @@ import mongoose from 'mongoose';
 
 const { Schema, model } = mongoose;
 const id = Schema.Types.ObjectId;
+const adminChange = new Schema({
+  actor:{type:id,required:true}, action:{type:String,required:true}, reason:String,
+  before:Schema.Types.Mixed, after:Schema.Types.Mixed, at:{type:Date,required:true},
+},{_id:false});
 export const User = model('User', new Schema({
-  email:{type:String,unique:true,required:true}, name:{type:String,required:true}, hash:{type:String,required:true,select:false},
+  email:{type:String,unique:true,required:true}, name:{type:String,required:true}, hash:{type:String,select:false},
+  googleSubject:{type:String,unique:true,sparse:true}, picture:String,
+  profile:{phone:String,language:String,gender:String,address1:String,address2:String,city:String,state:String,postalCode:String,country:String},
   role:{type:String,default:'user'}, disabled:{type:Boolean,default:false}, lastSeen:Date,
   storageLimit:{type:Number,default:5*1024**3}, jobLimit:{type:Number,default:2},
   quotaLeaseUntil:Date, quotaLeaseToken:String,
+  sessionVersion:{type:Number,default:0}, adminChanges:[adminChange], generationCredits:[new Schema({key:String,month:Date,minutes:Number},{_id:false})],
   resetHash:{type:String,select:false}, resetExpiry:Date,
   templates:{type:[Schema.Types.Mixed],default:[]},
 },{timestamps:true}));
+
+export const Subscription = model('Subscription',new Schema({
+  owner:{type:id,ref:'User',required:true,index:true}, mode:{type:String,required:true}, providerId:{type:String,required:true,unique:true},
+  plan:{type:String,required:true}, providerPlanId:{type:String,required:true}, checkoutUrl:{type:String,required:true},
+  status:{type:String,required:true}, eventTime:{type:Number,default:0}, paidThrough:Date, cancelScheduled:Boolean,
+},{timestamps:true}));
+
+export const SubscriptionPayment = model('SubscriptionPayment',new Schema({
+  owner:{type:id,ref:'User',required:true,index:true}, mode:{type:String,required:true}, providerId:{type:String,required:true,unique:true},
+  subscriptionId:{type:String,required:true}, plan:{type:String,required:true},
+  amount:{type:Number,required:true}, currency:{type:String,required:true}, paidAt:{type:Date,required:true}, invoiceId:String,
+}));
 export const Session = model('Session', new Schema({
-  user:{type:id,index:true,required:true}, tokenHash:{type:String,unique:true,required:true},
+  user:{type:id,index:true,required:true}, tokenHash:{type:String,unique:true,required:true}, version:Number, tab:String,
+  previousTokenHash:{type:String,index:true,sparse:true},
   expires:{type:Date,expires:0,required:true},
 }));
 const project = new Schema({
@@ -22,21 +42,31 @@ const project = new Schema({
   fps:Number, audio:Boolean, videoCodec:String, audioCodec:String, format:String,
   revision:{type:Number,default:0}, editor:{type:Schema.Types.Mixed,required:true},
   transcript:Schema.Types.Mixed, preparedBy:String, transcribedBy:String, deleted:{type:Boolean,default:false},
+  cleanupPending:Boolean, cleanupCheckedAt:Date,
 },{timestamps:true});
 project.index({owner:1,deleted:1,updatedAt:-1});
 project.index({uploadExpires:1},{sparse:true});
+project.index({cleanupPending:1,cleanupCheckedAt:1},{partialFilterExpression:{cleanupPending:true}});
 export const Project = model('Project', project);
 const job = new Schema({
-  owner:{type:id,required:true,index:true}, project:{type:id,required:true,index:true},
+  owner:{type:id,ref:'User',required:true,index:true}, project:{type:id,ref:'Project',required:true,index:true},
   kind:{type:String,required:true}, status:{type:String,default:'queued'}, progress:{type:Number,default:0},
   active:{type:Boolean,default:true}, snapshot:Schema.Types.Mixed, error:String, result:String, bytes:Number,
-  usage:Schema.Types.Mixed, apiCalls:Number, apiTokens:Number,
+  usage:Schema.Types.Mixed, apiCalls:Number, apiTokens:Number, generationSeconds:Number,
+  retryOf:id, adminChange,
   reconciliations:{type:Number,default:0}, maintenanceCheckedAt:Date,
   exportedTemplates:{type:[String],default:undefined},
 },{timestamps:true});
+job.index({retryOf:1},{sparse:true,unique:true});
 job.index({project:1,kind:1},{unique:true,partialFilterExpression:{active:true}});
 job.index({owner:1,active:1,createdAt:-1});
+job.index({owner:1,kind:1,createdAt:-1});
 job.index({active:1,maintenanceCheckedAt:1,updatedAt:1});
 job.index({exportedTemplates:1,owner:1},{partialFilterExpression:{exportedTemplates:{$exists:true}}});
 export const Processing = model('Processing',job);
 
+
+export const OnboardingCatalog = model('OnboardingCatalog', new Schema({
+  _id:String, revision:{type:Number,required:true}, videos:{type:[Schema.Types.Mixed],required:true},
+  adminChanges:[adminChange],
+}));

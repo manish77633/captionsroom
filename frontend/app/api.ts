@@ -1,14 +1,42 @@
+import {tabApiUrl} from './tab-session';
+let accountSeen=false;
+export function hasSeenAccount() {
+  try { return accountSeen || sessionStorage.getItem('captionroom.account-seen')==='1'; }
+  catch { return accountSeen; }
+}
 let refresh:Promise<Response>|undefined;
-export async function api<T=Record<string,never>>(path:string,method='GET',body?:unknown):Promise<T> {
-  const options={method,headers:body===undefined ? undefined : {'Content-Type':'application/json'},body:body===undefined ? undefined : JSON.stringify(body),cache:'no-store' as const};
-  let response=await fetch('/api'+path,options);
+export class ApiError extends Error {
+  constructor(message:string, readonly status:number) { super(message); }
+}
+export function api<T=Record<string,never>>(path:string,method='GET',body?:unknown):Promise<T> {
+  return accountRequest<T>(path,{method,headers:body===undefined?undefined:{'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+}
+export async function accountRequest<T>(path:string,init:RequestInit):Promise<T> {
+  const options={...init,cache:'no-store' as const};
+  const url=await tabApiUrl(path);
+  let response=await fetch(url,options);
   if(response.status===401 && !path.startsWith('/auth/')) {
-    refresh ??= fetch('/api/auth/refresh',{method:'POST'}).finally(()=>{refresh=undefined;});
-    if((await refresh).ok) response=await fetch('/api'+path,options);
+    refresh ??= tabApiUrl('/auth/refresh').then(url=>fetch(url,{method:'POST'})).finally(()=>{refresh=undefined;});
+    if((await refresh).ok) response=await fetch(url,options);
   }
   const data=await response.json().catch(()=>({error:'Service unavailable'}));
-  if(!response.ok) throw new Error(data.error || 'Request failed');
+  if(path==='/account'||path==='/auth/login'||path==='/auth/signup'||path==='/auth/logout'){
+    if(path==='/account'&&response.status===401) accountSeen=false;
+    if(response.ok) accountSeen=path!=='/auth/logout';
+    try {
+      if(response.ok || (path==='/account'&&response.status===401)) {
+        if(accountSeen) sessionStorage.setItem('captionroom.account-seen','1');
+        else sessionStorage.removeItem('captionroom.account-seen');
+      }
+    } catch {}
+  }
+  if(!response.ok) throw new ApiError(data.error || 'Request failed',response.status);
   return data as T;
+}
+export async function openAccountDownload(path:string) {
+  await api('/account');
+  window.location.assign(await tabApiUrl(path));
 }
 export const message=(e:unknown)=>e instanceof Error ? e.message : 'Request failed';
 export function time(value=0){

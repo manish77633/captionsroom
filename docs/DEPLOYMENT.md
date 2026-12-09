@@ -19,6 +19,12 @@ docker compose logs -f backend worker
 
 Caddy provisions HTTPS and sends `/api/*` directly to Express. Redis remains on the Docker network. Check `https://your-domain/api/health`, then complete a signup and export with an approved sample.
 
+### Optional Google sign-in
+
+In Google Cloud, create a Web application OAuth client and register the exact redirect URI `https://your-domain/api/auth/google/callback`. For local full-stack testing register the callback on the same origin as `FRONTEND_URL`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the private deployment environment and restart the backend. Configure Google OAuth branding and test users as appropriate. The Google button appears when both values are set. Existing accounts with the same email keep their original sign-in method. Automatic linking is disabled.
+
+Set `MONTHLY_GENERATION_MINUTES` to change the default monthly quota of 30 minutes per account. UTC months are based on job creation. Accepted jobs reserve rounded-up source duration, and each job counts once once it reaches a provider attempt, even if the provider or a later stage fails. Provider retries and translations can affect the provider invoice separately. Pre-existing jobs without a duration reservation contribute to completed counts but do not consume this allowance. Verify quota and private project access with two accounts before inviting testers.
+
 ## Distributed deployment
 
 ### Vercel frontend and Render services
@@ -47,3 +53,22 @@ The API checks expired upload reservations and stale job records every minute un
 
 Sign up through the normal UI, then set the approved account's role to `admin` in the Atlas `users` collection. Restrict database access to authorized operators.
 
+## Studio sign-in and Razorpay
+
+Google and email sign-in land on /studio. Set the Google OAuth client ID and secret in the backend environment. For local development with FRONTEND_URL=http://localhost:3000, register http://localhost:3000/api/auth/google/callback as the OAuth redirect URI. Keep the frontend URL, actual browser origin and Google redirect on the same hostname. Start the API and worker with their configured MongoDB, Redis, R2 and transcription environments. Approve administrator accounts using the role instructions above.
+
+Start Razorpay in Test mode. Configure RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and a separate RAZORPAY_WEBHOOK_SECRET in the backend environment. Create monthly plans with interval 1, currency INR, and the following total monthly charges. Enter their provider IDs in the matching environment variables.
+
+| Plan | Monthly amount | Backend variable |
+| --- | ---: | --- |
+| Web Creator | ₹499 | RAZORPAY_WEB_CREATOR_PLAN_ID |
+| Web Studio | ₹999 | RAZORPAY_WEB_STUDIO_PLAN_ID |
+| Plugin Editor | ₹670 | RAZORPAY_PLUGIN_EDITOR_PLAN_ID |
+| Plugin Creator | ₹950 | RAZORPAY_PLUGIN_CREATOR_PLAN_ID |
+| Plugin Studio | ₹2,400 | RAZORPAY_PLUGIN_STUDIO_PLAN_ID |
+
+Register the public HTTPS backend URL ending in /api/billing/razorpay/webhook in Razorpay. Subscribe to subscription.authenticated, subscription.activated, subscription.charged, subscription.pending, subscription.halted, subscription.cancelled, subscription.completed, subscription.paused, subscription.resumed and subscription.updated. Use the same webhook secret in the backend and Razorpay. Confirm a captured test charge appears in Billing History, updates the signed-in user's web transcription allowance, and leaves a second account unchanged. Test cancel-at-period-end and webhook redelivery before switching web plans to Live keys. Keep Test and Live deployments on separate databases.
+
+Plugin checkout is limited to Test keys while installers and licensing are coming soon. The web catalog uses a 12-cycle monthly subscription. Active web entitlements raise the calendar-month transcription allowance to 120 or 300 minutes, subject to the configured base allowance. Refunds and disputes require merchant reconciliation. Confirm the amounts and tax treatment with the business before enabling live purchases. Razorpay hosts payment collection and any available receipt, and the studio stores payment references and amounts.
+
+[Razorpay subscription setup](https://razorpay.com/docs/api/payments/subscriptions/create-subscription) · [Subscription webhook events](https://razorpay.com/docs/webhooks/subscriptions)

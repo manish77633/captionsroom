@@ -1,0 +1,22 @@
+.studio-shell { display:grid; grid-template-columns:15rem minmax(0,1fr); min-height:100svh; background:var(--studio-bg); color:var(--studio-text); }
+.studio-shell aside { display:flex; flex-direction:column; gap:1.75rem; padding:1.5rem 1rem; border-right:1px solid var(--studio-border); background:var(--studio-surface); }
+.studio-shell nav { display:grid; gap:.25rem; }
+.studio-shell nav a,.studio-rail-link { display:flex; align-items:center; gap:.7rem; color:var(--studio-muted); padding:.7rem .75rem; border-radius:8px; text-decoration:none; }
+.studio-shell nav a[aria-current],.studio-shell nav a:hover { background:var(--studio-raised); color:var(--studio-action); }
+.studio-content { width:min(100%,72rem); padding:clamp(1rem,4vw,3.5rem); margin-inline:auto; }
+.studio-content h1 { font-size:clamp(2rem,5vw,3.75rem); line-height:1.05; margin:.25em 0; }
+.studio-content p { color:var(--studio-muted); }
+.studio-block,.studio-upload { margin-block:1.5rem; padding:clamp(1rem,3vw,2rem); background:var(--studio-surface); border:1px solid var(--studio-border); border-radius:var(--studio-radius); }
+.studio-upload { display:flex; flex-direction:column; align-items:flex-start; min-height:12rem; justify-content:center; border-style:dashed; }
+.studio-upload[data-dragging=true] { border-color:var(--studio-action); background:var(--studio-raised); }
+.studio-content .studio-action { background:var(--studio-action); color:#14251c; border-color:transparent; display:inline-flex; gap:.5rem; align-items:center; }
+.studio-demo { display:grid; grid-template-columns:minmax(5rem,9rem) minmax(0,1fr); gap:1rem; align-items:center; }
+.studio-demo video,.studio-player { width:100%; border-radius:8px; background:#0c1118; }
+.studio-player { max-height:55vh; }
+.studio-shell :focus-visible { outline:2px solid var(--studio-action); outline-offset:3px; }
+.studio-content [role=alert] { color:#ffc29d; }
+@media(max-width:650px) {
+  .studio-shell { grid-template-columns:minmax(0,1fr); }
+  .studio-shell aside { border-right:0; border-bottom:1px solid var(--studio-border); gap:.6rem; padding:.75rem; }
+  .studio-shell nav { display:flex; flex-wrap:wrap; }
+}

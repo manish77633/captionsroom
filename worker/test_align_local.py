@@ -1,12 +1,25 @@
 import runpy
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
-align = runpy.run_path(str(Path(__file__).with_name("align-local.py")))["align_captions"]
+module = runpy.run_path(str(Path(__file__).with_name("align-local.py")))
+align = module["align_captions"]
+align_known = module["align_known_cues"]
 
 
 class AlignmentTest(unittest.TestCase):
+    def test_known_cues_match_timed_words_across_whisperx_sentence_breaks(self):
+        captions = [{"start": 0, "end": 1.1, "text": "Hello. World."},
+                    {"start": 1.2, "end": 2, "text": "Again."}]
+        timed = [dict(word=text, start=start, end=start+.2, score=.9)
+                 for text, start in [("Hello.", .1), ("World.", .6), ("Again.", 1.4)]]
+        with patch.dict(align_known.__globals__, acoustic_words=lambda *_: {"word_segments": timed}):
+            result = align_known(captions, [], 2, "en")
+        self.assertEqual([[word["text"] for word in cue] for cue in result],
+                         [["Hello.", "World."], ["Again."]])
+
     def test_accepts_small_spelling_difference_between_exact_acoustic_anchors(self):
         captions = [{"start": 0, "end": 3, "text": "a colourful bird"}]
         recognized = [dict(word=text, start=i*.4, end=i*.4+.3, score=.9)

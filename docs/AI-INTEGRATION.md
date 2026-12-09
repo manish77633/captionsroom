@@ -4,7 +4,9 @@
 
 Deepgram Nova-3 Multilingual is the selected first paid-provider trial for Hindi, English, Hinglish, and broader language coverage. Gemini remains the default until the trial passes. Sarvam Saaras v4 remains a candidate if native Roman Hindi is more important than broader global coverage. Keep the existing Captionroom editor, caption format, FFmpeg renderer, and signed-in job queue. [Deepgram language support](https://developers.deepgram.com/docs/nova-3-language-prompting) · [Sarvam word timestamps](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/word-level-timestamps)
 
-Set `TRANSCRIPTION_PROVIDER=deepgram` and `DEEPGRAM_API_KEY` in the ignored root `.env.preview` and restart the local renderer. The signed-in worker reads the same variables from its own private environment. Select `TRANSCRIPTION_PROVIDER=gemini` to return to the default. Each provider has a separate local generation ledger. Deepgram receives extracted MP3 with language hints based on the editor selection. Roman Hindi converts display words locally while preserving their intervals. Original and Devanagari selections use Deepgram's native output. Verify its Hindi spelling during the live trial.
+Set `TRANSCRIPTION_PROVIDER=deepgram` and `DEEPGRAM_API_KEY` in the ignored root `.env.preview` and restart the local renderer. The signed-in worker reads the same variables from its own private environment. Select `TRANSCRIPTION_PROVIDER=gemini` to return to the default. Each provider has a separate local generation ledger. Deepgram receives 16 kHz mono PCM WAV with language hints based on the editor selection. Roman Hindi converts display words locally while preserving their intervals. Original and Devanagari selections use Deepgram's native output.
+
+Explicit languages use their Nova-3 language codes. Auto detect and mixed Hindi-English use multilingual mode. Xhosa and Canadian English use multilingual mode with their documented hints. Hindi uses the native Devanagari transcript or local Roman Hindi conversion with the same word intervals. [Deepgram models and languages](https://developers.deepgram.com/docs/models-languages-overview)
 
 Next, run the same Hindi, English, Hinglish, and noisy sports clips with both providers. Record missed speech, incorrect names, word onset error at the start, middle and end, latency, and billed minutes. Scrub and play the same intervals in editor preview and the captioned MP4. Keep the rollout optional until the live results are acceptable. The API key is pending and the trial has no live Deepgram results yet. Production billing, plan entitlements, and end-to-end cloud export verification also remain pending.
 
@@ -14,17 +16,21 @@ Gemini receives compressed audio. The configured `gemini-3.5-flash-lite` model s
 
 ## Local preview request budget
 
+Selecting a different output language sends the generated cue text to Gemini for translation. This works with Deepgram or Gemini as the speech provider. Translation requires `GEMINI_API_KEY` and uses additional Gemini requests. Translated cues keep their source phrase intervals. Their words have no acoustic timestamps in the source audio.
+
 Kalakar describes language-tuned recognition, but its public pages reviewed here do not identify a base model or API vendor. [Kalakar Assamese captions](https://www.kalakar.io/captions/assamese)
 
 On December 3, 2026, a live comparison used the same eight-second Hindi recording and structured caption prompt on both models. Gemini 3.5 Flash-Lite returned three cues and ten usable estimated word intervals in 7.7 seconds. Gemini 3.8 Flash returned HTTP 503 in 3.7 seconds. Both have published free tiers. The local renderer retains 3.5 Flash-Lite as the default. A single request per model does not establish typical latency or comparative accuracy. [Gemini 3.5 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) · [Gemini 3.8 Flash](https://aistudio.google.com/docs/models/gemini-3.8-flash)
 
-The local renderer allows 10 completed caption generations per Pacific calendar day by default and waits 60 seconds between requests. Set `LOCAL_GEMINI_DAILY_LIMIT` and `LOCAL_GEMINI_COOLDOWN_SECONDS` in `.env.preview` to match your needs and restart the local renderer. The app records successful caption generations in the ignored `.env.preview-usage.json` file. Failed, canceled, and empty results leave the available local generations unchanged. The editor shows generation time from upload through completion, cancellation, or failure.
+The local renderer defaults to 10 completed caption generations per Pacific calendar day and waits 60 seconds between requests. Set `LOCAL_GEMINI_DAILY_LIMIT=0` and `LOCAL_GEMINI_COOLDOWN_SECONDS=0` in `.env.preview` to remove the local daily cap and routine delay, then restart the renderer. Provider rate limits still apply. The app records successful generations in a private provider-specific ledger.
 
 Google applies project-wide request-per-minute, token-per-minute and request-per-day limits. Daily limits reset at midnight Pacific time. Check the active limits and project usage in AI Studio, including calls made by other apps and workers. Generate once per video where possible, edit captions and timings locally, and wait after a 429. The local renderer pauses new calls for at least two minutes after a Gemini 429. [Active limits](https://aistudio.google.com/rate-limit) · [Project usage](https://aistudio.google.com/usage)
 
-Each click sends at most one Gemini request. Local processing has a two-minute deadline after upload, and the browser also bounds the complete request. Cancel transcription to stop waiting. Provider outages, quota errors, access failures and audio preparation failures have separate messages.
+Each click sends one request to the configured speech provider. Translation, when selected, makes additional text-only Gemini requests. Local processing has a two-minute deadline after upload, and the browser also bounds the complete request. Cancel transcription to stop waiting. Provider outages, quota errors, access failures and audio preparation failures have separate messages.
 
 ## Local caption alignment
+
+For explicit Hindi or English, Sync first force-aligns existing cues written in the corresponding script in windows padded by up to 350 ms. The independent faster-whisper recognition pass supplies fallback timings when direct matching cannot validate every word. Translated cues retain phrase timing. Generation and Sync use the active cleaned audio when the editor plays it.
 
 The matcher tolerates a single minor spelling difference between two exact word matches when their acoustic anchors are at most two seconds apart. Every accepted word still requires a finite acoustic interval and confidence score. Missing words and unanchored passages remain marked for review. This preserves the existing caption spelling while reducing whole-cue rejection from small recognizer spelling differences.
 

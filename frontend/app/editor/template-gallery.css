@@ -1,0 +1,7 @@
+.live-template-gallery { display:grid;gap:10px;margin:8px 0 14px; }
+.live-template-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+.live-template-grid button { display:grid;gap:5px;min-width:0;text-align:left;padding:6px; }
+.live-template-grid button[aria-pressed=true] { outline:1px solid var(--accent,#67c7a0); }
+.live-template-sample { position:relative;display:block;width:140px;max-width:100%;height:76px;overflow:hidden;background:#18191d;border-radius:4px; }
+.live-template-sample video { width:100%;height:100%;object-fit:cover; }
+.live-template-sample .video-caption { pointer-events:none;cursor:inherit; }

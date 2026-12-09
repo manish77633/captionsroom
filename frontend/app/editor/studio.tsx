@@ -1,18 +1,23 @@
 'use client';
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Rows3, Save, Scissors, Search, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
+import { ExportProgressCard } from './export-progress';
 import { captionAppearances, captionFontWeight, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, type BuiltInTemplate,type Caption,type Editor,type Style } from '../../../shared/editor';
-import { resolveCaptionStyle, subtitleFile } from '../../../shared/subtitles';
+import { activeWordIndex, resolveCaptionStyle, subtitleFile, templateMotionAt } from '../../../shared/subtitles';
+import { transcriptionLanguageOptions } from '../../../shared/transcription-languages';
+import {notifyGenerationUsage} from '../generation-notify';
 import { Brand } from '../brand';
 import { demoEditor, demoMedia } from '../preview/demo';
-import { api,message,time,uploadProjectVideo } from '../api';
+import { api,message,time,uploadProjectVideo, openAccountDownload } from '../api';
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
+import {CaptionMarks,CaptionPresentationControls} from './caption-presentation-controls';
 import { inkColor, inkPoints } from '../../../shared/caption-ink';
 import { GeminiUsage, useGeminiUsage } from './gemini-usage';
 import { PaneDivider } from './pane-divider';
@@ -20,24 +25,101 @@ import { TextInspector } from './text-inspector';
 import { TransitionInspector } from './transition-inspector';
 import './inspector.css';
 import './studio-viewport.css';
+import {TemplateGallery} from './template-gallery';
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from './preview-controls';
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
 import { VideoInspector, videoClipStyle } from './video-inspector';
+import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
 
-type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;transcript?:{timing:string}};
+type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;transcript?:{timing:string};accountPreview?:boolean;previewOwner?:string};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 type ClipGesture={caption:Caption; initialX:number; pixelsPerSecond:number; mode:'move'|'start'|'end'; moved:boolean};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
-export type PreviewExportSettings={resolution:'original'|'720'|'1080';quality:'standard'|'high'|'maximum';omitAudio?:boolean;cleanAudio?:boolean};
+export type PreviewExportSettings={resolution:'original'|'720'|'1080';quality:'standard'|'high'|'maximum';omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,source?:Blob)=>Promise<void>;
-const exportStageLabels={preparing:'Preparing video',uploading:'Sending video to local renderer',rendering:'Rendering captioned MP4',finalizing:'Finalizing MP4',downloading:'Receiving MP4'};
-export type PreviewTranscriber=(spoken:string,script:string,signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
+export type PreviewTranscriber=(preferences:{spoken:string;script:string;target?:string},signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAligner=(editor:Editor,spoken:string,signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAudioCleaner=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewAudioImporter=(file:File,signal:AbortSignal)=>Promise<Blob>;
 type PreviewWaveform=(signal:AbortSignal,source?:Blob)=>Promise<number[]>;
 type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:string;blob:Blob;name:string};useCleanAudio:boolean};
+
+function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:{
+  video:RefObject<HTMLVideoElement|null>;playing:boolean;pausedTime:number;captions:Caption[];
+  style:Style;children:(time:number)=>ReactNode;
+}){
+  const [playbackTime,setPlaybackTime]=useState(pausedTime);
+  useEffect(()=>{
+    if(!playing) return;
+    let frame=0;
+    let previous:Caption|null|undefined=null;
+    let previousWord=-1;
+    let animated=false;
+    let look:Style|undefined;
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const player=video.current;
+    if(!player) return;
+    const variant=syncDebugEnabled?new URLSearchParams(window.location.search).get('clock'):null;
+    const domVariant=variant==='V2'||variant==='V3';
+    let anchor:{time:number;wall:number}|undefined;
+    let videoFrame:number|undefined;
+    const resetAnchor=()=>{anchor=undefined;};
+    const resetEvents=['seeking','seeked','ratechange','play','pause','waiting'];
+    const onVideoFrame:VideoFrameRequestCallback=(wall,meta)=>{
+      anchor={time:meta.mediaTime,wall};
+      videoFrame=player.requestVideoFrameCallback(onVideoFrame);
+    };
+    if(variant==='V3'&&typeof player.requestVideoFrameCallback==='function'){
+      for(const event of resetEvents) player.addEventListener(event,resetAnchor);
+      videoFrame=player.requestVideoFrameCallback(onVideoFrame);
+    }
+    const tick=()=>{
+      if(player.paused || player.ended) return;
+      const time=anchor&&!player.seeking?anchor.time+(performance.now()-anchor.wall)/1000*player.playbackRate:player.currentTime;
+      const caption=captions.find(cue=>cue.start<=time && time<cue.end);
+      const word=caption?activeWordIndex(caption,time):-1;
+      const cueChanged=caption!==previous;
+      const changed=cueChanged || word!==previousWord;
+      if(cueChanged){
+        look=caption?resolveCaptionStyle(style,caption):undefined;
+        animated=Boolean(look && !look.templateId && (
+          !['phrase','word','wordPill'].includes(look.appearance??'phrase') ||
+          look.transitionIn && look.transitionIn!=='none' || look.transitionOut && look.transitionOut!=='none' ||
+          look.transitionHold==='pulse' || look.decoration==='inkLoop' ||
+          !caption?.words && ['word','wordPill'].includes(look.appearance??'')
+        ));
+      }
+      previous=caption;
+      previousWord=word;
+      if(changed && domVariant && !cueChanged && !animated && !look?.templateId && caption && resolveCaptionStyle(style,caption).appearance==='phrase'){
+        const overlay=player.closest('.frame')?.querySelector('.caption-overlay-layout');
+        overlay?.querySelectorAll<HTMLElement>('[data-timing-word]').forEach(node=>{
+          node.classList.toggle('is-current',Number(node.dataset.timingWord)===word);
+        });
+      }else if(changed) flushSync(()=>setPlaybackTime(time));
+      else if(animated) setPlaybackTime(time);
+      if(look?.templateId){
+        const overlay=player.closest('.frame')?.querySelector<HTMLElement>('.live-motion-caption');
+        if(overlay){
+          const motion=templateMotionAt(reduced.matches?{...look,templateId:null}:look,caption?.words??[],time,player.clientHeight);
+          overlay.style.setProperty('--live-scale',String(motion.scale));
+          overlay.style.setProperty('--live-opacity',String(motion.opacity));
+          overlay.style.setProperty('--live-offset-x',motion.offsetX+'px');
+          overlay.style.setProperty('--live-offset-y',motion.offset+'px');
+        }
+      }
+      frame=requestAnimationFrame(tick);
+    };
+    frame=requestAnimationFrame(tick);
+    return ()=>{
+      cancelAnimationFrame(frame);
+      if(videoFrame!==undefined) player.cancelVideoFrameCallback(videoFrame);
+      if(variant==='V3') for(const event of resetEvents) player.removeEventListener(event,resetAnchor);
+    };
+  },[playing,video,captions,style]);
+  return children(playing?playbackTime:pausedTime);
+}
 type Snapshot={editor:Editor;audio:AudioEdit};
 type Store=Snapshot & {past:Snapshot[];future:Snapshot[];edit:(next:Editor,remember?:boolean)=>void;
   editAudio:(patch:Partial<AudioEdit>)=>void;undo:()=>void;redo:()=>void};
@@ -55,10 +137,11 @@ const fileTypes:Record<string,string>={mp4:'video/mp4',mov:'video/quicktime',web
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value));
 
 
-export function Studio({id}:{id:string}){
+export function Studio({id,renderLocal}:{id:string;renderLocal?:(project:Project)=>ReactNode}){
   const path='/projects/'+id;
   const project=useQuery({queryKey:['project',id],queryFn:()=>api<Project>(path),refetchOnWindowFocus:false});
-  if(!project.data) return <main className="workspace wrap"><Brand/><p role={project.error?'alert':'status'}>{project.error?message(project.error):'Loading project…'}</p><Link href="/dashboard">Back to projects</Link></main>;
+  if(!project.data) return <main className="workspace wrap"><Brand/><p role={project.error?'alert':'status'}>{project.error?message(project.error):'Loading project…'}</p><Link href="/studio">Back to projects</Link></main>;
+  if(project.data.accountPreview && renderLocal) return renderLocal(project.data);
   return <Workspace key={id} project={project.data} reload={async()=>{const fresh=await project.refetch();if(fresh.error) throw fresh.error;return fresh.data!;}}/>;
 }
 
@@ -116,6 +199,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   onSave?:(editor:Editor)=>Promise<void>;saveRef?:Ref<()=>Promise<void>>;
 }){
   const path='/projects/'+project.id;
+  const queryClient=useQueryClient();
   const persistPreview=project.id===demoMedia.id;
   const readyLabel=preview ? (persistPreview || onSave?'Saved on this device':'Saved for this session') : 'Saved';
   const [store]=useState(()=>makeStore(project.editor));
@@ -153,6 +237,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [frameText,setFrameText]=useState<{id:string;text:string}>();
   const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean}|undefined>(undefined);
   const [playbackRate,setPlaybackRate]=useState(1);
+  const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
   const [zoom,setZoom]=useState(1), [clipDraft,setClipDraft]=useState<Caption>();
   const [captionsWidth,setCaptionsWidth]=useState(430);
   const [inspectorWidth,setInspectorWidth]=useState(300);
@@ -193,7 +278,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [alignmentSeconds,setAlignmentSeconds]=useState(0);
   const [localExportProgress,setLocalExportProgress]=useState<PreviewExportProgress>();
   const [localExported,setLocalExported]=useState(false);
+  const [exportJobId,setExportJobId]=useState<string>();
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
+  const [target,setTarget]=useState('');
+  const showHindiScript=target==='Hindi' || (!target && ['auto','Hindi','mixed Hindi-English'].includes(spoken));
   const [resolution,setResolution]=useState<PreviewExportSettings['resolution']>('original'),[quality,setQuality]=useState<PreviewExportSettings['quality']>('high'),[exportOpen,setExportOpen]=useState(false);
   const [editorDialog,setEditorDialog]=useState<
     {title:string;description:string;submit:string} & (
@@ -206,7 +294,17 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
   const currentJobs=jobs.data || [];
+  const transcriptionJob=jobs.data?.find(job=>job.kind==='transcription');
+  const previousGeneration=useRef('');
+  const generationState=transcriptionJob?transcriptionJob.id+':'+transcriptionJob.status:'';
+  useEffect(()=>{
+    if(generationState&&previousGeneration.current&&generationState!==previousGeneration.current) notifyGenerationUsage(queryClient);
+    previousGeneration.current=generationState;
+  },[generationState,queryClient]);
   const activeJobs=currentJobs.filter(pending);
+  const exportJob=currentJobs.find(job=>job.id===exportJobId);
+  const cloudExporting=Boolean(exportJobId && (!exportJob || pending(exportJob)));
+  const exportProgress=localExportProgress ?? (cloudExporting ? {stage:exportJob?.status==='running'?'rendering' as const:'preparing' as const,percent:exportJob?.status==='running'?exportJob.progress:undefined} : undefined);
   const lastSuccess=currentJobs.find(j=>j.status==='completed' && (j.kind==='transcription' || j.kind==='metadata'));
   const seen=useRef<string|undefined>(undefined);
   const account=useQuery({queryKey:['account'],queryFn:()=>api<{templates:{name:string;style:Style}[]}>('/account'),enabled:!preview && panel==='templates'});
@@ -227,13 +325,17 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const mediaProcessing=cleaning || importingAudio;
   const hasAudio=Boolean(audioReplacement) || (project.audio ?? Boolean(preview && project.video));
   const modifiedAudioSource=useCleanAudio?cleanedVideo:audioReplacement?.url;
+  const readActiveAudioMedia=useCallback(async(signal:AbortSignal)=>{
+    if(!useCleanAudio || !cleanedVideo) return audioReplacement?.blob;
+    const response=await fetch(cleanedVideo,{signal});
+    if(!response.ok) throw new Error('Could not read the cleaned audio.');
+    return response.blob();
+  },[useCleanAudio,cleanedVideo,audioReplacement]);
   const loadActiveWaveform:WaveformLoader=useCallback(async signal=>{
     if(!loadWaveform) throw new Error('Local waveform renderer unavailable.');
-    const source=useCleanAudio && cleanedVideo?await fetch(cleanedVideo,{signal}).then(response=>response.blob()):audioReplacement?.blob;
-    return loadWaveform(signal,source);
-  },[cleanedVideo,loadWaveform,audioReplacement,useCleanAudio]);
+    return loadWaveform(signal,await readActiveAudioMedia(signal));
+  },[loadWaveform,readActiveAudioMedia]);
   const active=editor.captions.find(c=>timecode>=c.start && timecode<c.end);
-  const stageCaption=frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption) ?? active:active;
   const picked=editor.captions.find(c=>c.id===selected);
   const scopedCaption=styleScope==='selected'?picked:undefined;
   const style=scopedCaption?resolveCaptionStyle(editor.style,scopedCaption):editor.style;
@@ -280,32 +382,31 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     return ()=>observer.disconnect();
   },[project.video]);
   useEffect(()=>{
+    if(video.current && stage.current) return observeCaptionTiming(video.current,stage.current);
+  },[project.video,modifiedAudioSource]);
+  useEffect(()=>{
     const player=video.current;
     if(!player) return;
-    if(typeof player.requestVideoFrameCallback!=='function'){
-      let animation:number;
-      const tick=()=>{
-        setTime(player.currentTime);
-        if(!player.paused && !player.ended) animation=requestAnimationFrame(tick);
-      };
-      const stop=()=>cancelAnimationFrame(animation);
-      const start=()=>{stop();tick();};
-      player.addEventListener('play',start);
-      player.addEventListener('pause',stop);
-      if(!player.paused) start();
-      return ()=>{
-        stop();
-        player.removeEventListener('play',start);
-        player.removeEventListener('pause',stop);
-      };
-    }
-    let callback:number;
-    const onFrame:VideoFrameRequestCallback=()=>{
-      setTime(player.currentTime);
-      callback=player.requestVideoFrameCallback(onFrame);
+    let animation=0;
+    // The media clock can advance while the same decoded video frame is displayed.
+    const tick=()=>{
+      const time=player.currentTime;
+      startTransition(()=>setTime(time));
+      if(!player.paused && !player.ended) animation=window.setTimeout(tick,80);
     };
-    callback=player.requestVideoFrameCallback(onFrame);
-    return ()=>player.cancelVideoFrameCallback(callback);
+    const cancel=()=>window.clearTimeout(animation);
+    const start=()=>{cancel();tick();};
+    const stop=()=>{cancel();setTime(player.currentTime);};
+    player.addEventListener('play',start);
+    player.addEventListener('pause',stop);
+    player.addEventListener('ended',stop);
+    if(!player.paused) start();
+    return ()=>{
+      cancel();
+      player.removeEventListener('play',start);
+      player.removeEventListener('pause',stop);
+      player.removeEventListener('ended',stop);
+    };
   },[project.video]);
   useEffect(()=>{
     if(video.current) video.current.playbackRate=playbackRate;
@@ -467,7 +568,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   }
   function applyPreset(name:string,presetStyle:Style){
     setActivePreset({name,source:templateSource,cue:scopedCaption?.id});
-    writeStyle({appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
+    writeStyle({templateId:null,appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
       emphasisWeight:null,letterSpacing:0,lineSpacing:1.08,fontWeight:null,transitionIn:'none',transitionOut:'none',
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
@@ -496,8 +597,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   }
   async function generateSubtitles(){
     setGenerationNotice('');
+    const preferences={spoken,script:showHindiScript?script:'original',target:target||undefined};
     if(!previewTranscriber){
-      await persist();await api(path+'/transcribe','POST',{spoken,script});setPanel('jobs');return;
+      await persist();await api(path+'/transcribe','POST',preferences);notifyGenerationUsage(queryClient);setPanel('jobs');return;
     }
     const controller=new AbortController();
     transcriptionController.current=controller;
@@ -507,7 +609,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     setGenerationSeconds(0);
     setTranscribing(true);
     try {
-      const captions=(await previewTranscriber(spoken,script,controller.signal,audioReplacement?.blob)).flatMap(caption=>{
+      const source=await readActiveAudioMedia(controller.signal);
+      const captions=(await previewTranscriber(preferences,controller.signal,source)).flatMap(caption=>{
         const end=Math.min(caption.end,duration);
         const clipped=captionSchema.safeParse({...caption,end});
         if(clipped.success) return [clipped.data];
@@ -520,7 +623,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       const highlightColor=snapshot.style.highlightColor || templates['Speech highlight'].highlightColor;
       edit({...snapshot,captions,style:{...snapshot.style,highlightColor}});
       const count=`${captions.length} caption${captions.length===1?'':'s'}`;
-      setGenerationNotice(script==='Roman Hindi'?`Generated ${count} in Roman Hindi.`:`Generated ${count}.`);
+      const output=preferences.script==='Roman Hindi'?'Roman Hindi':
+        transcriptionLanguageOptions.find(option=>option.code===target)?.label??target;
+      setGenerationNotice(output?`Generated ${count} in ${output}.`:`Generated ${count}.`);
       setCaptionSetupOpen(false);
       captionPane.current?.querySelector('.pane-body')?.scrollTo({top:0});
       setSelected(captions[0].id);
@@ -545,7 +650,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     const clock=setInterval(()=>setAlignmentSeconds(elapsed()),250);
     setAlignmentSeconds(0);setAligning(true);setAlignmentNotice('');
     try{
-      const captions=await onAlign(before,spoken,controller.signal,audioReplacement?.blob);
+      const source=await readActiveAudioMedia(controller.signal);
+      const captions=await onAlign(before,spoken,controller.signal,source);
       controller.signal.throwIfAborted();
       const current=store.getState().editor;
       if(current.captions!==before.captions) throw new Error('Captions changed during alignment. Run Fix sync again to use those edits.');
@@ -622,11 +728,11 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const writeStyle=(patch:Partial<Style>,remember=true,dragCaption?:string,preset?:{name:BuiltInTemplate|null})=>{
     const snapshot=store.getState().editor;
     const target=styleScope==='selected'?(dragCaption ?? scopedCaption?.id):undefined;
-    const addWords=(c:Caption)=>patch.highlightColor && !c.words ? withEstimatedWords(c) : c;
+    const addWords=(c:Caption)=>!preset && patch.highlightColor && !c.words ? withEstimatedWords(c) : c;
     if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:{...c.style,...patch},
       ...(preset?{builtInTemplate:preset.name}:{})}):c)},remember);
     else edit({...snapshot,style:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),
-      captions:patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions},remember);
+      captions:!preset&&patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions},remember);
   };
   function beginFrameEdit(event:PointerEvent<HTMLElement>,caption:Caption,resize=false){
     if(event.button!==0) return;
@@ -757,7 +863,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   async function downloadSubtitles(format:'srt'|'vtt'|'ass'|'json'){
     await persist();
     if(!preview){
-      await api('/account');window.location.assign('/api'+path+'/subtitles/'+format);
+      await openAccountDownload(path+'/subtitles/'+format);
       return;
     }
     const next=store.getState().editor;
@@ -776,7 +882,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     void action(async()=>{
       try {
         await persist();
-        await previewExporter(store.getState().editor,preview,{resolution,quality,omitAudio,cleanAudio:useCleanAudio},setLocalExportProgress,controller.signal,audioReplacement?.blob);
+        await previewExporter(store.getState().editor,preview,
+          {resolution,quality,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined},
+          setLocalExportProgress,controller.signal,audioReplacement?.blob);
         setLocalExported(true);
       } catch(error) {
         if(!controller.signal.aborted) throw error;
@@ -816,7 +924,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   },[theater]);
 
   return <main className="studio">
-    <header className="nav appnav"><div className="row"><Brand/><Link href={preview?'/':'/dashboard'} className="quiet">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
+    <header className="nav appnav"><div className="row"><Brand/><Link href={preview?'/':'/studio'} className="quiet">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
       <div className="row"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         <button aria-label="Undo" onClick={()=>restoreHistory('undo')} disabled={!past.length || mediaProcessing}><Undo2 size={17}/></button>
         <button aria-label="Redo" onClick={()=>restoreHistory('redo')} disabled={!future.length || mediaProcessing}><Redo2 size={17}/></button>
@@ -841,10 +949,18 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           {(!preview || previewTranscriber) && duration>0 && <section id="caption-generation-options" className="caption-setup" hidden={!captionSetupOpen}>
           <div className="stack">
           <label>Spoken language<select value={spoken} onChange={e=>setSpoken(e.target.value)}>
-            <option value="auto">Auto detect</option><option>Hindi</option><option>English</option><option>mixed Hindi-English</option></select></label>
-          <label>Output script<select value={script} onChange={e=>setScript(e.target.value)}>
-            <option value="original">Original</option><option>Devanagari</option><option>Roman Hindi</option></select></label>
-          {script==='Roman Hindi' && <p className="hint">Hindi speech in Latin letters, such as “Woh bol rahi hai”. Generate subtitles applies this script. Sync adjusts timing.</p>}
+            <option value="auto">Auto detect</option><option>Hindi</option><option>English</option><option>mixed Hindi-English</option>
+            <optgroup label="More languages">
+              {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
+            </optgroup>
+          </select></label>
+          <label>Output language<select value={target} onChange={e=>setTarget(e.target.value)}>
+            <option value="">Same as spoken</option><option>Hindi</option><option>English</option>
+            {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
+          </select></label>
+          {showHindiScript && <label>Output script<select value={script} onChange={e=>setScript(e.target.value)}>
+            <option value="original">Original</option><option value="Devanagari">Hindi (देवनागरी)</option><option>Roman Hindi</option></select></label>}
+          {showHindiScript && script==='Roman Hindi' && <p className="hint">Hindi in Latin letters, such as “Woh bol rahi hai”.</p>}
           {previewTranscriber && <GeminiUsage usage={usage}/>}
           <button disabled={busy || mediaProcessing || !duration || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
             Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
@@ -925,6 +1041,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               <label>End<TimingField label="Caption end time" value={c.end} min={c.start+.05} max={editor.captions[index+1]?.start??duration}
                 onChange={end=>updateCaption(c.id,{end})}/></label>
             </div>}
+            <CaptionMarks caption={c}/>
+            {selected===c.id && <CaptionPresentationControls key={c.id} caption={c} onChange={patch=>updateCaption(c.id,patch)}/>}
             {selected===c.id && <WordTimingEditor caption={c} timecode={timecode} onSeek={jump} onChange={patch=>updateCaption(c.id,patch)}/>}
           </article>)}
         </div>
@@ -1041,12 +1159,14 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               }
             }}
             muted={monitorMuted || omitAudio || clip.muted}
-            onTimeUpdate={e=>{if(typeof e.currentTarget.requestVideoFrameCallback!=='function') setTime(e.currentTarget.currentTime);}}
             onSeeked={e=>setTime(e.currentTarget.currentTime)}/>
           </div>
           {safeVisible && <SafeViewGuide profile={safeProfile} opacity={guideOpacity}/>}
-          {stageCaption && showCaptions && <CaptionOverlay caption={stageCaption} style={editor.style} timecode={timecode}
-            width={stageSize.width} height={stageSize.height}
+          {showCaptions && <PreviewCaptionClock video={video} playing={playing} pausedTime={timecode} captions={editor.captions} style={editor.style}>{captionTime=>{
+            const current=editor.captions.find(c=>c.start<=captionTime && captionTime<c.end);
+            const stageCaption=frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current;
+            return stageCaption && <CaptionOverlay caption={stageCaption} style={editor.style} timecode={captionTime}
+            width={stageSize.width} height={stageSize.height} liveMotion={playing}
             editing={frameSelected && selected===stageCaption.id && video.current?.paused===true}
             className={frameSelected && selected===stageCaption.id?'caption-frame-selected':undefined}
             tabIndex={0} aria-label="On-video caption. Use arrow keys to move or Enter to edit."
@@ -1072,7 +1192,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 e.preventDefault();const current=resolveCaptionStyle(editor.style,stageCaption);
                 writeStyle({size:clamp(current.size+(e.key==='ArrowLeft'?-.5:.5),2,14)},true,stageCaption.id);
               }} />}
-          </CaptionOverlay>}
+          </CaptionOverlay>;
+          }}</PreviewCaptionClock>}
           {frameText && <form className="frame-caption-editor" onSubmit={event=>{
             event.preventDefault();updateCaption(frameText.id,{text:frameText.text});setFrameText(undefined);
           }}>
@@ -1125,7 +1246,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       </div>
       <PaneDivider label="Resize inspector panel" axis="x" direction={-1} value={effectiveInspectorWidth} min={190} max={maxInspectorWidth} onResize={setInspectorWidth}/>
       <aside className="panel inspector">
-        <div className="inspector-nav">
+        {!exportOpen ? <><div className="inspector-nav">
           <div className="inspector-modes" role="group" aria-label="Inspector mode">
             <button type="button" aria-pressed={panel!=='edit' && panel!=='jobs'} onClick={()=>setPanel('style')}><Captions size={15}/> Captions</button>
             <button type="button" aria-pressed={panel==='edit'} onClick={()=>setPanel('edit')}><Scissors size={15}/> Edit</button>
@@ -1180,6 +1301,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             {preview && previewExporter && <button disabled={busy} onClick={()=>changeAudio({omitAudio:!omitAudio})}>{omitAudio?'Restore audio':'Remove audio'}</button>}
           </div>}
           {panel==='templates' && <>
+            {templateSource==='built-in'&&<TemplateGallery video={project.video} caption={scopedCaption??editor.captions[0]} style={style}
+              active={style.templateId} onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null})}/>}
             <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>
             <div className="text-segment" role="group" aria-label="Template library">
               <button aria-pressed={templateSource==='built-in'} onClick={()=>setTemplateSource('built-in')}>Built-in</button>
@@ -1262,37 +1385,50 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               {pending(j) && <><progress max={100} value={j.progress}/><button disabled={busy || j.status==='cancelling'} onClick={()=>void action(()=>api('/jobs/'+j.id+'/cancel','POST'))}>Cancel</button></>}
               {j.error && <p className="error">{j.error}</p>}
               {j.kind==='render' && j.status==='completed' && <button className="accent" disabled={busy} onClick={()=>void action(async()=>{
-                await api('/account');window.location.assign('/api/jobs/'+j.id+'/download');
+                await openAccountDownload('/jobs/'+j.id+'/download');
               },false)}>Download MP4</button>}
             </article>)}
           </>}
         </div>
-        <footer className="inspector-footer">
-        <Dialog.Root open={exportOpen} onOpenChange={open=>{if(localExportProgress===undefined) setExportOpen(open);}}><Dialog.Trigger asChild><button className="accent" disabled={!duration}><Download size={17}/> Export</button></Dialog.Trigger>
-          <Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="panel modal">
-            <div className="heading-row"><Dialog.Title>Export video</Dialog.Title><Dialog.Close asChild><button disabled={localExportProgress!==undefined} aria-label="Close export"><X size={18}/></button></Dialog.Close></div>
-            <Dialog.Description>{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'Render an MP4 with embedded captions and original audio.'}</Dialog.Description>
+        <footer className="inspector-footer"><button type="button" className="accent" disabled={!duration} onClick={()=>{
+          setCompactPane('inspector');setLocalExported(false);setExportOpen(true);
+        }}><Download size={17}/> Export</button></footer>
+        </> : <section className="export-side-panel" aria-labelledby="export-heading">
+          <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(localExportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
+          <div className="pane-body export-side-body">
+            {exportProgress ? <ExportProgressCard progress={exportProgress} onCancel={()=>{
+              if(localExportProgress) exportController.current?.abort();
+              else if(exportJob && exportJob.status!=='cancelling') void action(()=>api('/jobs/'+exportJob.id+'/cancel','POST'));
+            }} cancelling={exportJob?.status==='cancelling' || (cloudExporting && !exportJob)} /> : <>
+            {(localExported || exportJob?.status==='completed') && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong>
+              {localExported ? <span>Your download started.</span> : <button type="button" onClick={()=>void action(async()=>{
+                await openAccountDownload('/jobs/'+exportJobId+'/download');
+              },false)}><Download size={15}/> Download MP4</button>}
+            </div>}
+            {exportJob?.status==='failed' && <p className="error" role="alert">{exportJob.error || 'MP4 export failed. Try again.'}</p>}
+            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'Render an MP4 with embedded captions and original audio.'}</p>
             {preview && !previewExporter ? <Link href="/signup" className="button accent">Create an account</Link> : <>
             <label>Resolution<select disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as typeof resolution)}><option value="original">Original</option><option value="720">720p</option><option value="1080">1080p</option></select></label>
             <label>Quality<select disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as typeof quality)}><option value="standard">Standard</option><option value="high">High</option><option value="maximum">Maximum</option></select></label>
+            {preview && previewExporter && playbackRate!==1 && <label>
+              <input type="checkbox" checked={exportAtPreviewSpeed} onChange={e=>setExportAtPreviewSpeed(e.target.checked)} disabled={busy}/>
+              Export MP4 at {playbackRate}× playback speed
+            </label>}
             <button className="accent" disabled={busy || mediaProcessing || activeJobs.some(j=>j.kind==='render')} onClick={()=>{
               if(preview){renderPreview();return;}
               void action(async()=>{
-                await persist();await api(path+'/exports','POST',{resolution,quality,revision:revision.current});setExportOpen(false);setPanel('jobs');
+                await persist();
+                const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,revision:revision.current});
+                setExportJobId(job.id);
               });
             }}>{localExportProgress?'Export in progress…':preview?'Download captioned MP4':'Render MP4'}</button>
-            {localExportProgress!==undefined && <>
-              <label><span role="status">{exportStageLabels[localExportProgress.stage]}{localExportProgress.percent===undefined?'…':` · ${localExportProgress.percent}%`}</span>
-                <progress className="export-progress" max={100} value={localExportProgress.percent}/></label>
-              <button onClick={()=>exportController.current?.abort()}>Cancel export</button>
-            </>}
-            {localExported && <p role="status">MP4 download started.</p>}
             </>}
             <div className="row wrap-row">{(['srt','vtt','ass','json'] as const).map(format=><button key={format} disabled={busy} onClick={()=>void action(()=>downloadSubtitles(format),false)}>{format.toUpperCase()}</button>)}</div>
             {problem && <p className="error" role="alert">{problem}</p>}
-          </Dialog.Content></Dialog.Portal>
-        </Dialog.Root>
-        </footer>
+            </>}
+            {exportProgress && problem && <p className="error" role="alert">{problem}</p>}
+          </div>
+        </section>}
       </aside>
     </div>
     <Dialog.Root open={editorDialog!==null} onOpenChange={open=>{if(!open) setEditorDialog(null);}}>

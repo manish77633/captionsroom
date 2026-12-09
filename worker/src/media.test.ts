@@ -43,7 +43,16 @@ it.skipIf(!ffmpeg || !ffprobe)('burns visible captions into an MP4 and preserves
     expect(english.length).toBeGreaterThan(10);
     expect(hindi.length).toBeGreaterThan(10);
     expect(await highlighted('0.65')).toHaveLength(0);
+    expect(await highlighted('0.72')).toHaveLength(0);
+    expect((await highlighted('0.76')).length).toBeGreaterThan(10);
     expect(english).not.toEqual(hindi);
+    await ff([...videoInputOptions,...renderArguments('source.mp4',180,320,'high',true,false,false,undefined,2)]);
+    const speedOutput=JSON.parse(await runMedia(ffprobe!,['-v','error',...videoInputOptions,
+      '-show_entries','format=duration:stream=codec_type,duration','-of','json','render.mp4'],dir,controller.signal));
+    expect(Number(speedOutput.format.duration)).toBeCloseTo(1,1);
+    expect(speedOutput.streams.map((stream:{codec_type:string})=>stream.codec_type)).toEqual(['video','audio']);
+    expect(await highlighted('0.36')).toHaveLength(0);
+    expect((await highlighted('0.38')).length).toBeGreaterThan(10);
   } finally {
     controller.abort();
     await rm(dir,{recursive:true,force:true});
@@ -96,7 +105,9 @@ it.skipIf(!ffmpeg)('renders word and entrance animations at the expected media t
     expect((await frame('4.04')).top).toBeLessThan((await frame('4.28')).top-3);
     expect((await frame('5.04')).ink).toBeLessThan((await frame('5.28')).ink);
     expect((await frame('6.52')).top).toBeGreaterThan((await frame('6.68')).top+3);
-    expect((await frame('7.52')).ink).toBeLessThan((await frame('7.68')).ink);
+    const spotlightOnset=(await frame('7.52')).ink;
+    expect(spotlightOnset).toBeGreaterThan(20);
+    expect(spotlightOnset).toBe((await frame('7.68')).ink);
     expect((await frame('8.24')).ink).toBeGreaterThan(20);
     expect((await frame('9.12')).ink).toBeLessThan((await frame('9.32')).ink);
   } finally {
