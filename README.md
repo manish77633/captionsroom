@@ -80,6 +80,7 @@ See [progress](docs/PROGRESS.md) for verified results and outstanding acceptance
 
 ## Documentation
 
+- [NEW SYSTEM SETUP](README-SETUP.md)
 - [RESEARCH](docs/RESEARCH.md)
 - [ARCHITECTURE](docs/ARCHITECTURE.md)
 - [FEATURES](docs/FEATURES.md)
