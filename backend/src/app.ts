@@ -527,7 +527,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const filter={owner:owner(res),deleted:false,...(search ? {name:{$regex:search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}} : {})};
     const [docs,activeProject]=await Promise.all([
       Project.find(filter).select(projectList).sort(sort==='name'?{name:1,_id:1}:{updatedAt:-1,_id:1}).skip((page-1)*24).limit(25).lean(),
-      Project.findOne({owner:owner(res),deleted:false}).select('name source uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
+      Project.findOne({owner:owner(res),deleted:false,archivedAt:null}).select('name source uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
     ]);
     const slotOccupied=Boolean(activeProject);
     res.json({more:docs.length>24,slotOccupied,activeProject:activeProject?{
@@ -542,12 +542,22 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   routes.post('/projects',async(req,res)=>{
     const fields=z.object({name}).parse(req.body);
     const p=await withQuota(res,async()=>{
-      if(await Project.exists({owner:owner(res),deleted:false})) return fail(409,'Delete your existing project before creating another.');
+      if(await Project.exists({owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Save or discard your current project before creating another.');
       return Project.create({...fields,owner:owner(res),editor:{captions:[],style:defaultStyle}});
     });
     res.status(201).json({id:String(p._id)});
   });
   routes.get('/projects/:id',async(req,res)=>res.json(await mediaProject(await findProject(req,res))));
+  routes.post('/projects/:id/archive',async(req,res)=>{
+    const p=await findProject(req,res);
+    await withQuota(res,async()=>{
+      if(p.archivedAt) return;
+      if(!p.source && !(accountPreview && p.localMediaKey)) return fail(409,'Save a video before archiving the project');
+      if(await Processing.exists({project:p._id,active:true})) return fail(409,'Wait for the active job to finish');
+      await Project.updateOne({_id:p._id,owner:owner(res),deleted:false,archivedAt:null},{$set:{archivedAt:new Date()}});
+    });
+    res.json({});
+  });
   routes.patch('/projects/:id',async(req,res)=>{
     const p=await findProject(req,res);
     await Project.updateOne({_id:p._id},z.object({name}).parse(req.body));
@@ -606,7 +616,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     let claimed=false;
     try {
       claimed=await withQuota(res,async()=>{
-        if(await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false})) return fail(409,'Delete your other projects before uploading a video.');
+        if(p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Only the active project can receive a video.');
         const {bytes,pendingBytes}=await usage(owner(res),p._id);
         if(data.bytes+bytes+pendingBytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
         const upload=await Project.updateOne({_id:p._id,source:null,deleted:false,uploadKey:p.uploadKey ?? null},{
@@ -644,7 +654,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const {uploadToken,parts}=completionSchema.parse(req.body || {});
     await jobLimit(res);
     if(!p.source) {
-      if(await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false})) return fail(409,'Delete your other projects before uploading a video.');
+      if(p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Only the active project can receive a video.');
       if(!p.uploadKey || !p.uploadExpires || p.uploadExpires < new Date()) return fail(409,'Upload has expired');
       if(uploadToken && p.uploadToken!==uploadToken) return fail(409,'A different upload is active. Refresh the project.');
       if(Boolean(parts)!==Boolean(p.uploadMultipartId)) return fail(400,'Upload part receipts do not match the upload method');

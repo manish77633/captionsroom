@@ -18,6 +18,7 @@ import {notifyGenerationUsage} from '../generation-notify';
 import { Brand } from '../brand';
 import { demoEditor, demoMedia } from '../preview/demo';
 import { api,message,time,uploadProjectVideo, openAccountDownload } from '../api';
+import { clearHandedOffVideo, getHandedOffVideo } from '../studio/video-handoff';
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
 import {CaptionMarks,CaptionPresentationControls} from './caption-presentation-controls';
@@ -282,7 +283,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const captionBackup=useRef<HTMLInputElement>(null);
   const stage=useRef<HTMLDivElement>(null);
   const [stageSize,setStageSize]=useState({width:0,height:0});
-  const [file,setFile]=useState<File>();
+  const [file,setFile]=useState<File|undefined>(()=>!preview && !project.uploaded ? getHandedOffVideo(project.id) : undefined);
   const [uploadPct,setUploadPct]=useState<number>();
   const [filePreview,setFilePreview]=useState('');
   const uploadController=useRef<AbortController|undefined>(undefined);
@@ -300,9 +301,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
   const showHindiScript=target==='Hindi' || (!target && ['auto','Hindi','mixed Hindi-English'].includes(spoken));
-  const [resolution,setResolution]=useState<PreviewExportSettings['resolution']>('original'),[quality,setQuality]=useState<PreviewExportSettings['quality']>('high'),[exportOpen,setExportOpen]=useState(false);
+  const [resolution,setResolution]=useState<PreviewExportSettings['resolution']>('original'),[quality,setQuality]=useState<PreviewExportSettings['quality']>('high'),[exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
   const [editorDialog,setEditorDialog]=useState<
-    {title:string;description:string;submit:string} & (
+    {title:string;description:string;submit:string;discard?:()=>void} & (
       {confirm:()=>void} | {name:string;confirm:(name:string)=>void}
     ) | null
   >(null);
@@ -504,6 +505,14 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     try{await work();if(refreshJobs) await jobs.refetch();}
     catch(e){setProblem(message(e));}
     finally{setBusy(false);}
+  }
+  function finishProject(keep:boolean){
+    void action(async()=>{
+      if(keep) await persist();
+      await api(path+(keep?'/archive':''),keep?'POST':'DELETE');
+      await queryClient.invalidateQueries({queryKey:['projects']});
+      router.push('/studio');
+    },false);
   }
   useEffect(()=>()=>cleanController.current?.abort(),[]);
   useEffect(()=>{
@@ -742,6 +751,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     void action(async()=>{
       try{
         await uploadProjectVideo(path,file,mime,ctrl.signal,setUploadPct);
+        clearHandedOffVideo(project.id);
         await reload();
       }finally{uploadController.current=undefined;setUploadPct(undefined);}
     });
@@ -990,6 +1000,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   return <main className="studio">
     <header className="nav appnav"><div className="row"><Brand/><Link href={preview?'/':'/studio'} className="quiet">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
       <div className="row"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
+        {!preview && <button type="button" disabled={busy || !duration} onClick={()=>void action(persist,false)}><Save size={16}/> Save</button>}
         <button aria-label="Undo" onClick={()=>restoreHistory('undo')} disabled={!past.length || mediaProcessing}><Undo2 size={17}/></button>
         <button aria-label="Redo" onClick={()=>restoreHistory('redo')} disabled={!future.length || mediaProcessing}><Redo2 size={17}/></button>
         {account.data && <AccountMenu account={account.data} onLogout={()=>void logout()} signingOut={signingOut}/>}
@@ -1202,6 +1213,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       <section className="panel monitor" ref={monitor} data-theater={theater || undefined}>
         {project.video && <div className="preview-toolbar" role="group" aria-label="Preview options">
           {onChooseVideo && <button type="button" aria-label="Replace video" title="Replace video" disabled={mediaBusy || busy || mediaProcessing} onClick={onChooseVideo}><RefreshCw size={16}/></button>}
+          {!preview && <button type="button" aria-label="Replace video" title="Replace video" disabled={busy || mediaProcessing || activeJobs.length>0} onClick={()=>showEditorDialog({
+            title:'Replace video',description:'Save this project to export it later, or permanently discard it. Then choose another video in Studio.',
+            submit:'Save and continue',confirm:()=>finishProject(true),discard:()=>finishProject(false),
+          })}><RefreshCw size={16}/></button>}
           <SafeViewControl profile={safeProfile} active={safeVisible} opacity={guideOpacity}
             onToggle={()=>setSafeVisible(!safeVisible)} onSelect={setSafeProfile} onOpacity={setGuideOpacity}/>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
@@ -1279,7 +1294,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           <h2>{file?file.name:'Drop your video here'}</h2><p>MP4, MOV, or WebM</p>
           <label className="button">Browse files<input className="sr-only" type="file" accept=".mp4,.mov,.webm" disabled={busy} onChange={e=>setFile(e.target.files?.[0])}/></label>
           {file && <button className="accent" disabled={busy} onClick={beginUpload}>Upload video</button>}
-          {uploadPct!==undefined && <><progress value={uploadPct} max={100}/><button onClick={()=>uploadController.current?.abort()}>Cancel upload</button></>}
+          {uploadPct!==undefined && <><span role="status">Cloud sync: {Math.round(uploadPct)}%</span><progress aria-label="Cloud sync progress" value={uploadPct} max={100}/><button onClick={()=>uploadController.current?.abort()}>Cancel upload</button></>}
         </div>}
         </div>
         {project.video && <div className="preview-transport" style={{'--preview-picture-width':stageSize.width?stageSize.width+'px':undefined,'--preview-progress':(duration?clamp(timecode/duration*100,0,100):0)+'%'} as CSSProperties}>
@@ -1509,6 +1524,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 onChange={event=>setEditorDialog({...editorDialog,name:event.target.value})}/></label>}
               <div className="row">
                 <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>
+                {editorDialog.discard && <button type="button" onClick={()=>{editorDialog.discard?.();setEditorDialog(null);}}>Discard project</button>}
                 <button type="submit" className="accent" disabled={'name' in editorDialog && !editorDialog.name.trim()}>{editorDialog.submit}</button>
               </div>
             </form>

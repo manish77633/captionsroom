@@ -41,7 +41,7 @@ const project = new Schema({
   preview:String, thumbnail:String, bytes:Number, previewBytes:Number, thumbnailBytes:Number, duration:Number, width:Number, height:Number,
   fps:Number, audio:Boolean, videoCodec:String, audioCodec:String, format:String,
   revision:{type:Number,default:0}, editor:{type:Schema.Types.Mixed,required:true}, localMediaKey:String,
-  transcript:Schema.Types.Mixed, preparedBy:String, transcribedBy:String, deleted:{type:Boolean,default:false},
+  transcript:Schema.Types.Mixed, preparedBy:String, transcribedBy:String, deleted:{type:Boolean,default:false}, archivedAt:Date,
   cleanupPending:Boolean, cleanupCheckedAt:Date,
 },{timestamps:true});
 project.index({owner:1,deleted:1,updatedAt:-1});

@@ -52,6 +52,7 @@ export function ProjectCard({project,local,busy,onRename,onDelete}: {
       }} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;}}>
         <summary aria-label={'Options for '+project.name}><EllipsisVertical size={20}/></summary>
         <div className="desk-video-menu">
+          {(src || duration) && <Link href={'/editor/'+project.id+'#export'}>Export video</Link>}
           <button type="button" disabled={busy} onClick={()=>{if(menu.current)menu.current.open=false;onRename();}}><Pencil size={16}/> Rename</button>
           <button type="button" disabled={busy} onClick={()=>{if(menu.current)menu.current.open=false;onDelete();}}><Trash2 size={16}/> Delete</button>
         </div>

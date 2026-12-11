@@ -1,5 +1,15 @@
 # Progress
 
+## Save, replace and export projects (2026-12-09)
+
+- The cloud editor has an explicit Save action. Replace video offers Save and continue or Discard project. Saving keeps the project in Studio and releases the active project slot. Studio project menus open the saved editor's export panel.
+- TypeScript and ESLint passed. Vitest reported 102 passed and two skipped. Browser acceptance for archive, new upload and export remains pending.
+
+## Release preflight (2026-12-09)
+
+- Fixed the selected-file state type in the Studio-to-editor handoff. TypeScript, ESLint and the production frontend build passed. Vitest reported 102 passed and two skipped.
+- Production Compose startup and the signed-in upload, transcription, export and download flow on the production HTTPS origin remain unverified.
+
 ## Account persistence and deployment preflight (2026-12-09)
 
 - The local account editor saves its caption snapshot and video fingerprint to MongoDB. Existing browser captions can initialize a project without a server snapshot. The source video stays in browser storage and can be reselected on another browser to recover its server-saved captions.

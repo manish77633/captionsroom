@@ -6,7 +6,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, ImagePlus, Plus, X } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useRouter } from 'next/navigation';
-import { api, message, uploadProjectVideo, openAccountDownload } from '../api';
+import { api, message, openAccountDownload } from '../api';
+import { handOffVideo } from './video-handoff';
 import { localPreviewMaxBytes } from '../../../shared/local-preview';
 import { listLocalExports, loadPreviewVideo, saveLocalExport, savePreviewVideo, videoFingerprint, type LocalExport } from '../preview/saved-captions';
 import { readVideoMetadata } from '../preview/video-metadata';
@@ -62,7 +63,6 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
   const [history, setHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [progress, setProgress] = useState<number>();
   const [sample, setSample] = useState<OnboardingVideo>();
   const onboarding=useOnboardingVideos('studio');
   const projects = useQuery({
@@ -91,7 +91,6 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
     finally {
       working.current = false;
       setBusy(false);
-      setProgress(undefined);
       await Promise.all([client.invalidateQueries({queryKey:['projects']}),client.invalidateQueries({queryKey:['account']}),client.invalidateQueries({queryKey:['studio','active-media']})]);
     }
   }
@@ -116,11 +115,7 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
         return;
       }
       const project = existing ?? await api<{id:string}>('/projects','POST',{name:title.trim().slice(0,100) || 'Untitled project'});
-      if (file && mime) {
-        setProgress(0);
-        try { await uploadProjectVideo('/projects/'+project.id,file,mime,new AbortController().signal,setProgress); }
-        catch (problem) { throw new Error(message(problem) + ' Open your project to retry the upload.'); }
-      }
+      if (file && mime) handOffVideo(project.id,file);
       router.push('/editor/'+project.id);
     });
   }
@@ -136,15 +131,14 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
     <input ref={picker} hidden type="file" accept=".mp4,.mov,.webm" onChange={event => {
       openFile(event.target.files?.[0]); event.target.value='';
     }} />
-    {(!activeProject || canUploadToActive || progress!==undefined) && <button type="button" className="desk-drop desk-drop-button" disabled={!canUpload} onClick={() => picker.current?.click()}
+    {(!activeProject || canUploadToActive) && <button type="button" className="desk-drop desk-drop-button" disabled={!canUpload} onClick={() => picker.current?.click()}
       onDragOver={event => event.preventDefault()} onDrop={event => {event.preventDefault(); if (canUpload) openFile(event.dataTransfer.files[0]);}}>
       <ImagePlus size={38} />
-      <strong>{progress !== undefined ? 'Uploading video…' : projects.isPending ? 'Checking project availability…' : projects.isError ? 'Project availability could not load' : canUploadToActive ? 'Upload to '+activeProject?.name : projects.data?.slotOccupied ? 'Your project limit is reached' : 'Drop a video or choose a file'}</strong>
+      <strong>{projects.isPending ? 'Checking project availability…' : projects.isError ? 'Project availability could not load' : canUploadToActive ? 'Upload to '+activeProject?.name : projects.data?.slotOccupied ? 'Your project limit is reached' : 'Drop a video or choose a file'}</strong>
       <span>MP4, MOV or WebM · Up to {maxUploadBytes/1048576} MiB</span>
     </button>}
     {projects.isError && <p role="alert">Project actions are unavailable. <button type="button" onClick={()=>void projects.refetch()}>Retry loading projects</button></p>}
     {projects.data?.slotOccupied && <p>One active project per account. {canUploadToActive?'Uploads go into your current project.':'Open your current project to keep editing, or delete it from Recent Videos to start over.'}</p>}
-    {progress !== undefined && <progress aria-label="Video upload progress" value={progress} max={100} />}
     <section className="desk-recent">
       <header className="desk-section-head"><h2>{history ? 'Export history' : 'Recent Videos'}</h2>
         <button type="button" onClick={() => setHistory(!history)}>{history ? 'Back to projects' : 'Export history'}</button></header>

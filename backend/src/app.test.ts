@@ -260,8 +260,8 @@ describe('API boundaries',()=>{
       expect((await createProject()).status).toBe(201);
       const blocked=await createProject();
       expect(blocked.status).toBe(409);
-      expect(blocked.body.error).toContain('Delete your existing project');
-      expect(slotMock).toHaveBeenCalledWith({owner,deleted:false});
+      expect(blocked.body.error).toContain('Save or discard your current project');
+      expect(slotMock).toHaveBeenCalledWith({owner,deleted:false,archivedAt:null});
       expect(createMock).toHaveBeenCalledTimes(1);
       expect(leaseMock).toHaveBeenCalledTimes(4);
     } finally {
