@@ -11,3 +11,7 @@ The landing page plays an eight-second silent sample with English, Hindi and Rom
 > Photorealistic natural cinematic vertical 9:16 frame from an Indian travel creator short-form video. Young Indian woman in a deep red jacket, animated mid-sentence, overlooking moody blue-green hills in Munnar, light wind, late afternoon soft warm light on face, crisp editorial digital photography. Framed from mid waist up, face in upper third, lower third darker and low-detail to place HTML subtitles later. No captions, no text, no marks.
 
 The source JPEG is `frontend/public/munnar-creator.jpg` and the FFmpeg-animated MP4 is `frontend/public/caption-example.mp4`.
+
+The Templates panel uses `frontend/public/videos/template-portrait.webp` as its cover and a three-second FFmpeg camera-move loop at `frontend/public/videos/template-portrait.mp4`. The built-in image tool generated the portrait using this prompt.
+
+> Single original photorealistic vertical 9:16 editorial portrait for a modern video caption template card. Fictional young adult South Asian woman with short softly waved black hair, dark teal tailored shirt, seated in a contemporary warm studio with soft amber practical lights and charcoal backdrop, holding a small handheld interview microphone near chest. Medium shot with head in upper third and dark uncluttered shirt area lower middle for caption overlays. Natural candid expression, subtle cinematic grain, polished contrast, warm authentic skin tones. No text, no watermarks, no labels, no logos. Distinct original composition.

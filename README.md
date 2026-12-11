@@ -40,7 +40,7 @@ Open [the local workspace](http://localhost:3000/workbench) to pick or drop a cl
 
 To upload a local video and download a captioned MP4 without cloud credentials, put FFmpeg with libass and FFprobe on PATH and run `npm run dev:preview`. Open [the local editor](http://127.0.0.1:3000/preview). The development renderer accepts a browser-playable video up to 500 MiB and 15 minutes and retains input audio when present. It binds to loopback. An optional `.env.preview` can set `FFMPEG_PATH` and `FFPROBE_PATH` to executable paths. If the frontend is already running, start only `npm run preview:render`.
 
-The editor opens the 44-second portrait Mr Finance reel with bundled Gemini captions. The landing page also uses a Wikitongues speech excerpt under CC BY-SA 4.0. [Source recording and license](https://commons.wikimedia.org/wiki/File:WIKITONGUES_Kavyanjali_speaking_Hindi.ogg)
+The editor opens the 44-second portrait Mr Finance reel with bundled Gemini captions.
 
 Use **Replace video** at the top of the local preview pane to switch clips. The active video and its edits are saved in this browser and restored on reload. Select the same file again, including a renamed copy with identical contents, to restore its edits. Use **Remove video** and then **Load demo** to return to the demo. Signed-in accounts can create one active project. Delete it to free the slot and queue cloud media cleanup. Existing projects are retained until deleted by their owner.
 

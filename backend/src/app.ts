@@ -17,7 +17,7 @@ import { Types } from 'mongoose';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import nodemailer from 'nodemailer';
-import { onboardingList, starterVideos } from "../../shared/onboarding.js";
+import { onboardingList, replaceRetiredOnboardingMedia, starterVideos } from "../../shared/onboarding.js";
 import { User, Session, Project, Processing, OnboardingCatalog, Subscription, SubscriptionPayment } from '../../shared/db.js';
 import { storageEnv, redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
@@ -442,8 +442,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     ]);
     res.json(Object.fromEntries(counts.map(({_id,users})=>[_id,users])));
   });
-  const readCatalog = async () => await OnboardingCatalog.findById('onboarding').select('revision videos').lean()
-    ?? {revision:0,videos:starterVideos};
+  const readCatalog = async () => {
+    const saved=await OnboardingCatalog.findById('onboarding').select('revision videos').lean();
+    return saved?{revision:saved.revision,videos:saved.videos.map(replaceRetiredOnboardingMedia)}:{revision:0,videos:starterVideos};
+  };
   routes.get('/onboarding-videos',async(_req,res)=>{
     const catalog=await readCatalog();
     res.set('Cache-Control','no-store').json(catalog.videos.filter(video=>video.published));

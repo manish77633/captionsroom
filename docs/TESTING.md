@@ -6,7 +6,7 @@ Set `TEST_FFMPEG_PATH` and `TEST_FFPROBE_PATH` to opt into the real media test. 
 
 Use `npm exec -w frontend -- playwright install chromium` and `npm exec -w frontend -- playwright test` for browser checks. Optionally set `PLAYWRIGHT_CHROMIUM_PATH` to use an installed Chromium-compatible browser.
 
-For the real browser upload/download test, start `npm run dev:preview`, set `PLAYWRIGHT_EXISTING_URL=http://127.0.0.1:3000` and `TEST_FFPROBE_PATH`, then run Playwright. Set `TEST_FFMPEG_PATH` as well for English, Hindi, and Hinglish visual parity checks. The tested source video is a Wikitongues excerpt. [Source and license](https://commons.wikimedia.org/wiki/File:WIKITONGUES_Kavyanjali_speaking_Hindi.ogg)
+For the real browser upload/download test, start `npm run dev:preview`, set `PLAYWRIGHT_EXISTING_URL=http://127.0.0.1:3000` and `TEST_FFPROBE_PATH`, then run Playwright. Set `TEST_FFMPEG_PATH` as well for English, Hindi, and Hinglish visual parity checks. The upload test uses a bundled Mr Finance clip.
 
 ## Live acceptance
 

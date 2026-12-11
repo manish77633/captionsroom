@@ -4,6 +4,8 @@ The worker downloads originals to isolated temporary directories. FFprobe checks
 
 Exports render an immutable editor snapshot using ASS/libass and encode H.264 and AAC. They preserve the input aspect ratio and audio content. Progress reflects FFmpeg's encoded output time. Media is streamed off disk into private R2 storage.
 
+Liquid Glass draws its pill and timed word colors in ASS. The MP4 pipeline uses additional rounded, time-faded masks to blend blurred and saturated video into the pill area before drawing the caption. Standalone ASS contains the pill and word animation. The localized background effect is rendered by the MP4 pipeline.
+
 Local MP4 exports can optionally use the selected preview speed. ASS is burned against source timestamps before FFmpeg retimes the video frames, and an audio tempo filter applies the same rate. Standalone subtitle downloads keep source timestamps.
 
 The browser and ASS export use the same cue anchors, per-caption styles, grapheme-aware line breaks, font files and timed-word selection. FFmpeg stages the bundled TrueType files in its render directory. ASS font sizes account for libass's Windows ascender and descender metrics so Devanagari glyphs retain their browser size. Noto Sans Devanagari is the explicit fallback for Devanagari words in Latin-first styles.

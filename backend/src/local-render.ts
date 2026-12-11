@@ -9,8 +9,8 @@ import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, lan
 import { randomUUID } from 'node:crypto';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
-import { outputDimensions, subtitleFile } from '../../shared/subtitles.js';
-import { renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions } from '../../worker/src/media.js';
+import { outputDimensions } from '../../shared/subtitles.js';
+import { renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
 
@@ -385,11 +385,11 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
       const portraitTurn=Math.abs(rotation)%180===90;
       const [width,height]=outputDimensions(portraitTurn?videoStream.height:videoStream.width,
         portraitTurn?videoStream.width:videoStream.height,parsed.resolution);
-      await writeFile(join(directory,'captions.ass'),subtitleFile('ass',parsed.editor,width,height),'utf8');
+      const glassBlurLevels=await writeCaptionRenderFiles(directory,parsed.editor,width,height);
       await copyCaptionFonts(directory);
       report('rendering',0);
       await runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed)],directory,abort.signal,
+        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels)],directory,abort.signal,
         seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
       report('finalizing');
       const result=join(directory,'render.mp4');

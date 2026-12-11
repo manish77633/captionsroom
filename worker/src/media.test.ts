@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { defaultStyle, type Caption } from '../../shared/editor.js';
+import { defaultStyle, templates, type Caption } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import { copyCaptionFonts } from './caption-fonts.js';
 import { renderArguments, runMedia, videoInputOptions } from './media.js';
@@ -81,11 +81,14 @@ it.skipIf(!ffmpeg)('renders word and entrance animations at the expected media t
     {id:'zoom',start:9,end:10,text:'Zoom word',timingSource:'manual',
       words:[{text:'Zoom',start:9.1,end:9.45},{text:'word',start:9.55,end:9.95}],
       style:{appearance:'wordZoom'}},
+    {id:'editorial',start:10,end:12,text:'Amber Silk',timingSource:'manual',
+      words:[{text:'Amber',start:10.12,end:10.4},{text:'Silk',start:10.56,end:11}],
+      style:templates['Editorial Word Rise']},
   ];
   try {
     await copyCaptionFonts(dir);
     await writeFile(join(dir,'captions.ass'),subtitleFile('ass',{captions,style:defaultStyle},width,height));
-    await ff(['-f','lavfi','-i',`color=black:size=${width}x${height}:rate=25`,'-t','10',
+    await ff(['-f','lavfi','-i',`color=black:size=${width}x${height}:rate=25`,'-t','12',
       '-vf','ass=captions.ass:fontsdir=caption-fonts','-c:v','libx264','render.mp4']);
     const frame=async(time:string)=>{
       await ff(['-ss',time,'-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','gray','frame.raw']);
@@ -110,6 +113,11 @@ it.skipIf(!ffmpeg)('renders word and entrance animations at the expected media t
     expect(spotlightOnset).toBe((await frame('7.68')).ink);
     expect((await frame('8.24')).ink).toBeGreaterThan(20);
     expect((await frame('9.12')).ink).toBeLessThan((await frame('9.32')).ink);
+    expect((await frame('10.08')).ink).toBe(0);
+    const editorialFirst=await frame('10.52');
+    expect(editorialFirst.ink).toBeGreaterThan(15);
+    expect((await frame('10.96')).ink).toBeGreaterThan(editorialFirst.ink+10);
+    expect((await frame('11.72')).ink).toBe(0);
   } finally {
     controller.abort();
     await rm(dir,{recursive:true,force:true});

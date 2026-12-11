@@ -69,7 +69,7 @@ test('admin manages onboarding and guides an account with one occupied project s
       editorPage.waitForEvent('filechooser'),
       editorPage.getByRole('button',{name:/Upload to Untitled project/}).click(),
     ]);
-    await chooser.setFiles(resolve(info.config.rootDir,'../public/caption-speech-sample.mp4'));
+    await chooser.setFiles(resolve(info.config.rootDir,'../public/videos/finance-0.mp4'));
     await expect(editorPage).toHaveURL(/\/editor\//);
     await expect(editorPage).toHaveURL(new RegExp(existing+'$'));
     await expect.poll(async()=>editorPage.locator('video').first().evaluate(video=>(video as HTMLVideoElement).readyState)).toBeGreaterThan(0);
@@ -110,7 +110,7 @@ test('admin manages onboarding and guides an account with one occupied project s
     await page.getByRole('button',{name:'Add video'}).click();
     await page.getByLabel('Title',{exact:true}).fill(lesson);
     await page.getByLabel('Description',{exact:true}).fill('Learn to create a project from Studio.');
-    await page.getByLabel('Video URL').fill('/caption-speech-sample.mp4');
+    await page.getByLabel('Video URL').fill('/videos/finance-0.mp4');
     await page.getByLabel('Show in').selectOption('both');
     await page.getByLabel('Published',{exact:true}).check();
     await page.getByRole('button',{name:'Preview playback'}).click();

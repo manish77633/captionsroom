@@ -143,6 +143,77 @@ test('the inspector saves a custom preset and exports the selected transitions',
   expect(ass).toContain('\\fscx110');
 });
 
+test('applies the Editorial Word Rise layout and appearance',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  const preset=page.getByRole('button',{name:'Editorial Word Rise',exact:true});
+  const grid=page.locator('[aria-label="Caption presets"]');
+  await expect(grid.getByRole('button').first()).toHaveAccessibleName('Editorial Word Rise');
+  const card=preset.locator('.live-template-sample');
+  await expect(card).toHaveCSS('background-image',/template-portrait\.webp/);
+  await expect(card.locator('video')).toHaveCount(0);
+  await preset.hover();
+  const hoverClip=card.locator('video');
+  await expect(hoverClip).toHaveAttribute('src','/videos/template-portrait.mp4');
+  await expect.poll(()=>hoverClip.evaluate((video:HTMLVideoElement)=>video.currentTime)).toBeGreaterThan(.2);
+  await preset.click();
+  await expect(preset).toHaveAttribute('aria-pressed','true');
+  const dimensions=await page.locator('.template-card').evaluateAll(cards=>cards.map(card=>{
+    const {width,height}=card.getBoundingClientRect();
+    const cover=card.querySelector('.live-template-sample')!.getBoundingClientRect();
+    return {width:Math.round(width),height:Math.round(height),coverWidth:cover.width,coverHeight:cover.height};
+  }));
+  expect(dimensions[0].width).toBeGreaterThan(120);
+  expect([...new Set(dimensions.map(size=>Math.round(size.width/2)+':'+Math.round(size.height/2)))]).toHaveLength(1);
+  for(const size of dimensions){
+    expect(Math.abs(size.coverWidth-size.width)).toBeLessThan(1);
+    expect(Math.abs(size.coverHeight-size.coverWidth*16/9)).toBeLessThan(1);
+  }
+  await expect(grid.getByText('Used by',{exact:false})).toHaveCount(0);
+  await page.getByRole('button',{name:'Transitions',exact:true}).click();
+  await page.getByRole('button',{name:'Words',exact:true}).click();
+  await expect(page.getByLabel('Appearance')).toHaveValue('editorialRise');
+});
+
+test('Rising Words exposes block layout, gradient and motion settings',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  const captions=page.getByRole('textbox',{name:'Caption text'});
+  await expect(captions.first()).toBeVisible();
+  const count=await captions.count();
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Rising Words, 2 lines',exact:true}).click();
+  const settings=page.locator('[aria-label="Rising Words settings"]');
+  await expect(settings.getByLabel('Lines per block')).toHaveValue('2');
+  await expect(settings.getByLabel('Fill type')).toHaveValue('gradient');
+  await expect(settings.getByLabel('Word duration (ms)',{exact:true})).toHaveValue('380');
+  await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(2);
+  await settings.getByLabel('Lines per block').selectOption('1');
+  await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(1);
+  await settings.getByLabel('Spotlight').check();
+  await settings.getByLabel('Fill type').selectOption('solid');
+  await expect(settings.getByLabel('Colour 2')).toHaveCount(0);
+  await expect(captions).toHaveCount(count);
+});
+
+test('Liquid Glass exposes the frosted box and editable word timing',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Liquid Glass',exact:true}).click();
+  const settings=page.locator('[aria-label="Liquid Glass settings"]');
+  await expect(settings.getByLabel('Font family')).toHaveValue('Figtree');
+  await expect(settings.getByLabel('Font weight')).toHaveValue('500');
+  await expect(settings.getByLabel('Word light-up time (ms)',{exact:true})).toHaveValue('170');
+  const caption=page.locator('.monitor .caption-overlay-layout');
+  await expect(caption).toHaveCSS('backdrop-filter','blur(14px) saturate(1.4)');
+  await expect(caption.locator('.caption-copy-line')).toHaveCount(1);
+  await expect(caption.locator('.caption-preview-word').last()).toHaveCSS('opacity','0.5');
+  await settings.getByLabel('Backdrop blur slider').fill('8');
+  await expect(caption).toHaveCSS('backdrop-filter','blur(8px) saturate(1.4)');
+});
+
 test('the video fills the center pane and fullscreen keeps the captions visible while timeline scrubs',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');

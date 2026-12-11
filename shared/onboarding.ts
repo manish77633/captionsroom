@@ -28,10 +28,17 @@ export const onboardingList = z.array(onboardingVideo).max(60).refine(
 );
 
 export const starterVideos: OnboardingVideo[] = [
-  {id:'hindi-speech',title:'Hindi speech sample',description:'Open the sample as a project to practice editing subtitles.',path:'/caption-speech-sample.mp4',poster:'/videos/speech-poster.webp',placement:'studio',published:true,editable:true},
+  {id:'hindi-speech',title:'Hindi speech sample',description:'Open the sample as a project to practice editing subtitles.',path:'/videos/finance-0.mp4',poster:'/videos/finance-0.webp',placement:'studio',published:true,editable:true},
   {id:'finance-reel',title:'Finance reel sample',description:'Play a short portrait reel or open it in the editor.',path:'/mr-finance-demo.mp4',poster:'/videos/finance-0.webp',placement:'studio',published:true,editable:true},
   {id:'caption-styles',title:'Edit caption styles',description:'Open Templates to apply a preset. Use Text to adjust font, color, and placement.',path:'/videos/finance-1.mp4',poster:'/videos/finance-1.webp',placement:'tutorials',published:true,editable:false},
   {id:'word-timing',title:'Word vs line timing',description:'Switch the timeline to Words to inspect individual intervals. Switch back to Lines to adjust a caption.',path:'/videos/finance-2.mp4',poster:'/videos/finance-2.webp',placement:'tutorials',published:true,editable:false},
   {id:'export-subtitles',title:'Export subtitles',description:'Open Export and choose SRT or WebVTT. Import the file alongside the original clip in your editor.',path:'/videos/finance-3.mp4',poster:'/videos/finance-3.webp',placement:'tutorials',published:true,editable:false},
-  {id:'create-project',title:'Create a project',description:'In Studio, choose New project for an empty project or drop a video to open it in the editor. Play this sample to see captioned output.',path:'/caption-speech-sample.mp4',poster:'/videos/speech-poster.webp',placement:'both',published:true,editable:false},
+  {id:'create-project',title:'Create a project',description:'In Studio, choose New project for an empty project or drop a video to open it in the editor. Play this sample to see captioned output.',path:'/videos/finance-0.mp4',poster:'/videos/finance-0.webp',placement:'both',published:true,editable:false},
 ];
+
+export function replaceRetiredOnboardingMedia(video:OnboardingVideo):OnboardingVideo{
+  const path=video.path==='/caption-speech-sample.mp4'?'/videos/finance-0.mp4':video.path;
+  const poster=['/videos/speech-poster.webp','/videos/review-speech-poster.webp'].includes(video.poster)
+    ? '/videos/finance-0.webp':video.poster;
+  return {...video,path,poster};
+}

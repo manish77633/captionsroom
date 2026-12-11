@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 
 const probe=process.env.TEST_FFPROBE_PATH;
 const ffmpeg=process.env.TEST_FFMPEG_PATH;
-const speechSample=fileURLToPath(new URL('../public/caption-speech-sample.mp4',import.meta.url));
+const speechSample=fileURLToPath(new URL('../public/videos/finance-0.mp4',import.meta.url));
 
 test('the landing page leads to signup and account recovery',async({page})=>{
   await page.goto('/');

@@ -1503,7 +1503,7 @@
 .cr-prompt-box button,.cr-reel-controls button { background:#f5f5f5; color:#161616; }
 .cr-landing a svg { transition:translate .18s ease; }
 .cr-landing a:hover svg { translate:3px 0; }
-.cr-cover-card { --spread:inherit; filter:none; border:1px solid #e4e4e4; background:url('/videos/speech-poster.webp') center/cover #fff; transform:translateX(calc(var(--slot) * var(--card-width) * .74 * var(--spread,1))) rotateY(calc(var(--slot) * -13deg * var(--spread,1))) scale(calc(1 - var(--distance) * .115)); box-shadow:0 12px 25px #1616161a; }
+.cr-cover-card { --spread:inherit; filter:none; border:1px solid #e4e4e4; background:url('/videos/finance-0.webp') center/cover #fff; transform:translateX(calc(var(--slot) * var(--card-width) * .74 * var(--spread,1))) rotateY(calc(var(--slot) * -13deg * var(--spread,1))) scale(calc(1 - var(--distance) * .115)); box-shadow:0 12px 25px #1616161a; }
 .cr-cover-card:hover { translate:0 -2px; }
 .cr-cover-card:disabled { visibility:hidden; }
 .cr-landing .cr-cover-card:focus-visible,.cr-landing button:focus-visible { outline:2px solid #565656; outline-offset:3px; }

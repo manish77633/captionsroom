@@ -3,20 +3,35 @@ import { videoClipSchema } from './video-clip.ts';
 import { deepgramLanguages } from './transcription-languages.ts';
 import { templateIds } from './templates/ids.ts';
 
-const multiFaceFonts=['Poppins','Barlow','Barlow Condensed'] as const;
+const multiFaceFonts=['Poppins','Barlow','Barlow Condensed','Figtree'] as const;
 const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
 export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', ...multiFaceFonts, ...displayFonts] as const;
 export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold'} as const;
 const fontWeights=[400,500,600,700,800] as const;
 export const captionAppearances = {
   phrase: 'Full phrase', reveal: 'Word reveal', word: 'One word at a time', fade: 'Fade in', rise: 'Rise in', drop: 'Drop in', float: 'Fade and rise', wordPop:'Word pop', wordSpotlight:'Word spotlight',
-  wordPill: 'Word pill', wordZoom: 'Word bounce', softReveal:'Soft word reveal',
+  wordPill: 'Word pill', wordZoom: 'Word bounce', softReveal:'Soft word reveal', editorialRise:'Editorial word rise', liquidGlass:'Liquid Glass',
 } as const;
 export const captionTransitions={
   none:'None',fade:'Fade',zoom:'Zoom',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
 } as const;
 const color = z.string().regex(/^#[\da-f]{6}$/i);
+const glassSchema=z.object({
+  color,opacity:z.number().min(0).max(1),blur:z.number().min(0).max(40),
+  radius:z.number().min(0).max(2),paddingY:z.number().min(0).max(1),paddingX:z.number().min(0).max(2),
+  edge:z.number().min(0).max(1),sheen:z.boolean(),shadow:z.boolean(),
+  upcoming:color,upcomingStrength:z.number().min(0).max(1),tracking:z.number().min(-.12).max(.2),
+  light:z.number().min(.04).max(1.5),hold:z.number().min(0).max(3),fade:z.number().min(0).max(.6),
+});
+const risingWordsSchema=z.object({
+  lines:z.literal([1,2]),fill:z.enum(['solid','gradient']),color2:color,angle:z.number().min(0).max(360),
+  shadow:z.boolean(),spotlight:z.boolean(),tracking:z.number().min(-.12).max(.2),
+  rise:z.number().min(0).max(2),scale:z.number().min(.3).max(1.5),blur:z.number().min(0).max(12),
+  duration:z.number().min(.08).max(1.5),hold:z.number().min(0).max(3),
+});
 const styleFields = z.object({
+  glass:glassSchema.nullable().optional(),
+  risingWords:risingWordsSchema.nullable().optional(),
   templateId: z.enum(templateIds).nullable().optional(),
   font: z.enum(fonts), size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
@@ -26,7 +41,7 @@ const styleFields = z.object({
   alignment: z.enum(['left','center','right']),
   fontWeight: z.literal(fontWeights).nullable().optional(),
   highlightColor: color.nullable().optional(),
-  appearance: z.enum(['phrase','reveal','word','fade','rise','drop','float','wordPop','wordSpotlight','wordPill','wordZoom','softReveal']).optional(),
+  appearance: z.enum(Object.keys(captionAppearances) as [keyof typeof captionAppearances,...(keyof typeof captionAppearances)[]]).optional(),
   decoration:z.literal('inkLoop').nullable().optional(),
   textCase: z.enum(['original','uppercase','lowercase']).optional(),
   underline: z.boolean().optional(),
@@ -74,6 +89,18 @@ export const defaultStyle: Style = {
   x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
 };
 export const templates = {
+  'Editorial Word Rise': { ...defaultStyle,font:'Instrument Serif',fontWeight:400,bold:false,italic:true,
+    appearance:'editorialRise',size:7.4,x:.5,y:.62,color:'#fff6e8',outline:0,shadow:0,
+    transitionOut:'fade',transitionDuration:.38 },
+  'Rising Words, 2 lines': { ...defaultStyle,font:'Instrument Serif',fontWeight:400,bold:false,italic:true,
+    appearance:'editorialRise',size:4.6,x:.5,y:.62,color:'#ffffff',outline:0,shadow:0,lineSpacing:1.05,
+    transitionOut:'fade',transitionDuration:.16,
+    risingWords:{lines:2,fill:'gradient',color2:'#f9fd45',angle:180,shadow:true,spotlight:false,tracking:-.03,
+      rise:.5,scale:.85,blur:2,duration:.38,hold:.7} },
+  'Liquid Glass': { ...defaultStyle,font:'Figtree',fontWeight:500,bold:false,italic:false,appearance:'liquidGlass',
+    size:5.2,x:.5,y:.9,color:'#ffffff',outline:0,shadow:0,lineSpacing:1.08,
+    glass:{color:'#ffffff',opacity:.2,blur:14,radius:.55,paddingY:.25,paddingX:.6,edge:.25,
+      sheen:true,shadow:true,upcoming:'#918b7c',upcomingStrength:.5,tracking:0,light:.17,hold:.25,fade:.1} },
   'Ribbon Trace': { ...defaultStyle,font:'Poppins',fontWeight:700,appearance:'softReveal',color:'#FFF9F0',
     highlightColor:'#FFF9F0',outline:0,shadow:1,decoration:'inkLoop',transitionOut:'fade',transitionDuration:.18 },
   'Afterlight': { ...defaultStyle,font:'Barlow',fontWeight:600,appearance:'softReveal',color:'#F4F3FE',highlightColor:'#AFE5FF',

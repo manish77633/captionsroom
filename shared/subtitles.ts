@@ -11,14 +11,76 @@ export function resolveCaptionStyle(style:Style,caption:Caption):Style {
   return merged;
 }
 
+function fallbackPlaybackWords(cue:Caption,nextStart:number,step:number):CaptionWord[]{
+  if(cue.words?.length) return cue.words;
+  const tokens=tokenizeCaption(cue.text);
+  const durations=tokens.map(word=>step*(/[.!?]["')”’]*$/u.test(word)?2:/,["')”’]*$/u.test(word)?1.5:1));
+  const scale=Math.min(1,(Math.min(cue.end,nextStart)-cue.start)/durations.reduce((a,b)=>a+b,0));
+  let start=cue.start;
+  return tokens.map((text,index)=>{
+    const end=start+durations[index]*scale;
+    const word={text,start,end};
+    start=end;
+    return word;
+  });
+}
+
+/** Pair consecutive source cues for display while retaining their stored text and timestamps. */
+export function captionRenderBlocks(style:Style,captions:Caption[],duration=Infinity){
+  const blocks:Caption[]=[];
+  for(let i=0;i<captions.length;){
+    const cue=captions[i];
+    const resolved=resolveCaptionStyle(style,cue);
+    const glass=resolved.appearance==='liquidGlass'?resolved.glass:undefined;
+    if(glass && cue.text.trim()){
+      const nextStart=captions[i+1]?.start??Infinity;
+      const words=fallbackPlaybackWords(cue,nextStart,.3);
+      const groupSize=Math.ceil(words.length/Math.ceil(words.length/6)) || 1;
+      for(let offset=0;offset<words.length;offset+=groupSize){
+        const group=words.slice(offset,offset+groupSize);
+        const start=offset===0?cue.start:group[0].start;
+        const end=Math.min(group.at(-1)!.end+glass.hold+glass.fade,words[offset+groupSize]?.start??nextStart,duration);
+        const text=words.length<=6?cue.text.trim().replace(/\s+/g,' '):group.map(word=>word.text).join(' ');
+        if(end>start) blocks.push({...cue,start,end,text,words:group});
+      }
+      i++;
+      continue;
+    }
+    const settings=resolved.appearance==='editorialRise'?resolved.risingWords:undefined;
+    if(!settings || !cue.text.trim()){
+      blocks.push(cue);
+      i++;
+      continue;
+    }
+    const next=captions[i+1];
+    const nextStyle=next && resolveCaptionStyle(style,next);
+    const pair=settings.lines===2 && next?.text.trim() && nextStyle?.appearance==='editorialRise' &&
+      nextStyle.risingWords?.lines===2;
+    const rows=pair?[cue,next]:[cue];
+    i+=rows.length;
+    const words=rows.flatMap((row,index)=>fallbackPlaybackWords(row,rows[index+1]?.start??Infinity,.28));
+    const last=words.at(-1);
+    const fadeEnd=(last?.end??cue.end)+settings.hold+.16;
+    const nextStart=captions[i]?.start??Infinity;
+    const gapStart=nextStart-.22;
+    const earliestFadeEnd=(last?.start??cue.start)+settings.duration+.16;
+    const end=Math.min(fadeEnd,gapStart>=earliestFadeEnd?gapStart:nextStart,duration);
+    if(end>cue.start) blocks.push({...cue,end,text:rows.map(row=>row.text.trim().replace(/\s+/g,' ')).join('\n'),words});
+  }
+  return blocks;
+}
+
 /** Derive display-only groups from persisted words. Each word retains its original interval. */
 export function templateDisplayCues(style:Style,caption:Caption):Caption[] {
-  const spec=getTemplate(resolveCaptionStyle(style,caption).templateId);
-  const words=caption.words;
-  if(!spec || caption.translated || !words?.length) return [caption];
-  const mode=caption.groupingMode ?? spec.phraseMode;
-  const limit=mode==='full'?words.length:mode==='single'?1:spec.maxWordsPerGroup;
-  const stack=mode==='two-line'||mode==='stacked'||(mode!=='single'&&mode!=='full'&&['balanced','short-lines'].includes(spec.lineBreakRule));
+  const resolved=resolveCaptionStyle(style,caption);
+  if(resolved.appearance==='editorialRise' && resolved.risingWords) return [caption];
+  const spec=getTemplate(resolved.templateId);
+  const editorial=resolved.appearance==='editorialRise';
+  const words=caption.words ?? (editorial?estimateWordTimings(caption):undefined);
+  if((!spec && !editorial) || caption.translated || !words?.length) return [caption];
+  const mode=caption.groupingMode ?? spec?.phraseMode ?? 'phrase';
+  const limit=mode==='full'?words.length:mode==='single'?1:spec?.maxWordsPerGroup ?? 6;
+  const stack=mode==='two-line'||mode==='stacked'||(mode!=='single'&&mode!=='full'&&['balanced','short-lines'].includes(spec?.lineBreakRule ?? ''));
   const groups:Caption[]=[];
   for(let offset=0;offset<words.length;offset+=limit){
     const group=words.slice(offset,offset+limit);
@@ -52,6 +114,34 @@ function widthInEm(grapheme:string,font:Style['font']) {
   if(/^[mwMW@%]$/.test(grapheme)) return .92;
   if(/^[A-Za-z0-9]$/.test(grapheme)) return .67;
   return 1.02;
+}
+
+export function risingGradientSlots(style:Style,lines:GlyphRun[][],fontSize:number,lineHeight:number){
+  const settings=style.risingWords;
+  const slots=new Map<number,{x:number;y:number;width:number;height:number;color:string}>();
+  if(style.appearance!=='editorialRise' || settings?.fill!=='gradient') return slots;
+  const space=.25*fontSize;
+  const widths=lines.map(line=>line.map(run=>Array.from(segmenter.segment(run.text),({segment})=>
+    Math.max(.05,widthInEm(segment,style.font)+settings.tracking)*fontSize).reduce((a,b)=>a+b,0)));
+  const rowWidths=widths.map(row=>row.reduce((a,b)=>a+b,0)+space*Math.max(0,row.length-1));
+  const width=Math.max(fontSize,...rowWidths);
+  const height=lines.length*lineHeight;
+  const radians=settings.angle*Math.PI/180;
+  const dx=Number(Math.sin(radians).toFixed(10)),dy=Number((-Math.cos(radians)).toFixed(10));
+  const span=Math.abs(dx)*width+Math.abs(dy)*height;
+  const stops=[style.color,settings.color2].map(color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)));
+  lines.forEach((line,row)=>{
+    let x=(width-rowWidths[row])/2;
+    line.forEach((run,column)=>{
+      const y=row*lineHeight;
+      const advance=widths[row][column];
+      const mix=Math.max(0,Math.min(1,.5+((x+advance/2-width/2)*dx+(y+lineHeight/2-height/2)*dy)/span));
+      const color='#'+stops[0].map((component,i)=>Math.round(component+(stops[1][i]-component)*mix).toString(16).padStart(2,'0')).join('');
+      slots.set(run.index,{x,y,width,height,color});
+      x+=advance+space;
+    });
+  });
+  return slots;
 }
 export function emphasizedText(text:string,style:Style){
   if(style.emphasisCase==='uppercase') return text.toUpperCase();
@@ -103,13 +193,13 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     if(!caption.words?.length&&singleWord(style)) style.appearance='phrase';
     Object.assign(style,Object.fromEntries((stored.motionOverrides??[]).map(key=>[key,stored[key]])));
   }
-  if(caption.translated){
+  if(caption.translated && !style.risingWords){
     if(wordReveal(style) || singleWord(style) || wordPill(style)) style.appearance='phrase';
     style.highlightColor=undefined;
     style.inactiveWordOpacity=1;
   }
-  const fontSize=height*style.size/100;
-  const letterSpacing=(style.letterSpacing??0)*height/720;
+  const fontSize=captionFontSize(style,width,height);
+  const letterSpacing=captionLetterSpacing(style,fontSize,height);
   const x=style.x*width, y=style.y*height;
   const offset=width*.03;
   const available={center:2*Math.min(x-offset,width-x-offset),left:width-x-offset,right:x-offset};
@@ -128,6 +218,10 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
       const emphasisScale=Math.max(style.highlightColor?style.emphasisScale??1:1,templateWordEffect(style,caption,index,false)?.scale??1);
       const widthOf=(value:string)=>Math.max(.05,Math.max(widthInEm(value,font),widthInEm(value,emphasisFont)*emphasisScale)*(style.bold?1.08:1)+letterSpacing/fontSize);
       const wordWidth=graphemes.reduce((sum,value)=>sum+widthOf(value),0);
+      if((style.appearance==='editorialRise' && style.risingWords) || style.appearance==='liquidGlass'){
+        line.push({text:word,index:index++});
+        continue;
+      }
       if(line.length && used+.36+wordWidth>capacity){lines.push(line);line=[];used=0;}
       if(line.length) used+=.36;
       if(wordWidth<=capacity){
@@ -156,7 +250,7 @@ export function activeWordIndex(caption:Caption,time:number) {
   return wordIndexAt(caption.words ?? [],time);
 }
 const wordIndexAt=(words:CaptionWord[],time:number)=>words.findIndex(word=>word.start<=time && time<word.end);
-const wordReveal=(style:Style)=>style.appearance==='reveal' || style.appearance==='softReveal';
+const wordReveal=(style:Style)=>style.appearance==='reveal' || style.appearance==='softReveal' || style.appearance==='editorialRise';
 const wordPill=(style:Style)=>style.appearance==='wordPill';
 const wordMotion=(style:Style)=>style.appearance==='wordPop' || style.appearance==='wordSpotlight' || style.appearance==='wordZoom';
 const singleWord=(style:Style)=>style.appearance==='word' || wordMotion(style);
@@ -164,19 +258,112 @@ const isMotion=(style:Style)=>['fade','rise','drop','float'].includes(style.appe
 const entranceDuration=(caption:Caption)=>Math.min(.2,caption.end-caption.start);
 const wordEntrance=(word:CaptionWord)=>Math.min(.12,(word.end-word.start)/2);
 
+export function editorialWordMotion(word:CaptionWord|undefined,time:number,duration=.38,settings?:Style['risingWords']){
+  duration=settings?.duration??duration;
+  const remaining=word?1-Math.max(0,Math.min(1,(time-word.start)/duration)):0;
+  const ease=remaining**3;
+  const opacityRemaining=settings && word?Math.max(0,Math.min(1,1-(time-word.start)/(duration*2/3))):remaining;
+  return {opacity:1-opacityRemaining**3,offset:(settings?.rise??.5)*ease,
+    scale:1-(1-(settings?.scale??.85))*ease,blur:(settings?.blur??2)*ease};
+}
+
+export function captionFontSize(style:Style,width:number,height:number){
+  return (style.appearance==='editorialRise' || style.appearance==='liquidGlass'?width:height)*style.size/100;
+}
+
+function captionLetterSpacing(style:Style,fontSize:number,height:number){
+  const tracking=style.appearance==='liquidGlass'?style.glass?.tracking??0:style.appearance==='editorialRise'?style.risingWords?.tracking??-.04:0;
+  return (style.letterSpacing??0)*height/720+tracking*fontSize;
+}
+
+export function glassTimings(caption:Caption,glass:NonNullable<Style['glass']>){
+  const fade=Math.min(glass.fade,(caption.end-caption.start)/2);
+  return {fade,fadeInEnd:caption.start+fade,fadeOutStart:caption.end-fade};
+}
+
+export function glassOpacity(caption:Caption,glass:NonNullable<Style['glass']>,time:number){
+  const {fade}=glassTimings(caption,glass);
+  return fade?Math.max(0,Math.min(1,(time-caption.start)/fade,(caption.end-time)/fade)):1;
+}
+
+export function glassWordPaint(style:Style,glass:NonNullable<Style['glass']>,word:CaptionWord|undefined,time:number){
+  const elapsed=word?Math.max(0,Math.min(1,(time-word.start)/glass.light)):1;
+  const lit=1-(1-elapsed)**3;
+  const color='#'+[1,3,5].map(i=>{
+    const from=parseInt(glass.upcoming.slice(i,i+2),16),to=parseInt(style.color.slice(i,i+2),16);
+    return Math.round(from+(to-from)*lit).toString(16).padStart(2,'0');
+  }).join('');
+  return {color,opacity:glass.upcomingStrength+(1-glass.upcomingStrength)*lit};
+}
+
+function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullable<Style['glass']>){
+  const {style,lines,fontSize,lineHeight,letterSpacing,x,y}=layout;
+  const words=lines.flat();
+  const textWidth=words.reduce((sum,word)=>sum+Array.from(segmenter.segment(word.text),({segment})=>{
+    const em=widthInEm(segment,captionRunFont(word.text,style));
+    return Math.max(1,em*fontSize*(em===.67 ? .82 : 1)+letterSpacing);
+  }).reduce((a,b)=>a+b,0),0)+Math.max(0,words.length-1)*fontSize*.25;
+  const w=Math.max(1,textWidth+fontSize*(glass.paddingX*2+.06));
+  const h=Math.max(1,lineHeight+fontSize*glass.paddingY*2);
+  const left=x-w/2,top=y-h/2;
+  const r=Math.min(w/2,h/2,glass.radius*fontSize);
+  const c=r*.5523;
+  const format=(...values:number[])=>values.map(value=>Math.round(value*4)).join(' ');
+  const path='m '+format(r,0)+' l '+format(w-r,0)+' b '+format(w-r+c,0,w,r-c,w,r)+
+    ' l '+format(w,h-r)+' b '+format(w,h-r+c,w-r+c,h,w-r,h)+
+    ' l '+format(r,h)+' b '+format(r-c,h,0,h-r+c,0,h-r)+
+    ' l '+format(0,r)+' b '+format(0,r-c,r-c,0,r,0);
+  return {left,top,w,h,path};
+}
+
+export function glassBackdropMasks(editor:Editor,width:number,height:number){
+  const masks=new Map<number,string[]>();
+  for(const cue of captionRenderBlocks(editor.style,editor.captions)){
+    if(!cue.text.trim()) continue;
+    const layout=captionPresentation(editor.style,cue,width,height);
+    const glass=layout.style.appearance==='liquidGlass'?layout.style.glass:undefined;
+    if(!glass) continue;
+    const blur=Math.round(glass.blur);
+    const events=masks.get(blur)??[];
+    const box=glassBox(layout,glass);
+    const {fade}=glassTimings(cue,glass);
+    const ms=Math.round(fade*1000);
+    events.push('Dialogue: 0,'+clock(cue.start,100,'.')+','+clock(cue.end,100,'.')+
+      ',Mask,,0,0,0,,{\\an7\\pos('+box.left.toFixed(2)+','+box.top.toFixed(2)+')\\bord0\\shad0\\1c&HFFFFFF&\\fad('+ms+','+ms+')\\p3}'+box.path);
+    masks.set(blur,events);
+  }
+  return [...masks].map(([blur,events])=>({blur,ass:[
+    '[Script Info]','ScriptType: v4.00+','PlayResX: '+width,'PlayResY: '+height,'',
+    '[V4+ Styles]','Format: Name, Fontname, Fontsize, PrimaryColour, Alignment',
+    'Style: Mask,DejaVu Sans,20,&H00FFFFFF,7','',
+    '[Events]','Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',...events,'',
+  ].join('\n')}));
+}
+
 export function captionWordRevealOpacity(style:Style,word:CaptionWord|undefined,time:number,highlighted=false){
   if(highlighted || style.appearance!=='softReveal' || !word) return 1;
   return Math.max(0,Math.min(1,(time-word.start)/wordEntrance(word)));
 }
 
 function transitionWindow(caption:Caption,style:Style){
+  if(style.appearance==='editorialRise' && style.risingWords) return Math.min(.16,caption.end-caption.start);
   return Math.min(style.transitionDuration??.2,(caption.end-caption.start)/3);
+}
+
+function fadeOutStart(caption:Caption,style:Style,window:number){
+  const lastWord=caption.words?.at(-1);
+  if(style.appearance==='editorialRise' && style.risingWords && lastWord){
+    return Math.max(lastWord.start,Math.min(lastWord.end+style.risingWords.hold,caption.end-window));
+  }
+  return style.appearance==='editorialRise' && lastWord
+    ? Math.min(lastWord.start+.7,caption.end-window):caption.end-window;
 }
 
 function transitionMotion(caption:Caption,style:Style,time:number,height:number){
   const window=transitionWindow(caption,style);
   const from=Math.max(0,Math.min(1,1-(time-caption.start)/window));
-  const to=Math.max(0,Math.min(1,1-(caption.end-time)/window));
+  const outStart=fadeOutStart(caption,style,window);
+  const to=Math.max(0,Math.min(1,(time-outStart)/Math.max(.001,Math.min(window,caption.end-outStart))));
   const progress=Math.max(0,Math.min(1,(time-caption.start-window)/(caption.end-caption.start-2*window)));
   const weight=(effect:Style['transitionIn'])=>(style.transitionIn===effect?from:0)+(style.transitionOut===effect?to:0);
   return {
@@ -188,6 +375,7 @@ function transitionMotion(caption:Caption,style:Style,time:number,height:number)
 }
 
 export function captionPlaybackWords(caption:Caption,style:Style) {
+  if(style.appearance==='liquidGlass') return fallbackPlaybackWords(caption,Infinity,.3);
   if(wordReveal(style) || singleWord(style) || wordPill(style)) return caption.words ?? estimateWordTimings(caption);
   return style.highlightColor ? caption.words ?? [] : [];
 }
@@ -260,17 +448,17 @@ const assText=(value:string) => value.replaceAll('\\','＼').replaceAll('{','｛
 // libass sizes TrueType faces against Windows ascender + descender instead of CSS em units.
 const fontAssScale:Partial<Record<Style['font'],number>>={
   'Noto Sans Devanagari':1.906,Poppins:1.762,Barlow:1.361,'Barlow Condensed':1.349,
-  'Bebas Neue':1.3,'Archivo Black':1.347,Bangers:1.757,Anton:1.7334,'Instrument Serif':1.3,
+  'Bebas Neue':1.3,'Archivo Black':1.347,Bangers:1.757,Anton:1.7334,'Instrument Serif':1.3,Figtree:1.2,
 };
 const assFontSize=(font:Style['font'],cssSize:number)=>(cssSize*(fontAssScale[font]??2384/2048)).toFixed(2);
 function assFace(style:Style,font=style.font,emphasis=false){
   const weight=captionFontWeight(style,font,emphasis);
   const suffix={500:'Medium',600:'SemiBold',800:'ExtraBold'} as const;
   if(weight===500 || weight===600 || weight===800) return {name:`${font} ${suffix[weight]}`,bold:false};
-  return {name:font,bold:weight===700};
+  return {name:font,bold:weight===700 || Boolean(style.risingWords && style.bold)};
 }
 function writeAssStyle(name:string,s:Style,width:number,height:number) {
-  const size=height*s.size/100;
+  const size=captionFontSize(s,width,height);
   const stroke=s.outline*height/720, shadow=s.shadow*height/720;
   const lineBox=s.backgroundOpacity>0 && !wordPill(s);
   const fg=assColor(s.color,s.opacity);
@@ -280,7 +468,7 @@ function writeAssStyle(name:string,s:Style,width:number,height:number) {
   const face=assFace(s);
   const shadowColor=assColor(s.shadowColor??'#000000',s.shadowOpacity??.5);
   return 'Style: '+[name,face.name,assFontSize(s.font,size),fg,fg,edge,lineBox?bg:shadowColor,
-    face.bold?-1:0,s.italic?-1:0,0,0,100,100,(s.letterSpacing??0)*height/720,0,lineBox?3:1,
+    face.bold?-1:0,s.italic?-1:0,0,0,100,100,captionLetterSpacing(s,size,height),0,lineBox?3:1,
     lineBox?Math.max(stroke,size*.14):stroke,lineBox?0:shadow,align,0,0,0,1].join(',');
 }
 
@@ -322,12 +510,16 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
   }
   const styles=new Map<string,string>();
   const events:string[]=[];
-  for(const caption of captions.flatMap(cue=>templateDisplayCues(editor.style,cue))){
-    const {style,fontSize,lineHeight,stroke,x,y,lines,maxWidth}=captionPresentation(editor.style,caption,width,height);
+  for(const caption of captionRenderBlocks(editor.style,editor.captions).filter(c=>c.text.trim()).flatMap(cue=>templateDisplayCues(editor.style,cue))){
+    const layout=captionPresentation(editor.style,caption,width,height);
+    const {style,fontSize,lineHeight,stroke,x,y,lines,maxWidth}=layout;
     const key=JSON.stringify(style);
     const name=styles.get(key) ?? 'Caption'+styles.size;
     if(!styles.has(key)) styles.set(key,name);
     const words=captionPlaybackWords(caption,style);
+    const rising=style.appearance==='editorialRise'?style.risingWords:undefined;
+    const glass=style.appearance==='liquidGlass'?style.glass:undefined;
+    const gradient=risingGradientSlots(style,lines,fontSize,lineHeight);
     const toBgr=(value:string)=>assColor(value,1).replace('&H00','&H')+'&';
     const colorReset='{\\1c'+toBgr(style.color)+'}';
     const pillReset='{\\3c'+toBgr(style.outlineColor)+'\\bord'+stroke.toFixed(2)+'\\blur0}';
@@ -352,20 +544,72 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
         const resetWeight=runFace.bold===face.bold?'':`\\b${Number(face.bold)}`;
         return `{\\fn${runFace.name}\\fs${assFontSize(font,size)}${setWeight}}${styled}{\\fn${face.name}\\fs${assFontSize(style.font,fontSize)}${resetWeight}}`;
       };
-      return [run,{base:withFont(captionRunFont(run.text,style)),active:withFont(captionRunFont(run.text,style,true),true)}];
+      const tint=gradient.get(run.index);
+      const base=withFont(captionRunFont(run.text,style));
+      return [run,{base:tint?'{\\1c'+toBgr(tint.color)+'}'+base+colorReset:base,plain:base,active:withFont(captionRunFont(run.text,style,true),true)}];
     }));
+    if(glass){
+      const box=glassBox(layout,glass);
+      const {fade,fadeInEnd,fadeOutStart}=glassTimings(caption,glass);
+      const ms=Math.round(fade*1000);
+      const interval=clock(caption.start,100,'.')+','+clock(caption.end,100,'.')+','+name+',,0,0,0,,';
+      const draw=(top:number,alpha:number,color:string,extra='')=>
+        '{\\an7\\pos('+box.left.toFixed(2)+','+top.toFixed(2)+')\\fad('+ms+','+ms+')\\bord0\\shad0'+
+        '\\1c'+toBgr(color)+'\\alpha&H'+assColor('#000000',alpha*style.opacity).slice(2,4)+'&'+extra+'\\p3}'+box.path;
+      if(glass.shadow) events.push('Dialogue: 0,'+interval+draw(box.top+8,.22,'#000000','\\blur14'));
+      const bands=glass.sheen?12:1;
+      const edge='\\bord1\\3c&HFFFFFF&\\3a&H'+assColor('#000000',glass.edge*style.opacity).slice(2,4)+'&';
+      if(glass.edge) events.push('Dialogue: 1,'+interval+draw(box.top,0,glass.color,edge));
+      for(let band=0;band<bands;band++){
+        const upper=Math.round(box.top+box.h*band/bands);
+        const lower=Math.round(box.top+box.h*(band+1)/bands);
+        const sheen=glass.sheen?1.45-.65*(band+.5)/bands:1;
+        const clip=glass.sheen?'\\clip(0,'+upper+','+width+','+lower+')':'';
+        events.push('Dialogue: 1,'+interval+draw(box.top,Math.min(1,glass.opacity*sheen),glass.color,clip));
+      }
+      if(glass.shadow){
+        const inset=Math.ceil(box.top+1);
+        events.push('Dialogue: 1,'+interval+draw(box.top,.22,'#ffffff','\\clip(0,'+inset+','+width+','+(inset+1)+')'));
+      }
+      const boundaries=new Set([caption.start,fadeInEnd,fadeOutStart,caption.end]);
+      for(const word of words){
+        for(let step=0;step<=4;step++) boundaries.add(Math.min(caption.end,word.start+glass.light*step/4));
+      }
+      const ticks=[...boundaries].filter(time=>time>=caption.start).sort((a,b)=>a-b);
+      const glyphOpacity=(value:number)=>'\\1a&H'+assColor('#000000',value).slice(2,4)+'&';
+      for(let i=1;i<ticks.length;i++){
+        const start=ticks[i-1],end=ticks[i],from=clock(start,100,'.'),to=clock(end,100,'.');
+        if(from===to) continue;
+        const duration=(Math.round(end*100)-Math.round(start*100))*10;
+        const body=lines.flat().map(run=>{
+          const before=glassWordPaint(style,glass,words[run.index],start);
+          const after=glassWordPaint(style,glass,words[run.index],end);
+          return '{\\1c'+toBgr(before.color)+glyphOpacity(before.opacity*style.opacity)+
+            '\\t(0,'+duration+',\\1c'+toBgr(after.color)+glyphOpacity(after.opacity*style.opacity)+')}'+glyphs.get(run)!.plain;
+        }).join(' ');
+        events.push('Dialogue: 2,'+from+','+to+','+name+',,0,0,0,,'+assPosition(x,y,x,y,duration)+
+          assFade(glassOpacity(caption,glass,start),glassOpacity(caption,glass,end),duration)+body);
+      }
+      continue;
+    }
     const render=(rows:GlyphRun[][],timeline:CaptionWord[],rowY:number)=>{
       const edges=new Set([caption.start,caption.end]);
+      const editorial=style.appearance==='editorialRise';
+      const wordDuration=rising?.duration??style.transitionDuration??.38;
       const decorativeLead=(getTemplate(style.templateId)?.entry.leadMs??0)/1000;
       for(const word of timeline){
         edges.add(word.start);
+        if(editorial){
+          for(let step=1;step<=6;step++) edges.add(Math.min(caption.end,word.start+wordDuration*step/6));
+        }
+        if(word.start>=caption.end) edges.delete(word.start);
         if(decorativeLead>0){
           for(const portion of [1,.75,.5,.25]) {
             const lead=word.start-decorativeLead*portion;
             if(lead>caption.start) edges.add(lead);
           }
         }
-        if(singleWord(style) || style.highlightColor || wordPill(style)) edges.add(word.end);
+        if(singleWord(style) || style.highlightColor || wordPill(style) || rising?.spotlight) edges.add(Math.min(word.end,caption.end));
         if(wordMotion(style) || style.appearance==='softReveal') edges.add(word.start+wordEntrance(word));
       }
       if(isMotion(style)) edges.add(caption.start+entranceDuration(caption));
@@ -374,9 +618,13 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
       const hasIn=style.transitionIn && style.transitionIn!=='none';
       const hasOut=style.transitionOut && style.transitionOut!=='none';
       if(hasIn || hasHold) edges.add(caption.start+transition);
-      if(hasOut || hasHold) edges.add(caption.end-transition);
+      if(hasOut || hasHold){
+        const outStart=fadeOutStart(caption,style,transition);
+        edges.add(outStart);
+        edges.add(Math.min(caption.end,outStart+transition));
+      }
       if(hasHold) edges.add((caption.start+caption.end)/2);
-      const boundaries=[...edges].sort((a,b)=>a-b);
+      const boundaries=[...edges].filter(edge=>edge>=caption.start && edge<=caption.end).sort((a,b)=>a-b);
       for(let i=0;i<boundaries.length-1;i++){
         const start=boundaries[i],end=boundaries[i+1];
         const from=clock(start,100,'.'),to=clock(end,100,'.');
@@ -392,6 +640,46 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
           if(!line.some(run=>run.index<=playback.revealed)) return;
           const lineY=rowY+(index-(playback.lines.length-1)/2)*lineHeight;
           const position=assPosition(x+playback.offsetX,lineY+playback.offset,x+nextMotion.offsetX,lineY+nextMotion.offset,duration);
+          const entering=editorial?line.filter(run=>{
+            const word=words[run.index];
+            return word && word.start<=start && start<word.start+wordDuration;
+          }):[];
+          const spotlight=playback.current<0?playback.revealed:playback.current;
+          const dimWord=(run:GlyphRun)=>rising?.spotlight && run.index!==spotlight ? .58 : 1;
+          if(rising?.shadow){
+            const shadowPosition=assPosition(x+playback.offsetX,lineY+playback.offset+1,
+              x+nextMotion.offsetX,lineY+nextMotion.offset+1,duration);
+            const shadowText=line.map(run=>{
+              const opacity=run.index>playback.revealed || entering.includes(run)?0:.55*dimWord(run);
+              return assRevealReset(style,opacity)+glyphs.get(run)!.plain;
+            }).join(' ');
+            events.push('Dialogue: 0,'+from+','+to+','+name+',,0,0,0,,'+shadowPosition+fade+
+              '{\\1c&H000000&\\bord0\\shad0\\blur8}'+shadowText);
+          }
+          for(const run of entering){
+            const before=editorialWordMotion(words[run.index],start,wordDuration,rising);
+            const after=editorialWordMotion(words[run.index],end,wordDuration,rising);
+            const wordPosition=assPosition(x+playback.offsetX,lineY+playback.offset+before.offset*fontSize,
+              x+nextMotion.offsetX,lineY+nextMotion.offset+after.offset*fontSize,duration);
+            const pose=(motion:typeof before)=>'\\fscy'+(motion.scale*100).toFixed(2)+'\\blur'+motion.blur.toFixed(2);
+            const dim=dimWord(run);
+            const layer=(shadow:boolean)=>line.map(slot=>{
+              const glyph=glyphs.get(slot)!;
+              const content=shadow?glyph.plain:glyph.base;
+              if(slot!==run) return '{\\alpha&HFF&\\fscy100\\blur0}'+content;
+              const opacity=shadow ? .55 : 1;
+              const alpha=assRevealReset(style,before.opacity*playback.opacity*dim*opacity).slice(1,-1);
+              const nextAlpha=assRevealReset(style,after.opacity*nextMotion.opacity*dim*opacity).slice(1,-1);
+              const shadowBlur=shadow?'\\blur8':'';
+              return '{'+alpha+pose(before)+shadowBlur+'\\t(0,'+duration+','+nextAlpha+pose(after)+shadowBlur+')}'+content;
+            }).join(' ');
+            if(rising?.shadow){
+              const shadowPosition=assPosition(x+playback.offsetX,lineY+playback.offset+before.offset*fontSize+1,
+                x+nextMotion.offsetX,lineY+nextMotion.offset+after.offset*fontSize+1,duration);
+              events.push('Dialogue: 0,'+from+','+to+','+name+',,0,0,0,,'+shadowPosition+'{\\1c&H000000&\\bord0\\shad0}'+layer(true));
+            }
+            events.push('Dialogue: 1,'+from+','+to+','+name+',,0,0,0,,'+wordPosition+shadowTag+layer(false));
+          }
           const body=line.map(run=>{
             const glyph=glyphs.get(run)!;
             const effect=templateWordEffect(style,caption,run.index,run.index===playback.current);
@@ -400,7 +688,7 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
                 (effect.chip&&effect.border?'\\3c'+toBgr(effect.border)+'\\bord'+Math.max(stroke,fontSize*(effect.chip==='fill'?.14:.07)).toFixed(2):'')+
                 '}'+content+'{\\u0}'+colorReset+(effect.chip?pillReset:''):content;
             const base=decorate(glyph.base),active=decorate(glyph.active);
-            if(run.index>playback.revealed) return '{\\alpha&HFF&}'+base+revealReset;
+            if(run.index>playback.revealed || entering.includes(run)) return '{\\alpha&HFF&}'+base+revealReset;
             if(style.appearance==='softReveal'){
               const activeWord=run.index===playback.current && style.highlightColor;
               const multiplier=activeWord?1:style.inactiveWordOpacity??1;
@@ -412,6 +700,7 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
               return alpha+tween+color+(activeWord?active:base)+colorReset+revealReset;
             }
             if(run.index===playback.current && wordPill(style)) return pillTag+active+colorReset+pillReset;
+            if(dimWord(run)<1) return assRevealReset(style,dimWord(run))+base+revealReset;
             return run.index===playback.current && style.highlightColor?'{\\1c'+toBgr(style.highlightColor)+'}'+active+colorReset:dim+base+dimReset;
           }).join(' ');
           for(const effect of effects){
@@ -433,7 +722,7 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
             }).join(' ');
             events.push('Dialogue: 0,'+from+','+to+','+name+'FX,,0,0,0,,'+effectPosition+fade+scale+tags+text);
           }
-          events.push('Dialogue: '+Number(effects.length>0)+','+from+','+to+','+name+',,0,0,0,,'+position+fade+scale+shadowTag+body);
+          events.push('Dialogue: '+Number(effects.length>0 || Boolean(rising?.shadow))+','+from+','+to+','+name+',,0,0,0,,'+position+fade+scale+shadowTag+body);
         });
       }
     };

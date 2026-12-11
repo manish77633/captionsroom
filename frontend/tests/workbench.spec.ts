@@ -8,9 +8,12 @@ test('rejects empty and spoofed files and opens a valid local video',async({page
   await expect(page.getByText('The selected video is empty.',{exact:true})).toBeVisible();
   await upload.setInputFiles({name:'spoof.mp4',mimeType:'video/mp4',buffer:Buffer.from('fake video')});
   await expect(page.getByText('This file has an unsupported video container.',{exact:true})).toBeVisible();
-  await upload.setInputFiles(fileURLToPath(new URL('../public/caption-speech-sample.mp4',import.meta.url)));
+  await upload.setInputFiles(fileURLToPath(new URL('../public/videos/finance-0.mp4',import.meta.url)));
   await expect(page).toHaveURL(/\/preview$/);
   await expect(page.locator('video').first()).toBeVisible();
+  const saveDraft=page.getByRole('button',{name:'Save draft',exact:true});
+  await expect(saveDraft).toBeEnabled();
+  await saveDraft.click();
 });
 
 test('opens tutorials and support from the mobile workspace',async({page})=>{

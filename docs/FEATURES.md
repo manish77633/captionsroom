@@ -26,7 +26,7 @@ The first release targets upload, transcription, caption editing, and export. Se
 4. Check long text and mixed Hindi and English, then export a short MP4 to review spacing and motion. Caption JSON backs up the project's captions and applied styles.
 5. To make a preset available to all users, add a named entry to the shared `templates` object in `shared/editor.ts`. Extend the default style, use bundled fonts, and reuse an existing appearance. New effects need browser and ASS playback support.
 
-Built-in cards show **Used by** when connected to the cloud backend. Each account counts once per template after a successful MP4 render with captions using that template. Font, color and position edits retain attribution. Local demo exports, subtitle files and private presets are outside the public totals. Built-in template keys are durable identifiers for saved projects and usage history.
+Built-in template keys are durable identifiers for saved projects and usage history.
 
 The reference screenshots show a captions list, a word or line timeline, platform safe guides, style controls, template search, and personal presets. Public references also document per-caption styling, reusable styles and word emphasis. [Kalakar editor overview](https://www.kalakar.io/blogs/kalakar-overview) · [Premiere caption styles](https://helpx.adobe.com/premiere/desktop/add-text-images/insert-captions/create-styles-for-captions.html) · [CapCut caption types](https://www.capcut.com/resource/types-of-captions)
 

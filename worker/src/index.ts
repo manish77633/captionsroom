@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { Worker, type Job } from 'bullmq';
@@ -11,8 +11,8 @@ import { Project, Processing } from '../../shared/db.js';
 import { storageEnv,redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import { editorSchema, exportSettings, exportedTemplates, language, queues, type QueueName } from '../../shared/editor.js';
-import { outputDimensions, subtitleFile } from '../../shared/subtitles.js';
-import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio } from './media.js';
+import { outputDimensions } from '../../shared/subtitles.js';
+import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio, writeCaptionRenderFiles } from './media.js';
 import { copyCaptionFonts } from './caption-fonts.js';
 import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
 
@@ -157,10 +157,10 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       const settings=exportSettings.parse(record.snapshot);
       const [width,height]=outputDimensions(record.snapshot.width,record.snapshot.height,settings.resolution);
       const editor=editorSchema.parse(record.snapshot.editor);
-      await writeFile(join(cwd,'captions.ass'),subtitleFile('ass',editor,width,height),'utf8');
+      const glassBlurLevels=await writeCaptionRenderFiles(cwd,editor,width,height);
       await copyCaptionFonts(cwd);
       let last=0;
-      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video),seconds=>{
+      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels),seconds=>{
         const value=Math.min(89,Math.floor(15+seconds/record.snapshot.duration*74));
         if(value>=last+3) {last=value;void progress(value).catch(()=>{});}
       });

@@ -63,8 +63,8 @@ function ColorField({label,value,onChange,onReset}:{label:string;value:string;on
   </div>;
 }
 
-export function TextInspector({style,videoHeight,onChange,onReset,scoped}:{
-  style:Style;videoHeight:number;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
+export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
+  style:Style;fontSizeBasis:number;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
 }){
   const [fontSearch,setFontSearch]=useState('');
   const matching=fonts.filter(font=>font.toLowerCase().includes(fontSearch.trim().toLowerCase()));
@@ -96,8 +96,8 @@ export function TextInspector({style,videoHeight,onChange,onReset,scoped}:{
         }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}</select></label>
         <Reset label="Font face" onClick={()=>onChange({fontWeight:null,bold:defaultStyle.bold,italic:false})}/>
       </div>
-      <Measurement label="Font size" unit="px" value={style.size*videoHeight/100} min={videoHeight*.02} max={videoHeight*.14}
-        onChange={value=>onChange({size:value/videoHeight*100})} onReset={()=>onChange({size:defaultStyle.size})}/>
+      <Measurement label="Font size" unit="px" value={style.size*fontSizeBasis/100} min={fontSizeBasis*.02} max={fontSizeBasis*.14}
+        onChange={value=>onChange({size:value/fontSizeBasis*100})} onReset={()=>onChange({size:defaultStyle.size})}/>
     </Section>
     <Section title="Format">
       <div className="text-control"><span>Styles</span><div className="text-segment" role="group" aria-label="Letter case">

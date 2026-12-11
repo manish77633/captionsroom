@@ -6,7 +6,7 @@ type WrittenReview = { name: string; role: string; quote: string };
 const videoReviews: readonly VideoReview[] = [];
 const sampleClips = [
   { src: '/videos/finance-3.mp4', poster: '/videos/finance-3.webp', title: 'Mr Finance editing sample' },
-  { src: '/caption-speech-sample.mp4', poster: '/videos/review-speech-poster.webp', title: 'Wikitongues speech sample' },
+  { src: '/caption-example.mp4', poster: '/munnar-creator.jpg', title: 'Travel caption sample' },
 ] as const;
 const writtenReviews: readonly WrittenReview[] = [];
 

@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { clipMask, hasVideoTransform, type VideoClip } from '../../shared/video-clip.js';
+import { glassBackdropMasks, subtitleFile } from '../../shared/subtitles.js';
+import type { Editor } from '../../shared/editor.js';
 
 export const videoInputOptions=[
   '-protocol_whitelist','file,pipe',
@@ -45,13 +48,36 @@ function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
     `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
 }
 
-export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1) {
+export async function writeCaptionRenderFiles(directory:string,editor:Editor,width:number,height:number){
+  const masks=glassBackdropMasks(editor,width,height);
+  await Promise.all([
+    writeFile(join(directory,'captions.ass'),subtitleFile('ass',editor,width,height),'utf8'),
+    ...masks.map(({blur,ass})=>writeFile(join(directory,`glass-${blur}.ass`),ass,'utf8')),
+  ]);
+  return masks.map(mask=>mask.blur);
+}
+
+function glassGraph(input:string,blurLevels:number[],subtitles:string){
+  const segments=blurLevels.map((blur,index)=>{
+    const current=index?`[glass${index-1}]`:input;
+    return `${current}format=gbrp,split=3[base${index}][frost${index}][shape${index}];`+
+      `[frost${index}]format=yuv444p,eq=saturation=1.4${blur?`,gblur=sigma=${blur}`:''},format=gbrp[soft${index}];`+
+      `[shape${index}]format=yuv444p,drawbox=c=black:t=fill,ass=glass-${blur}.ass,format=gbrp[glassmask${index}];`+
+      `[base${index}][soft${index}][glassmask${index}]maskedmerge[glass${index}]`;
+  });
+  return segments.join(';')+`;[glass${blurLevels.length-1}]${subtitles}[glassRendered]`;
+}
+
+export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[]) {
   const crf={standard:24,high:19,maximum:15}[quality];
   const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'')+(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`);
   const audioOff=omitAudio || clip?.muted;
   const audioFilters=[cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:'',
     speed===1?'':`aresample=async=1:first_pts=0,atempo=${speed}`].filter(Boolean);
-  const picture=clip && hasVideoTransform(clip)?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
+  const transformed=clip && hasVideoTransform(clip);
+  const picture=blurLevels.length?['-filter_complex_threads','1','-filter_complex',
+    (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles),'-map','[glassRendered]']:
+    transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
     ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
   return ['-i',source,...picture,...(audioOff?['-an']:['-map','0:a:0?','-c:a','aac','-b:a','192k']),
     ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),

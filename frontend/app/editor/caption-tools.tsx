@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAttributes } from 'react';
 import { captionEmphasisAt, captionFontWeight, estimateWordTimings, tokenizeCaption, writeCaptionEmphasis, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
-import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, emphasizedText, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
+import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
 import {useReducedMotion} from 'motion/react';
 import { time } from '../api';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../shared/caption-ink';
@@ -119,17 +119,22 @@ export function WordTimingEditor({caption,timecode,onSeek,onChange}:{
   </details>;
 }
 
-export function CaptionOverlay({caption,style,timecode,width,height,editing=false,liveMotion=false,className,children,...attributes}:{
-  caption:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;liveMotion?:boolean;
+export function CaptionOverlay({caption,displayCaption,style,timecode,width,height,editing=false,liveMotion=false,className,children,...attributes}:{
+  caption:Caption;displayCaption?:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;liveMotion?:boolean;
 }&Omit<HTMLAttributes<HTMLDivElement>,'style'>){
   const reduced=useReducedMotion();
   const groups=useMemo(()=>templateDisplayCues(style,caption),[style,caption]);
-  const shown=editing?caption:templateDisplayCueAt(groups,timecode);
+  const shown=editing?caption:displayCaption??templateDisplayCueAt(groups,timecode);
   const data=useMemo(()=>width&&height ? captionPresentation(style,shown,width,height) : undefined,[style,shown,width,height]);
   const words=useMemo(()=>data?captionPlaybackWords(shown,data.style):[],[shown,data]);
   if(!data) return null;
   const s=data.style;
+  const rising=s.appearance==='editorialRise'?s.risingWords:undefined;
+  const glass=s.appearance==='liquidGlass'?s.glass:undefined;
+  const glassFill=(factor:number)=>(glass?.color??'#ffffff')+Math.round(Math.min(1,(glass?.opacity??0)*factor)*255).toString(16).padStart(2,'0');
+  const gradient=risingGradientSlots(s,data.lines,data.fontSize,data.lineHeight);
   const playback=captionPlayback(shown,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
+  const opacity=s.opacity*(glass && !editing?glassOpacity(shown,glass,timecode):playback.opacity);
   const pillWord=s.appearance==='wordPill';
   const lineBox=s.backgroundOpacity>0 && !pillWord;
   const shadow=captionShadow(s,height);
@@ -137,6 +142,7 @@ export function CaptionOverlay({caption,style,timecode,width,height,editing=fals
   if(s.shadow && !lineBox) layers.push({...shadow,radius:0});
   const textShadow=layers.reverse().map(layer=>`${layer.x}px ${layer.y}px ${layer.radius}px ${layer.color}${Math.round(layer.opacity*255).toString(16).padStart(2,'0')}`).join(', ');
   const current=s.highlightColor || pillWord?playback.current:-1;
+  const spotlightWord=playback.current<0?playback.revealed:playback.current;
   const visible=playback.revealed>=0 && playback.lines.length>0;
   const ink=s.decoration==='inkLoop' && !editing && visible?inkSize(data.fontSize,data.maxWidth):undefined;
   return <div title="Drag to position caption" {...attributes}
@@ -145,27 +151,47 @@ export function CaptionOverlay({caption,style,timecode,width,height,editing=fals
       left:data.x+playback.offsetX,top:data.y+playback.offset,transform:'translate('+(s.alignment==='left'?'0':s.alignment==='right'?'-100%':'-50%')+',-50%)'+(playback.scale!==1?` scale(${playback.scale})`:'')+
         (liveMotion&&s.templateId?' translate(var(--live-offset-x,0px),var(--live-offset-y,0px)) scale(var(--live-scale,1))':''),
       '--live-base-opacity':s.opacity*playback.opacity,
-      fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:liveMotion&&s.templateId?'calc(var(--live-base-opacity) * var(--live-opacity,1))':s.opacity*playback.opacity,
-      fontWeight:captionFontWeight(s),fontStyle:s.italic?'italic':'normal',textAlign:s.alignment,
+      fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:liveMotion&&s.templateId?'calc(var(--live-base-opacity) * var(--live-opacity,1))':opacity,
+      fontWeight:rising&&s.bold?700:captionFontWeight(s),fontStyle:s.italic?'italic':'normal',textAlign:s.alignment,
       lineHeight:data.lineHeight+'px',letterSpacing:data.letterSpacing,
-      backgroundColor:visible&&lineBox?s.background+Math.round(s.backgroundOpacity*255).toString(16).padStart(2,'0'):undefined,
-      padding:lineBox?'0.08em 0.16em':undefined,WebkitTextStroke:(lineBox?0:data.stroke*2)+'px '+s.outlineColor,
+      backgroundColor:glass&&!glass.sheen?glassFill(1):visible&&lineBox?s.background+Math.round(s.backgroundOpacity*255).toString(16).padStart(2,'0'):undefined,
+      backgroundImage:glass?.sheen?`linear-gradient(${glassFill(1.45)},${glassFill(.8)})`:undefined,
+      backdropFilter:glass?`blur(${glass.blur}px) saturate(1.4)`:undefined,
+      borderRadius:glass?`${glass.radius}em`:undefined,
+      boxShadow:glass?`inset 0 0 0 1px rgba(255,255,255,${glass.edge})${glass.shadow?', 0 8px 28px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.22)':''}`:undefined,
+      padding:glass?`${glass.paddingY}em ${glass.paddingX}em`:lineBox?'0.08em 0.16em':undefined,WebkitTextStroke:(lineBox?0:data.stroke*2)+'px '+s.outlineColor,
       textShadow:textShadow || undefined,
       '--subtitle-highlight':s.highlightColor??undefined,
       '--subtitle-pill':pillWord?s.background+Math.round((s.backgroundOpacity||.94)*255).toString(16).padStart(2,'0'):undefined,
     } as CSSProperties}>
-    {(playback.lines.length?playback.lines:[[]]).map((line,index)=><span className="caption-copy-line" key={index}>
-      {line.length?line.map(({text,index:word},i)=>{const emphasis=word===current;const font=captionRunFont(text,s,emphasis);const effect=templateWordEffect(s,shown,word,emphasis);return <Fragment key={i}>
+    {(playback.lines.length?playback.lines:[[]]).map((line,index)=><span className="caption-copy-line" key={index} style={rising || glass?{whiteSpace:'nowrap'}:undefined}>
+      {line.length?line.map(({text,index:word},i)=>{
+        const emphasis=word===current;
+        const font=captionRunFont(text,s,emphasis);
+        const effect=templateWordEffect(s,shown,word,emphasis);
+        const entry=s.appearance==='editorialRise' && !editing && !reduced
+          ? editorialWordMotion(words[word],timecode,s.transitionDuration,rising):undefined;
+        const slot=gradient.get(word);
+        const paint=glass&&!editing?glassWordPaint(s,glass,words[word],timecode):undefined;
+        const filter=[entry && entry.blur>0?`blur(${entry.blur}px)`:'',rising?.shadow?'drop-shadow(0 1px 8px rgba(0,0,0,.55))':''].filter(Boolean).join(' ');
+        return <Fragment key={i}>
         {i>0?' ':''}<span className={'caption-preview-word'+(word===current?' is-current'+(pillWord?' is-pill':''):'')}
           data-timing-cue={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?caption.id:undefined}
           data-timing-word={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?word:undefined}
           data-timing-start={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?words[word]?.start:undefined}
-          style={{color:effect?.color,fontFamily:font,fontWeight:captionFontWeight(s,font,emphasis),fontSize:(emphasis||effect?.scale)?data.fontSize*Math.max(emphasis?s.emphasisScale??1:1,effect?.scale??1):undefined,
+          style={{color:paint?.color??effect?.color,fontFamily:font,fontWeight:rising&&s.bold?700:captionFontWeight(s,font,emphasis),fontSize:(emphasis||effect?.scale)?data.fontSize*Math.max(emphasis?s.emphasisScale??1:1,effect?.scale??1):undefined,
             backgroundColor:effect?.chip==='fill'&&!(emphasis&&pillWord)?effect.border:undefined,
             outline:effect?.chip==='outline'?'1px solid '+effect.border:undefined,borderRadius:effect?.chip?'.15em':undefined,
             textDecoration:(effect?.underline || (emphasis?s.emphasisUnderline??s.underline:s.underline))?'underline':undefined,
-            opacity:(emphasis?1:s.inactiveWordOpacity??1)*(editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis)),
-            visibility:word>playback.revealed?'hidden':undefined}}>{emphasis?emphasizedText(text,s):text}</span>
+            display:entry || rising?'inline-block':undefined,
+            transform:entry?`translateY(${entry.offset}em) scale(${entry.scale})`:undefined,
+            filter:filter || undefined,
+            opacity:paint?.opacity??(rising?.spotlight && !editing && word!==spotlightWord ? .58 : (emphasis?1:s.inactiveWordOpacity??1))*(entry?.opacity ?? (editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis))),
+            visibility:word>playback.revealed?'hidden':undefined}}>
+            {slot && rising?<span style={{color:'transparent',backgroundImage:`linear-gradient(${rising.angle}deg,${s.color},${rising.color2})`,
+              backgroundSize:`${slot.width}px ${slot.height}px`,backgroundPosition:`-${slot.x}px -${slot.y}px`,
+              backgroundRepeat:'no-repeat',backgroundClip:'text',display:'inline-block'}}>{text}</span>:emphasis?emphasizedText(text,s):text}
+          </span>
       </Fragment>;}):'\u00a0'}
     </span>)}
     {ink && <svg aria-hidden="true" width={ink.width} height={ink.height} className="caption-ink"

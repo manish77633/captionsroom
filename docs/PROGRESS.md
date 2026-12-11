@@ -1,5 +1,31 @@
 # Progress
 
+## Liquid Glass preset (2026-12-11)
+
+- Added a rounded frosted pill with bundled Figtree Medium and a cumulative timed word light-up. Long cues split into single-row displays of up to six words without changing saved captions or subtitle text exports. Box, typography, word timing and placement settings are editable.
+- The browser uses a CSS backdrop filter. Local and worker MP4 renders use timed rounded masks to blur and saturate the source behind each box. ASS uses estimated font advances for the box width and narrow bands for the sheen.
+- Playwright verified the preset, a single-row preview, dim upcoming words and adjustable backdrop blur. The live renderer returned HTTP 200 with a captioned MP4 and the extracted frame showed the box and word states. TypeScript, ESLint and all 107 Vitest tests with FFmpeg enabled passed.
+
+## Rising Words, 2 lines (2026-12-11)
+
+- Added a built-in preset that pairs consecutive timed caption rows for playback and MP4 export. The editor, SRT and WebVTT retain the original rows and timestamps. A final unpaired row plays on its own. Estimated word starts use punctuation-weighted spacing when saved word timings are unavailable.
+- The preset exposes grouping, typography, positioning, solid and gradient fills, shadow, spotlight, and word-entry timing. Where a gap is too short, the fade or hold yields to the next spoken onset. The browser clips a block-sized gradient to the words. ASS samples that gradient per word and uses vertical scaling during the entry to keep horizontal spacing stable.
+- Playwright verified switching between one and two rows, spotlight and fill controls, and unchanged source row count. All 106 Vitest tests passed with FFmpeg and FFprobe enabled. The running local renderer returned HTTP 200 with a captioned MP4 for the new preset. TypeScript and ESLint passed.
+
+## Portrait template cards (2026-12-11)
+
+- Stretched the portrait cover to the full width of each card column. Playwright verified that each cover matches its card width and keeps a 9:16 ratio after preset selection.
+- Motion templates, built-in presets and saved presets share the same full-width card layout. Editorial Word Rise appears first in the built-in grid. Names sit below the covers, and selected preset controls have their own panel.
+- Playwright verified equal card dimensions after selection, Editorial Word Rise ordering and hover playback, and saving and reapplying a custom preset. TypeScript and ESLint passed.
+- Both Templates grids use 9:16 portrait covers with names below. On hover or keyboard focus the muted sample loops and the caption animation follows its video clock. Reduced-motion users keep the still preview.
+- Retired the Wikitongues sample MP4 and its derivatives. Reviews and onboarding now use existing replacement clips, including saved onboarding entries that referenced the retired asset.
+- Restarted the local account API and renderer after the caption schema change. Verified Editorial Word Rise MP4 export returned HTTP 200, the retired asset returned HTTP 404, and the onboarding endpoint advertised current assets. Playwright verified hover playback and preset selection. TypeScript and ESLint passed. Vitest reported 103 passed and two skipped.
+
+## Editorial Word Rise preset (2026-12-11)
+
+- Added the preset to the editor's Templates panel. It uses Instrument Serif Italic, width-relative sizing, and word-timed entrances in place. The fade follows the last word where the cue has room, and starts earlier for short cues. MP4 scales the entering word vertically to preserve horizontal spacing.
+- Playwright confirmed the preset can be applied. All 105 Vitest tests passed with the bundled FFmpeg and FFprobe, including frame checks for the preset's reveal and exit.
+
 ## Save, replace and export projects (2026-12-09)
 
 - The cloud editor has an explicit Save action. Replace video offers Save and continue or Discard project. Saving keeps the project in Studio and releases the active project slot. Studio project menus open the saved editor's export panel.
@@ -371,3 +397,9 @@
 - Added a scoped light workspace style for Projects, Account and Admin. Projects shows live project-slot state, a paginated record count and project rows with the existing actions. The editor retains its current workspace style.
 - Local Playwright checked 320, 375, 390, 768, 1024 and 1440 px, opened login and preview, and verified search, sort, rename, occupied slot, regular-user admin visibility and export history with intercepted API responses. Live sign-in and storage workflows were outside the fixture.
 - Production build and lint/type checks passed. Vitest reported 31 passed and two skipped. Desktop and mobile screenshots are saved in output/playwright.
+
+## Local service startup (2026-12-11)
+
+- Started Next.js on port 3000, the MongoDB-backed account preview API on port 5000, and the local FFmpeg renderer on port 5001. The home page, editor preview, proxied API and renderer health endpoints, and direct account API health endpoint returned HTTP 200.
+- The full API configuration needs valid JWT signing secrets and a frontend URL. The worker started with local media and temp paths but its queues reported connection errors. Local Redis was absent, so cloud job processing remains pending.
+- Updated local main to 81930b0 and restarted the account preview API. Added Save draft to local editors with a selected video, including signed-in account preview, using the existing persistence handler. Playwright verified the button on an uploaded local clip. The separate mobile Tutorials test could not find its expected heading. Vitest reported 102 passed and two skipped.

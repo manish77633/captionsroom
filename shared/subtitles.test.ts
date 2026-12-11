@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStyle, editorSchema, estimateWordTimings, exportedTemplates, splitCaption, splitCaptionAt, templates, type Caption, type Editor } from './editor.js';
-import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, outputDimensions, subtitleFile } from './subtitles.js';
+import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRenderBlocks, captionRunFont, editorialWordMotion, glassBackdropMasks, glassWordPaint, outputDimensions, risingGradientSlots, subtitleFile, templateDisplayCues } from './subtitles.js';
 
 it('attributes rendered captions to their project or caption template after style edits',()=>{
   const captions:Caption[]=[
@@ -18,6 +18,59 @@ const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world>
 const editor:Editor = {style:defaultStyle,captions:[caption]};
 
 describe('subtitle serialization', ()=>{
+  it('keeps all Glass words in the row and emits a separately fading rounded blur mask',()=>{
+    const style=templates['Liquid Glass'];
+    const captions=[{id:'glass',start:0,end:3,text:'All these words start dim'}];
+    const [cue]=captionRenderBlocks(style,captions);
+    expect(cue.words).toHaveLength(5);
+    expect(cue.end).toBeCloseTo(1.85);
+    expect(glassWordPaint(style,style.glass,cue.words?.[1],0)).toEqual({color:'#918b7c',opacity:.5});
+    expect(glassWordPaint(style,style.glass,cue.words?.[1],.48)).toEqual({color:'#ffffff',opacity:1});
+    const [mask]=glassBackdropMasks({captions,style},1080,1920);
+    expect(mask.blur).toBe(14);
+    expect(mask.ass).toContain('\\fad(100,100)\\p3');
+    expect(subtitleFile('ass',{captions,style},1080,1920)).toContain('Figtree Medium');
+  });
+  it('pairs consecutive Rising Words cues without changing the source transcript',()=>{
+    const style=templates['Rising Words, 2 lines'];
+    const captions=[{id:'a',start:0,end:2,text:'One, two three four.'},
+      {id:'b',start:2,end:4,text:'Five six seven eight'},
+      {id:'c',start:5,end:7,text:'Final row stands alone'}];
+    const [pair,tail]=captionRenderBlocks(style,captions);
+    expect(pair.text).toBe('One, two three four.\nFive six seven eight');
+    expect(pair.words?.map(word=>Math.round(word.start*1000))).toEqual([0,420,700,980,2000,2280,2560,2840]);
+    expect(pair.end).toBeCloseTo(3.98);
+    expect(tail.text).toBe(captions[2].text);
+    const layout=captionPresentation(style,pair,1080,1920);
+    expect(layout.lines.map(line=>line.length)).toEqual([4,4]);
+    expect(layout.fontSize).toBeCloseTo(49.68);
+    expect(new Set([...risingGradientSlots(style,layout.lines,layout.fontSize,layout.lineHeight).values()].map(slot=>slot.color)).size).toBe(2);
+    expect(editorialWordMotion(pair.words?.[0],.26,.38,style.risingWords).opacity).toBe(1);
+    const ass=subtitleFile('ass',{style,captions},1080,1920);
+    expect(ass).toContain('Instrument Serif');
+    expect(ass).toContain('\\blur8');
+    expect(subtitleFile('srt',{style,captions},1080,1920)).toContain('00:00:02,000 --> 00:00:04,000');
+  });
+  it('keeps Editorial Word Rise centered and exports timed word entrances',()=>{
+    const style=templates['Editorial Word Rise'];
+    const cue={id:'editorial',start:0,end:3,text:'Keep the earlier words still',
+      words:['Keep','the','earlier','words','still'].map((text,index)=>({text,start:index*.3,end:(index+1)*.3}))};
+    const [line]=templateDisplayCues(style,cue);
+    const layout=captionPresentation(style,line,1080,1920);
+    expect(layout.fontSize).toBeCloseTo(79.92);
+    expect(layout.letterSpacing).toBeCloseTo(-3.1968);
+    expect(layout.y).toBeCloseTo(1190.4);
+    const before=captionPlayback(line,style,layout.lines,line.words!,.29,1920);
+    const after=captionPlayback(line,style,layout.lines,line.words!,.31,1920);
+    expect(after.lines).toEqual(before.lines);
+    expect([before.revealed,after.revealed]).toEqual([0,1]);
+    expect(editorialWordMotion(cue.words[1],.3)).toEqual({opacity:0,offset:.5,scale:.85,blur:2});
+    expect(editorialWordMotion(cue.words[1],.7)).toEqual({opacity:1,offset:0,scale:1,blur:0});
+    const ass=subtitleFile('ass',{style,captions:[cue]},1080,1920);
+    expect(ass).toContain('Instrument Serif');
+    expect(ass).toContain('\\fscy85.00\\blur2.00');
+    expect(ass).toContain('0:00:01.90');
+  });
   it('retains customized motion caption text and layout in the export',()=>{
     const cue={id:'motion',start:0,end:2,text:'Updated caption'};
     const project=editorSchema.parse({captions:[cue],style:{...defaultStyle,
