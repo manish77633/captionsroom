@@ -54,9 +54,9 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
             {row.error&&<small>{row.error}</small>}</td>
           <td>{new Date(row.createdAt).toLocaleString()}</td>
           {kind==='transcription'&&<td>{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
-          {canDownload&&<td>{row.downloadable&&<button type="button" onClick={()=>{
+          {canDownload&&<td>{row.downloadable?<button type="button" onClick={()=>{
             setDownloadError('');void openAccountDownload('/jobs/'+row.id+'/download').catch(error=>setDownloadError(message(error)));
-          }}>Download MP4</button>}</td>}
+          }}>Download MP4</button>:row.status==='completed'?'File unavailable':null}</td>}
         </tr>)}</tbody>
       </table></div>}
     {(page>1||query.data?.more)&&<div className="history-pager">

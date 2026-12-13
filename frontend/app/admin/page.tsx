@@ -59,7 +59,10 @@ function AdminConsole() {
     href:'/admin',label:'Administration',
     navigation:<><nav aria-label="Administration">{sections.map(([label,Icon])=><button key={label} type="button"
       aria-current={section===label?'page':undefined} onClick={()=>setSection(label)}><span className="desk-nav-icon"><Icon size={19}/></span>{label}</button>)}</nav>
-      <div className="desk-rail-footer"><nav aria-label="Workspace"><Link href="/studio"><span className="desk-nav-icon"><FolderOpen size={19}/></span>Open Studio</Link></nav></div></>,
+      <div className="desk-rail-footer"><nav aria-label="Workspace">
+        <Link href="/dashboard"><span className="desk-nav-icon"><Activity size={19}/></span>My activity</Link>
+        <Link href="/studio"><span className="desk-nav-icon"><FolderOpen size={19}/></span>Open Studio</Link>
+      </nav></div></>,
     action:<button type="button" onClick={()=>void client.invalidateQueries({queryKey:['admin']})}><RefreshCw size={15}/> Refresh</button>,
   };
   return <MotionConfig reducedMotion="user"><StudioShell account={account.data} signingOut={signingOut} onLogout={()=>void logout()} workspace={workspace}>

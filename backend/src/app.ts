@@ -62,7 +62,7 @@ const profileFields=z.object({
 }).partial();
 const hash = (value:string) => createHash('sha256').update(value).digest('hex');
 const mime = z.enum(['video/mp4','video/quicktime','video/webm']);
-const projectList = 'name duration width height updatedAt thumbnail source preview bytes';
+const projectList = 'name duration width height updatedAt thumbnail source preview bytes archivedAt localMediaKey';
 
 export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(mockMode && env.NODE_ENV==='production') throw new Error('Mock authentication is unavailable in production');
@@ -492,14 +492,18 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const projectIds=jobs.map(job=>job.project).filter(Boolean);
     const projects=await Project.find({owner:target,_id:{$in:projectIds}}).select('name deleted').lean();
     const projectMap=new Map(projects.map(project=>[String(project._id),project]));
-    return {more:jobs.length>25,rows:jobs.slice(0,25).map(job=>{
+    return {more:jobs.length>25,rows:await Promise.all(jobs.slice(0,25).map(async job=>{
       const project=projectMap.get(String(job.project));
       const quota=job.kind==='transcription' && typeof job.generationSeconds==='number'?
         {seconds:job.generationSeconds,state:(job.apiCalls??0)>0?'used':job.active?'reserved':'released'}:undefined;
+      const completedExport=job.kind==='render' && job.status==='completed';
+      const downloadable=completedExport && (accountPreview
+        ? Boolean(job.localExportName && await stat(join(localExportDirectory,job._id+'.mp4')).then(file=>file.isFile(),()=>false))
+        : Boolean(job.result));
       return {id:String(job._id),project:project?{id:String(project._id),name:project.name,deleted:project.deleted}:undefined,
         status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota,
-        downloadable:job.kind==='render' && job.status==='completed' && Boolean(job.localExportName || job.result)};
-    })};
+        downloadable};
+    }))};
   }
   routes.get('/account/activity',async(req,res)=>res.json(await accountActivity(owner(res),req.query)));
   routes.get('/account/usage',async(_req,res)=>res.json({...await usage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits)}));
@@ -525,18 +529,19 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json({});
   });
   routes.get('/projects',async(req,res)=>{
-    const {search,sort,page}=z.object({search:z.string().max(100).default(''),sort:z.enum(['recent','name']).default('recent'),page:z.coerce.number().int().min(1).max(1000).default(1)}).parse(req.query);
-    const filter={owner:owner(res),deleted:false,...(search ? {name:{$regex:search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}} : {})};
+    const {search,sort,page,drafts}=z.object({search:z.string().max(100).default(''),sort:z.enum(['recent','name']).default('recent'),page:z.coerce.number().int().min(1).max(1000).default(1),drafts:z.literal('true').optional()}).parse(req.query);
+    const filter={owner:owner(res),deleted:false,...(drafts?{archivedAt:{$type:'date' as const}}:{}),...(search ? {name:{$regex:search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}} : {})};
     const [docs,activeProject]=await Promise.all([
       Project.find(filter).select(projectList).sort(sort==='name'?{name:1,_id:1}:{updatedAt:-1,_id:1}).skip((page-1)*24).limit(25).lean(),
-      Project.findOne({owner:owner(res),deleted:false,archivedAt:null}).select('name source uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
+      Project.findOne({owner:owner(res),deleted:false,archivedAt:null}).select('name source localMediaKey uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
     ]);
     const slotOccupied=Boolean(activeProject);
     res.json({more:docs.length>24,slotOccupied,activeProject:activeProject?{
-      id:String(activeProject._id),name:activeProject.name,uploaded:Boolean(activeProject.source),
+      id:String(activeProject._id),name:activeProject.name,uploaded:Boolean(activeProject.source || (accountPreview && activeProject.localMediaKey)),
       uploading:Boolean(activeProject.uploadKey && activeProject.uploadExpires && activeProject.uploadExpires>new Date()),
     }:null,projects:await Promise.all(docs.slice(0,24).map(async p=>({
       id:String(p._id),name:p.name,duration:p.duration,updatedAt:p.updatedAt,bytes:p.bytes,width:p.width,height:p.height,
+      archivedAt:p.archivedAt,localMedia:Boolean(accountPreview && p.localMediaKey),
       playback:p.preview ? await signMedia(p.preview) : null,
       thumbnail:p.thumbnail ? await signMedia(p.thumbnail) : null,status:p.duration ? 'Ready' : p.source ? 'Processing' : 'Awaiting video',
     })))});
@@ -793,15 +798,27 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json(jobs.map(j=>({...j,id:String(j._id)})));
   });
   routes.get('/exports',async(_req,res)=>{
-    const jobs=await Processing.find({owner:owner(res),kind:'render',status:'completed'}).select('project createdAt bytes localExportName').sort({createdAt:-1}).limit(100).lean();
-    res.json(jobs.map(j=>({...j,id:String(j._id)})));
+    const user=owner(res);
+    const jobs=await Processing.find({owner:user,kind:'render',status:'completed'}).select('project createdAt bytes localExportName result').sort({createdAt:-1}).limit(100).lean();
+    const projects=await Project.find({owner:user,_id:{$in:jobs.map(job=>job.project)}}).select('name deleted').lean();
+    const byId=new Map(projects.map(project=>[String(project._id),project]));
+    res.json(await Promise.all(jobs.map(async job=>{
+      const project=byId.get(String(job.project));
+      const available=accountPreview
+        ? Boolean(job.localExportName && await stat(join(localExportDirectory,job._id+'.mp4')).then(file=>file.isFile(),()=>false))
+        : Boolean(job.result);
+      return {id:String(job._id),createdAt:job.createdAt,bytes:job.bytes,localExportName:job.localExportName,
+        project:project?{id:String(project._id),name:project.name,deleted:project.deleted}:undefined,available};
+    })));
   });
-  routes.get('/jobs/:id/download',async(req,res)=>{
+  routes.get(['/jobs/:id/download','/jobs/:id/playback'],async(req,res)=>{
     const job=await Processing.findOne({_id:id(req.params.id),owner:owner(res),kind:'render',status:'completed'});
+    const playback=req.path.endsWith('/playback');
+    res.set('Cache-Control','private, no-store');
     if(accountPreview && job?.localExportName){
       const path=join(localExportDirectory,job._id+'.mp4');
       if(!await stat(path).then(info=>info.isFile(),()=>false)) return fail(404,'Saved export file is unavailable');
-      return res.download(path,job.localExportName);
+      return playback ? res.sendFile(path) : res.download(path,job.localExportName);
     }
     if(accountPreview) return fail(404,'Saved export file is unavailable');
     if(!job?.result) return fail(404,'Export is unavailable');
@@ -849,7 +866,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const {generationCredits,...account}=user;
     const [generation,storage,projects,jobs,subscriptions,payments]=await Promise.all([
       generationUsage(target,generationCredits),usage(target),
-      Project.find({owner:target,deleted:false}).select('name duration bytes updatedAt createdAt').sort({updatedAt:-1}).limit(25).lean(),
+      Project.find({owner:target,deleted:false}).select('name duration bytes updatedAt createdAt archivedAt').sort({updatedAt:-1}).limit(25).lean(),
       Processing.find({owner:target,kind:{$ne:'cleanup'}}).select('kind status progress error createdAt updatedAt project generationSeconds apiCalls')
         .sort({createdAt:-1}).limit(50).lean(),
       Subscription.find({owner:target}).select('plan status mode paidThrough cancelScheduled').sort({createdAt:-1}).limit(25).lean(),

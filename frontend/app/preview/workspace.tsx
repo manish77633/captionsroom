@@ -157,6 +157,8 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
       if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
       const fingerprint=await videoFingerprint(file);
       const key=scope ? scope+':'+fingerprint : fingerprint;
+      if(serverSnapshot.current?.mediaKey && serverSnapshot.current.mediaKey!==key)
+        throw new Error('Choose the original video to reopen this draft, or use Replace video to start a new project.');
       await saveCurrent.current?.();
       const editor=await restoreEditor(key,info.duration);
       const saved={file,key,...info};
@@ -169,9 +171,27 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
     } finally {opening.current=false;setLoading(false);}
   }
 
+  async function finishAccountProject(keep:boolean,editor:Editor){
+    if(!scope) return;
+    if(keep && selection?.key && !serverSnapshot.current?.mediaKey){
+      await saveAccountEditor(editor,selection.key,selection.media.duration);
+    }
+    await api('/projects/'+scope+(keep?'/archive':''),keep?'POST':'DELETE');
+  }
+
+  async function requireAnonymousPreview(){
+    const signedIn=await api('/account').then(()=>true,error=>{
+      if(error instanceof ApiError&&error.status===401) return false;
+      if(!hasSeenAccount()) return false;
+      throw new Error('Could not verify your account. Reopen your project from Studio and try again.');
+    });
+    if(signedIn) throw new Error('Open a project from Studio to save generations and MP4 exports to your account.');
+  }
+
   const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,source)=>{
     setRendering(true);
     try {
+      if(!scope) await requireAnonymousPreview();
       const configured=await fetch('/api/local-preview/health',{signal}).then(async response=>response.ok && (await response.json()).available===true,()=>false).catch(()=>false);
       signal.throwIfAborted();
       if(!configured) throw new Error('Start the local renderer with npm run preview:render, or sign in to export through the cloud worker.');
@@ -219,12 +239,7 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
         return result.captions;
       }
       // Standalone preview is unmetered by the account ledger. Signed-in projects must use the owner-scoped route.
-      const signedIn=await api('/account').then(()=>true,error=>{
-        if(error instanceof ApiError&&error.status===401) return false;
-        if(!hasSeenAccount()) return false;
-        throw new Error('Could not verify your account. Reopen your project from Studio to generate subtitles.');
-      });
-      if(signedIn) throw new Error('Open your project from Studio to generate subtitles and record usage on your account.');
+      await requireAnonymousPreview();
       const response=await fetch('/api/local-preview/transcribe?'+query,options);
       const result=await response.json().catch(()=>null);
       if(!response.ok || !Array.isArray(result?.captions)){
@@ -304,6 +319,7 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
         onTranscribe={localPreview?transcribeVideo:undefined} onAlign={localPreview?alignVideo:undefined}
         onCleanAudio={localPreview?enhanceAudio:undefined}
         onImportAudio={localPreview?importAudio:undefined} onChooseVideo={()=>fileInput.current?.click()}
+        onFinishProject={scope && (selection || snapshot?.mediaKey) ? finishAccountProject : undefined}
         onRemoveVideo={()=>void removeVideo(true)}
         onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}
         mediaBusy={mediaBusy} mediaProblem={problem}

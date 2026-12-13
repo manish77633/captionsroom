@@ -5,6 +5,7 @@ import {parseEnv} from 'node:util';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import {createApp,envSchema} from './app.js';
+import {billingEnv} from './billing.js';
 import {User, Session, Project, Processing} from '../../shared/db.js';
 
 const mockMode=process.env.CAPTIONROOM_ADAPTER_MODE==='mock';
@@ -23,7 +24,11 @@ if(Boolean(demoEmail)!==Boolean(demoPassword) || demoEmail===adminEmail)
   throw new Error('Configure both demo credentials with an email distinct from the administrator');
 if([adminPassword,demoPassword].some(password=>password && Buffer.byteLength(password)>72))
   throw new Error('Preview passwords must be at most 72 bytes');
+const testBilling = !mockMode && process.env.RAZORPAY_KEY_ID?.trim().startsWith('rzp_test_')
+  ? billingEnv.parse(process.env)
+  : {};
 const env=envSchema.parse({
+  ...testBilling,
   NODE_ENV:'development',
   MONGODB_URI:mockMode?mockMongo:process.env.MONGODB_URI,
   FRONTEND_URL:process.env.ACCOUNT_PREVIEW_FRONTEND_URL ?? 'http://localhost:3000',

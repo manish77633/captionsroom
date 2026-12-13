@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ImagePlus, Plus, X } from 'lucide-react';
+import { Download, ImagePlus, Play, Plus, X } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useRouter } from 'next/navigation';
 import { api, message, openAccountDownload } from '../api';
@@ -17,10 +17,11 @@ import { ProjectCard } from './project-card';
 import { useOnboardingVideos } from '../studio-ui/onboarding';
 import type { OnboardingVideo } from '../../../shared/onboarding';
 import { VideoPreview } from './video-preview';
+import { tabApiUrl } from '../tab-session';
 
-type Project = {id:string; name:string; thumbnail?:string; playback?:string; bytes?:number; width?:number; height?:number; duration?:number; status:string; updatedAt:string};
+type Project = {id:string; name:string; thumbnail?:string; playback?:string; bytes?:number; width?:number; height?:number; duration?:number; status:string; updatedAt:string;archivedAt?:string;localMedia?:boolean};
 type ActiveProject={id:string;name:string;uploaded:boolean;uploading:boolean};
-type Export = {id:string; createdAt:string; bytes:number;localExportName?:string};
+type Export = {id:string; createdAt:string; bytes?:number;localExportName?:string;available:boolean;project?:{id:string;name:string;deleted:boolean}};
 const videoTypes: Record<string,string> = {mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
 
 export default function Studio() {
@@ -61,13 +62,15 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
   const [sort, setSort] = useState('recent');
   const [page, setPage] = useState(1);
   const [history, setHistory] = useState(false);
+  const [drafts,setDrafts]=useState(false);
+  const [playing,setPlaying]=useState<{name:string;url:string}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sample, setSample] = useState<OnboardingVideo>();
   const onboarding=useOnboardingVideos('studio');
   const projects = useQuery({
-    queryKey:['projects',search,sort,page],
-    queryFn:() => api<{projects:Project[]; more:boolean; slotOccupied:boolean; activeProject?:ActiveProject|null}>('/projects?' + new URLSearchParams({search,sort,page:String(page)})),
+    queryKey:['projects',search,sort,page,drafts],
+    queryFn:() => api<{projects:Project[]; more:boolean; slotOccupied:boolean; activeProject?:ActiveProject|null}>('/projects?' + new URLSearchParams({search,sort,page:String(page),...(drafts?{drafts:'true'}:{})})),
     refetchInterval: data => data.state.data?.projects.some(project => project.status === 'Processing') ? 2500 : false,
   });
   const exports = useQuery({queryKey:['exports'],queryFn:() => api<Export[]>('/exports'),enabled:history});
@@ -124,7 +127,7 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
   }
   return <div className="desk-container">
     <header className="desk-section-head desk-project-header">
-      <div><h1>Your projects</h1><p>Welcome, {name}. {local ? 'Videos and caption edits stay in this browser.' : 'Open a video to edit captions and export.'}</p></div>
+      <div><h1>Your projects</h1><p>Welcome, {name}. {local ? 'Caption edits save to your account. Source videos stay in this browser.' : 'Open a video to edit captions and export.'}</p></div>
       {activeProject ? <Link className="desk-button desk-primary" href={'/editor/'+activeProject.id}>Open current project</Link>
         : <button className="desk-primary" type="button" disabled={!canCreate} onClick={() => void create('Untitled project')}><Plus size={18} /> New project</button>}
     </header>
@@ -140,16 +143,29 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
     {projects.isError && <p role="alert">Project actions are unavailable. <button type="button" onClick={()=>void projects.refetch()}>Retry loading projects</button></p>}
     {projects.data?.slotOccupied && <p>One active project per account. {canUploadToActive?'Uploads go into your current project.':'Open your current project to keep editing, or delete it from Recent Videos to start over.'}</p>}
     <section className="desk-recent">
-      <header className="desk-section-head"><h2>{history ? 'Export history' : 'Recent Videos'}</h2>
-        <button type="button" onClick={() => setHistory(!history)}>{history ? 'Back to projects' : 'Export history'}</button></header>
+      <header className="desk-section-head"><h2>{history?'Export history':drafts?'Saved drafts':'Recent Videos'}</h2>
+        <div className="desk-actions">
+          <button type="button" onClick={()=>{setDrafts(false);setHistory(false);setPage(1);}}>All projects</button>
+          <button type="button" onClick={()=>{setDrafts(true);setHistory(false);setPage(1);}}>Saved drafts</button>
+          <button type="button" onClick={()=>setHistory(true)}>Export history</button>
+        </div>
+      </header>
       {(error || (history ? exports.error || localExports.error : projects.error)) && <p role="alert">{error || message(history ? exports.error || localExports.error : projects.error)}</p>}
       {history ? <>
         <div className="desk-panel desk-plan">
           {exports.isPending ? <p role="status">Loading account exports…</p> : exports.data?.length ? exports.data.map(item => <div className="desk-section-head" key={item.id}>
-            <p>{item.localExportName && <>{item.localExportName} · </>}{new Date(item.createdAt).toLocaleString()} · {(item.bytes/1048576).toFixed(1)} MB</p>
-            <button type="button" disabled={busy} onClick={() => void action(() => openAccountDownload('/jobs/'+item.id+'/download'))}>
-              <Download size={16}/> Download MP4
-            </button>
+            <div><h3>{item.project&&!item.project.deleted?<Link href={'/editor/'+item.project.id}>{item.project.name}</Link>:item.project?.name??'Exported project'}</h3>
+              <p>{item.localExportName && <>{item.localExportName} · </>}{new Date(item.createdAt).toLocaleString()}
+                {typeof item.bytes==='number' && ' · '+(item.bytes/1048576).toFixed(1)+' MB'}</p></div>
+            {item.available?<div className="desk-actions">
+              <button type="button" disabled={busy} onClick={()=>void action(async()=>{
+                await api('/account');
+                setPlaying({name:item.localExportName??item.project?.name??'Exported MP4',url:await tabApiUrl('/jobs/'+item.id+'/playback')});
+              })}><Play size={16}/> Play MP4</button>
+              <button type="button" disabled={busy} onClick={() => void action(() => openAccountDownload('/jobs/'+item.id+'/download'))}>
+                <Download size={16}/> Download MP4
+              </button>
+            </div>:<p>File unavailable</p>}
           </div>) : exports.isSuccess && <p>No account exports yet.</p>}
         </div>
         {local && <>
@@ -180,7 +196,7 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
           </select>
         </div>
         {projects.isPending && <p role="status">Loading projects…</p>}
-        {projects.isSuccess && !projects.data.projects.length && <p>{search ? 'No projects match your search.' : 'Your account has no videos yet.'}</p>}
+        {projects.isSuccess && !projects.data.projects.length && <p>{search?'No projects match your search.':drafts?'No saved drafts yet.':'Your account has no videos yet.'}</p>}
         <div className="desk-video-grid">{projects.data?.projects.map(project=><ProjectCard key={project.id} project={project} local={local} busy={busy}
           onRename={()=>{
             const title=window.prompt('Project name',project.name)?.trim();
@@ -199,6 +215,13 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
         </div>}
       </>}
     </section>
+    <Dialog.Root open={Boolean(playing)} onOpenChange={open=>{if(!open)setPlaying(undefined);}}><Dialog.Portal>
+      <Dialog.Overlay className="overlay"/><Dialog.Content className="panel modal desk-sample-modal">
+        <div className="heading-row"><Dialog.Title>{playing?.name}</Dialog.Title><Dialog.Close asChild><button type="button" aria-label="Close video"><X size={17}/></button></Dialog.Close></div>
+        <Dialog.Description>Exported video</Dialog.Description>
+        {playing&&<video src={playing.url} controls playsInline autoPlay aria-label={playing.name}/>}
+      </Dialog.Content>
+    </Dialog.Portal></Dialog.Root>
     {!history && Boolean(localExports.data?.length) && <section className="desk-library">
       <h2>Recent exports</h2><div className="desk-video-grid">{localExports.data?.slice(0,3).map(item=><LocalVideo key={item.id} item={item}/>)}</div>
     </section>}

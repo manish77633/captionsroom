@@ -8,7 +8,7 @@ import { VideoPreview } from './video-preview';
 
 type Project = {
   id:string; name:string; updatedAt:string; status:string; thumbnail?:string;
-  playback?:string; duration?:number; width?:number; height?:number; bytes?:number;
+  playback?:string; duration?:number; width?:number; height?:number; bytes?:number;archivedAt?:string;localMedia?:boolean;
 };
 
 function sizeLabel(bytes:number) {
@@ -45,7 +45,8 @@ export function ProjectCard({project,local,busy,onRename,onDelete}: {
     <div className="desk-video-info">
       <div><h3><Link href={'/editor/'+project.id}>{project.name}</Link></h3>
         <p>Edited {when}{bytes ? ' · '+sizeLabel(bytes):''}{width && height ? ' · '+width+' × '+height:''}</p>
-        {!src && !project.thumbnail && <p>{project.status}</p>}
+        {project.archivedAt&&<p>Saved draft</p>}
+        {!src && !project.thumbnail && <p>{project.localMedia?'Original video needed on this device':project.status}</p>}
       </div>
       <details className="desk-video-options" ref={menu} onKeyDown={event=>{
         if(event.key==='Escape' && menu.current?.open){menu.current.open=false;menu.current.querySelector('summary')?.focus();}

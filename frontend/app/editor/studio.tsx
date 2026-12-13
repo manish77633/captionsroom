@@ -179,12 +179,13 @@ function readLocalPresets():PersonalPreset[]{
     });
   }catch{return [];}
 }
-export function StudioPreview({media,onExport,onTranscribe,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
+export function StudioPreview({media,onExport,onTranscribe,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onAlign?:PreviewAligner;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
   onChooseVideo?:()=>void;
+  onFinishProject?:(keep:boolean,editor:Editor)=>Promise<void>;
   onRemoveVideo?:()=>void;
   onLoadDemo?:()=>void;
   mediaBusy?:boolean;
@@ -197,17 +198,18 @@ export function StudioPreview({media,onExport,onTranscribe,onAlign,onCleanAudio,
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={project} reload={async()=>project}
     preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onAlign={onAlign}
-    onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onRemoveVideo={onRemoveVideo}
+    onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
     loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef}/>;
 }
 
-function Workspace({project,reload,preview,previewExporter,previewTranscriber,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
+function Workspace({project,reload,preview,previewExporter,previewTranscriber,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   onAlign?:PreviewAligner;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
   onChooseVideo?:()=>void;
+  onFinishProject?:(keep:boolean,editor:Editor)=>Promise<void>;
   onRemoveVideo?:()=>void;
   onLoadDemo?:()=>void;
   mediaBusy?:boolean;
@@ -259,12 +261,13 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [playbackRate,setPlaybackRate]=useState(1);
   const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
   const [zoom,setZoom]=useState(1), [clipDraft,setClipDraft]=useState<Caption>();
-  const [captionsWidth,setCaptionsWidth]=useState(430);
-  const [inspectorWidth,setInspectorWidth]=useState(300);
+  const [captionsWidth,setCaptionsWidth]=useState<number>();
+  const [inspectorWidth,setInspectorWidth]=useState<number>();
   const [editorWidth,setEditorWidth]=useState(1200);
   const maxInspectorWidth=Math.max(190,editorWidth-450);
-  const effectiveInspectorWidth=Math.min(inspectorWidth,maxInspectorWidth);
+  const effectiveInspectorWidth=Math.min(inspectorWidth??Math.round(editorWidth*.23),maxInspectorWidth);
   const maxCaptionsWidth=Math.max(260,editorWidth-effectiveInspectorWidth-190);
+  const effectiveCaptionsWidth=Math.min(captionsWidth??Math.round(editorWidth*.52),maxCaptionsWidth);
   const [captionHeight,setCaptionHeight]=useState<number>();
   const [expandedHeight,setExpandedHeight]=useState<number>();
   const [expandedCaptionsWidth,setExpandedCaptionsWidth]=useState<number>();
@@ -309,7 +312,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'>('style');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'>('templates');
   const {usage,refresh:refreshUsage}=useGeminiUsage(Boolean(previewTranscriber));
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -512,10 +515,17 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   function finishProject(keep:boolean){
     void action(async()=>{
       if(keep) await persist();
-      await api(path+(keep?'/archive':''),keep?'POST':'DELETE');
+      if(onFinishProject) await onFinishProject(keep,store.getState().editor);
+      else await api(path+(keep?'/archive':''),keep?'POST':'DELETE');
       await queryClient.invalidateQueries({queryKey:['projects']});
       router.push('/studio');
     },false);
+  }
+  function replaceVideo(){
+    showEditorDialog({
+      title:'Replace video',description:'Save this project as a draft in Studio, or permanently discard it before choosing another video.',
+      submit:'Save draft and continue',confirm:()=>finishProject(true),discard:()=>finishProject(false),
+    });
   }
   useEffect(()=>()=>cleanController.current?.abort(),[]);
   useEffect(()=>{
@@ -1003,7 +1013,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   return <main className="studio">
     <header className="nav appnav"><div className="row"><Brand/><Link href={preview?'/':'/studio'} className="quiet">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
       <div className="row"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
-        {(!preview || onSave) && <button type="button" disabled={busy || mediaBusy || !duration} onClick={()=>void action(persist,false)}><Save size={16}/> {preview?'Save draft':'Save'}</button>}
+        {(!preview || onSave) && <button type="button" disabled={busy || mediaBusy || !duration}
+          onClick={()=>preview && onFinishProject ? finishProject(true) : void action(persist,false)}><Save size={16}/> {preview?'Save draft':'Save'}</button>}
         <button aria-label="Undo" onClick={()=>restoreHistory('undo')} disabled={!past.length || mediaProcessing}><Undo2 size={17}/></button>
         <button aria-label="Redo" onClick={()=>restoreHistory('redo')} disabled={!future.length || mediaProcessing}><Redo2 size={17}/></button>
         {account.data && <AccountMenu account={account.data} onLogout={()=>void logout()} signingOut={signingOut}/>}
@@ -1012,7 +1023,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     </header>
     {mediaProblem && <p className="error studio-alert" role="alert">{mediaProblem}</p>}
     {!exportOpen && problem && <p role="alert" className="error studio-alert">{problem}<button aria-label="Dismiss error" onClick={()=>setProblem('')}><X size={16}/></button></p>}
-    <div className="editgrid" data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':captionsWidth+'px',
+    <div className="editgrid" data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':effectiveCaptionsWidth+'px',
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
       '--expanded-height':expandedHeight===undefined?undefined:expandedHeight+'px',
       '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:expandedCaptionsWidth+'px'} as CSSProperties}>
@@ -1211,15 +1222,13 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
         </div>
       </div>
       <PaneDivider label="Resize editing rail" axis="x"
-        value={Math.min(timelineExpanded?measuredCaptionsWidth:captionsWidth,maxCaptionsWidth)} min={260} max={maxCaptionsWidth}
+        value={timelineExpanded?Math.min(measuredCaptionsWidth,maxCaptionsWidth):effectiveCaptionsWidth} min={260} max={maxCaptionsWidth}
         onResize={timelineExpanded?setExpandedCaptionsWidth:setCaptionsWidth}/>
       <section className="panel monitor" ref={monitor} data-theater={theater || undefined}>
         {project.video && <div className="preview-toolbar" role="group" aria-label="Preview options">
-          {onChooseVideo && <button type="button" aria-label="Replace video" title="Replace video" disabled={mediaBusy || busy || mediaProcessing} onClick={onChooseVideo}><RefreshCw size={16}/></button>}
-          {!preview && <button type="button" aria-label="Replace video" title="Replace video" disabled={busy || mediaProcessing || activeJobs.length>0} onClick={()=>showEditorDialog({
-            title:'Replace video',description:'Save this project to export it later, or permanently discard it. Then choose another video in Studio.',
-            submit:'Save and continue',confirm:()=>finishProject(true),discard:()=>finishProject(false),
-          })}><RefreshCw size={16}/></button>}
+          {(onChooseVideo || !preview) && <button type="button" aria-label="Replace video" title="Replace video"
+            disabled={mediaBusy || busy || mediaProcessing || activeJobs.length>0}
+            onClick={onFinishProject || !preview ? replaceVideo : onChooseVideo}><RefreshCw size={16}/></button>}
           <SafeViewControl profile={safeProfile} active={safeVisible} opacity={guideOpacity}
             onToggle={()=>setSafeVisible(!safeVisible)} onSelect={setSafeProfile} onOpacity={setGuideOpacity}/>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
@@ -1293,6 +1302,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           </form>}
         </div> : onChooseVideo ? <div className="empty"><Film/><h2>Add a video</h2>
           <button className="accent" disabled={mediaBusy} onClick={onChooseVideo}><Upload size={16}/> Choose video</button>
+          {onFinishProject && <button type="button" disabled={mediaBusy || busy} onClick={replaceVideo}>Replace video</button>}
           {onLoadDemo && <button type="button" disabled={mediaBusy} onClick={onLoadDemo}>Load demo</button>}
         </div> : project.uploaded ? <div className="empty"><Film/><h2>Preparing your video</h2>
           {!activeJobs.length && <button disabled={busy} onClick={()=>void action(()=>api(path+'/upload/complete','POST'))}>Retry preparation</button>}

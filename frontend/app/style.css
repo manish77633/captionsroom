@@ -809,7 +809,7 @@ label.button:focus-within {
     min-height: 0;
     min-width: 0;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) 12px minmax(0, 1.2fr);
+    grid-template-rows: minmax(0, 64fr) 12px minmax(0, 36fr);
   }
 
   .editgrid[data-caption-resized] .editing-rail {

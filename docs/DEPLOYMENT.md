@@ -69,6 +69,8 @@ Google and email sign-in land on /studio. Set the Google OAuth client ID and sec
 
 Start Razorpay in Test mode. Configure RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and a separate RAZORPAY_WEBHOOK_SECRET in the backend environment. Create monthly plans with interval 1, currency INR, and the following total monthly charges. Enter their provider IDs in the matching environment variables.
 
+Use the ignored `backend/.env` file for local development and `npm run preview:accounts`. The account preview reads only Test-mode Razorpay credentials and the mock runner keeps billing disabled. Use the ignored root `.env` file for Docker Compose. Restart the API after updating its configuration.
+
 | Plan | Monthly amount | Backend variable |
 | --- | ---: | --- |
 | Web Creator | ₹499 | RAZORPAY_WEB_CREATOR_PLAN_ID |

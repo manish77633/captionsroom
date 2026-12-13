@@ -38,7 +38,7 @@ test('the public editor edits, styles, saves and exports sample captions',async(
   await page.locator('.frame video').evaluate((video:HTMLVideoElement)=>{video.currentTime=0;});
   const firstCaption=page.getByRole('textbox',{name:'Caption text'}).first();
   await firstCaption.fill('Take the winding road.');
-  await expect(page.locator('.video-caption')).toContainText('Take the winding road.',{useInnerText:true});
+  await expect(page.locator('.frame .video-caption')).toContainText('Take the winding road.',{useInnerText:true});
   await page.getByRole('button',{name:/^templates$/i}).click();
   await page.getByRole('button',{name:'Classic',exact:true}).click();
   await page.getByRole('button',{name:'Export',exact:true}).click();
@@ -57,7 +57,8 @@ test('a real video opens in the local editor and accepts manual captions',async(
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await page.getByRole('button',{name:'Add',exact:true}).click();
   await page.getByRole('textbox',{name:'Caption text'}).fill('Caption from an uploaded clip');
-  await expect(page.locator('.video-caption')).toContainText('Caption from an uploaded clip');
+  await expect(page.locator('.frame .video-caption')).toContainText('Caption from an uploaded clip',{useInnerText:true});
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByRole('combobox',{name:/^Font family/}).selectOption('Poppins');
   const originalSource=await page.locator('.frame video').getAttribute('src');
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
@@ -67,6 +68,7 @@ test('a real video opens in the local editor and accepts manual captions',async(
   await page.reload();
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Caption from an uploaded clip');
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   await expect(page.getByRole('combobox',{name:/^Font family/})).toHaveValue('Poppins');
   await page.locator('.preview-toolbar').getByRole('button',{name:'Remove video',exact:true}).click();
   await page.reload();
@@ -83,6 +85,7 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await page.getByRole('button',{name:'Add',exact:true}).click();
   await page.getByRole('textbox',{name:'Caption text'}).fill('Captionroom audio test');
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByLabel('Find a font').fill('poppins');
   await page.getByRole('combobox',{name:/^Font family/}).selectOption('Poppins');
   await page.getByRole('combobox',{name:/^Font face/}).selectOption('600');
@@ -94,10 +97,10 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   await xPosition.fill('45');
   await xPosition.press('Enter');
   await expect(xPosition).toHaveValue('45');
-  await expect(page.locator('.video-caption')).toHaveCSS('font-weight','600');
+  await expect(page.locator('.frame .video-caption')).toHaveCSS('font-weight','600');
   await page.getByRole('switch',{name:'Glow',exact:true}).check();
   await page.getByRole('switch',{name:'3D depth',exact:true}).check();
-  await expect(page.locator('.video-caption')).not.toHaveCSS('text-shadow','none');
+  await expect(page.locator('.frame .video-caption')).not.toHaveCSS('text-shadow','none');
   const source=await page.locator('.frame video').getAttribute('src');
   const {stdout:wav}=await promisify(execFile)(ffmpeg!,['-v','error','-f','lavfi','-i','sine=frequency=640:duration=2','-f','wav','pipe:1'],{encoding:'buffer'});
   await page.getByLabel('Choose audio track').setInputFiles({name:'replacement.wav',mimeType:'audio/wav',buffer:wav});

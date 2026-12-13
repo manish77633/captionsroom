@@ -15,7 +15,7 @@ type Job={_id:string;kind:string;status:string;progress:number;error?:string;cre
 type Subscription={_id:string;owner?:{email:string};plan:string;status:string;mode:string;paidThrough?:string;cancelScheduled?:boolean};
 type Payment={_id:string;owner?:{email:string};plan:string;mode:string;amount:number;currency:string;paidAt:string};
 type UserDetail={user:Account;generation:Generation;storage:{bytes:number;sourceBytes:number;previewBytes:number;exportBytes:number;pendingBytes:number;activeJobs:number};
-  projects:{_id:string;name:string;updatedAt:string;bytes?:number;duration?:number}[]; jobs:Job[];subscriptions:Subscription[];payments:Payment[]};
+  projects:{_id:string;name:string;updatedAt:string;bytes?:number;duration?:number;archivedAt?:string}[]; jobs:Job[];subscriptions:Subscription[];payments:Payment[]};
 export type Report={users:number;activeUsers:number;projects:number;videos:number;worker:number|null;matchingUsers:number;list:UserRow[];recentJobs:Job[];
   generation:{completed:number;failed:number;seconds:number};signups:number;paidAccounts:number;exports:number;accountPreview:boolean;
   sourceBytes:number;previewBytes:number;exportBytes:number;pendingBytes:number;storage:number;
@@ -169,7 +169,7 @@ function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) 
           </>}
         </div>
       </section>
-      <section className="owner-panel"><h2>Recent projects</h2><Table columns={['Project','Duration','Size','Updated']} rows={detail.projects.map(row=>({id:row._id,cells:[row.name,row.duration?minutes(row.duration):'—',size(row.bytes??0),date(row.updatedAt)]}))}/></section>
+      <section className="owner-panel"><h2>Recent projects</h2><Table columns={['Project','Status','Duration','Size','Updated']} rows={detail.projects.map(row=>({id:row._id,cells:[row.name,row.archivedAt?'Saved draft':'Active',row.duration?minutes(row.duration):'—',size(row.bytes??0),date(row.updatedAt)]}))}/></section>
       <section className="owner-panel"><h2>Processing timeline</h2><JobTable jobs={detail.jobs}/></section>
       <BillingTables subscriptions={detail.subscriptions} payments={detail.payments}/>
     </>}

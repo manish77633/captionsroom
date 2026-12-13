@@ -1,5 +1,19 @@
 # Progress
 
+## Account library and export playback (2026-12-13)
+
+- Studio exposes all projects, saved drafts, and export history. Save draft archives the project and frees the active slot. Account export history includes the originating project and uses authenticated playback for available MP4s. Admin user details label saved drafts and retain separate generation and export activity.
+- Verified the admin account has five generation records, three titled export records with missing MP4 files, and zero archived drafts. The local preview and normal backend use separate databases. Existing Google account records are owner-scoped. The missing files cannot be recovered from MongoDB metadata.
+- TypeScript, ESLint, and 105 Vitest tests passed, with two skipped. The running account API returned the expected draft and export counts and HTTP 404 for a missing MP4.
+- Edge with intercepted account responses verified the saved drafts filter, the missing-file label and playback in the export dialog using a real sample MP4.
+
+## Default editor layout and database headroom (2026-12-13)
+
+- At 1916 px, Edge measured the editing rail, video preview and inspector at 990, 455 and 438 px. Templates opens by default, and pointer and keyboard resizing work. The local Save draft and Replace video flow passed the intercepted browser check after the GitHub update.
+- The MongoDB cluster reported 10.6 MB of documents and indexes across application databases. Draft document measurements and projected capacity are in DATABASE.md.
+- TypeScript and ESLint passed. Vitest reported 105 passed and two skipped.
+- The editor browser checks passed for the layout, draft prompt, uploaded-video editing, template search and Ribbon Trace export. The Afterlight ASS check still lacks the expected alpha tween. The real MP4 browser test was skipped because FFmpeg and FFprobe test paths were unset.
+
 ## Liquid Glass preset (2026-12-11)
 
 - Added a rounded frosted pill with bundled Figtree Medium and a cumulative timed word light-up. Long cues split into single-row displays of up to six words without changing saved captions or subtitle text exports. Box, typography, word timing and placement settings are editable.
@@ -25,6 +39,17 @@
 
 - Added the preset to the editor's Templates panel. It uses Instrument Serif Italic, width-relative sizing, and word-timed entrances in place. The fade follows the last word where the cue has room, and starts earlier for short cues. MP4 scales the entering word vertically to preserve horizontal spacing.
 - Playwright confirmed the preset can be applied. All 105 Vitest tests passed with the bundled FFmpeg and FFprobe, including frame checks for the preset's reveal and exit.
+## Account activity and local draft replacement (2026-12-13)
+
+- The admin console links to the signed-in account's generation and MP4 history. Account activity checks whether each local MP4 still exists on the backend host. The existing admin account returned five completed generations and three completed MP4 records, with all three files missing from this host. Signed-in users are directed to Studio for account-tracked MP4 exports.
+- Local project replacement offers Save draft and continue, Discard project, and Cancel. Saving preserves the caption snapshot in Studio and releases the active slot. A different browser can reattach the original video or use Replace video to open a new slot.
+- TypeScript and all 20 backend API tests passed. Edge with intercepted project responses verified opening and cancelling the replacement dialog, the archive request, and the redirect to Studio. Live cross-device generation and rendering were not repeated.
+
+## Razorpay Test configuration (2026-12-12)
+
+- The Test API credentials found in the ignored renderer environment authenticated against Razorpay's plans endpoint (HTTP 200). The account returned zero plans, and the existing configured plan references returned HTTP 404. The verified pair is now in the ignored backend and Compose environments.
+- The local account preview accepts Test billing configuration, with billing disabled in mock mode. Checkout is pending a Test plan ID for each enabled tier, a matching webhook secret, and a reachable HTTPS webhook. Hosted checkout, test payment capture, and entitlement activation remain unverified.
+- TypeScript checks and all 20 backend API tests passed, including the signed billing webhook test.
 
 ## Save, replace and export projects (2026-12-09)
 

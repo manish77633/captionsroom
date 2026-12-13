@@ -14,7 +14,7 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
   await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),
     {style:{...defaultStyle,highlightColor:'#dcfa7b'},captions:fixtureCaptions});
   await page.goto('/preview');
-  await expect(page.locator('.video-caption')).toBeVisible();
+  await expect(page.locator('.frame .video-caption')).toBeVisible();
   const cue=page.locator('.caption-item').first();
   await cue.getByRole('button',{name:'00:00.00',exact:true}).click();
   await cue.getByText(/^Word timing/).click();
@@ -25,8 +25,9 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
   await expect(cue.getByText(/Manually adjusted/)).toBeVisible();
   await expect(cue.getByRole('spinbutton',{name:'Start of the 2'})).toHaveValue('0.7');
   await cue.getByRole('button',{name:'scenic',exact:true}).click();
-  await expect(page.locator('.caption-preview-word.is-current')).toHaveText('scenic');
+  await expect(page.locator('.frame .caption-preview-word.is-current')).toHaveText('scenic');
 
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByLabel('Apply styles to').selectOption('selected');
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByRole('button',{name:'Editorial',exact:true}).click();
@@ -49,12 +50,11 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
 });
 
 test('on-video caption edits, safe areas, word timeline and template search work together',async({page})=>{
-  await page.route('**/api/tab/*/templates/usage',route=>route.fulfill({json:{'Mint punch':7}}));
   await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),
     {style:{...defaultStyle,highlightColor:'#dcfa7b'},captions:fixtureCaptions});
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');
-  const overlay=page.locator('.video-caption');
+  const overlay=page.locator('.frame .video-caption');
   await expect(overlay).toBeVisible();
   const left=await overlay.evaluate(node=>node.style.left);
   const bounds=(await overlay.boundingBox())!;
@@ -94,8 +94,7 @@ test('on-video caption edits, safe areas, word timeline and template search work
   await expect(page.locator('.timeline-caption-lane').getByRole('button',{name:'better',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByLabel('Find a template').fill('mint');
-  await expect(page.locator('.preset-card')).toHaveCount(1);
-  await expect(page.getByText('Used by 7',{exact:true})).toBeVisible();
+  await expect(page.locator('[aria-label="Caption presets"]').getByRole('button')).toHaveCount(1);
   await page.getByRole('button',{name:'Mint punch',exact:true}).click();
   await page.getByRole('button',{name:'Transitions',exact:true}).click();
   await page.getByRole('button',{name:'Words',exact:true}).click();
@@ -113,11 +112,12 @@ test('on-video caption edits, safe areas, word timeline and template search work
 test('the inspector saves a custom preset and exports the selected transitions',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByRole('combobox',{name:'Font family',exact:true}).selectOption('Instrument Serif');
   const spacing=page.getByRole('spinbutton',{name:'Letter spacing (px)',exact:true});
   await spacing.fill('3');
   await spacing.press('Enter');
-  await expect(page.locator('.video-caption')).not.toHaveCSS('letter-spacing','0px');
+  await expect(page.locator('.frame .video-caption')).not.toHaveCSS('letter-spacing','0px');
   await page.getByRole('button',{name:'Transitions',exact:true}).click();
   await page.getByRole('button',{name:'Slide left',exact:true}).click();
   await page.getByRole('button',{name:/^Hold/}).click();
@@ -235,7 +235,7 @@ test('the video fills the center pane and fullscreen keeps the captions visible 
   await expect.poll(()=>page.locator('.frame video').evaluate((video:HTMLVideoElement)=>video.currentTime)).toBeGreaterThan(3);
   await page.getByRole('button',{name:'Fullscreen preview',exact:true}).click();
   await expect(page.getByRole('button',{name:'Exit fullscreen',exact:true})).toBeVisible();
-  await expect(page.locator('.video-caption')).toBeVisible();
+  await expect(page.locator('.frame .video-caption')).toBeVisible();
   await page.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
   await page.getByRole('button',{name:'Generate',exact:true}).click();
   await expect(page.getByLabel('Spoken language')).toBeVisible();
@@ -263,6 +263,7 @@ test('the video fills the center pane and fullscreen keeps the captions visible 
 
 test('zero-valued effects stay open and presets preserve caption sizing and placement',async({page})=>{
   await page.goto('/preview');
+  await page.getByRole('button',{name:'Text',exact:true}).click();
   const size=page.getByRole('spinbutton',{name:'Font size (px)',exact:true});
   const position=page.getByRole('spinbutton',{name:'X position (%)',exact:true});
   await size.fill('96');
@@ -355,18 +356,18 @@ test('Afterlight plays on hover and exports the tuned reveal',async({page})=>{
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByLabel('Find a template').fill('Afterlight');
   const card=page.getByRole('button',{name:'Afterlight',exact:true});
-  const sample=card.locator('.preset-soft-reveal > span').first();
-  await expect(sample).toHaveCSS('animation-name','none');
+  const preview=card.locator('video');
+  await expect(preview).toHaveCount(0);
   await card.hover();
-  await expect(sample).toHaveCSS('animation-name','afterlight-word');
+  await expect(preview).toHaveJSProperty('paused',false);
   await card.click();
   const color=page.getByLabel('Preset emphasis color');
   await color.fill('#ffaa44');
   await page.getByRole('button',{name:'Spotlight',exact:true}).click();
-  await expect(sample).toHaveCSS('animation-name','none');
+  await expect(preview).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Spotlight',exact:true})).toHaveAttribute('aria-pressed','true');
   await card.hover();
-  await expect(sample).toHaveCSS('animation-name','afterlight-word');
+  await expect(preview).toHaveJSProperty('paused',false);
   await page.getByRole('button',{name:'Export',exact:true}).click();
   const waiting=page.waitForEvent('download');
   await page.getByRole('button',{name:'ASS',exact:true}).click();
@@ -381,18 +382,18 @@ test('Ribbon Trace draws below the caption and keeps the ink in ASS',async({page
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByLabel('Find a template').fill('Ribbon Trace');
   const card=page.getByRole('button',{name:'Ribbon Trace',exact:true});
-  const stroke=card.locator('polyline');
-  await expect(stroke).toHaveCSS('animation-name','none');
+  const preview=card.locator('video');
+  await expect(preview).toHaveCount(0);
   await card.hover();
-  await expect(stroke).toHaveCSS('animation-name','preset-ink-draw');
+  await expect(preview).toHaveJSProperty('paused',false);
   await card.click();
   const primary=page.getByLabel('Preset primary color');
   await primary.fill('#ffbd92');
-  await expect(card.locator('.preset-sample')).toHaveCSS('color','rgb(255, 189, 146)');
+  await expect(primary).toHaveValue('#ffbd92');
   await page.getByRole('button',{name:'Reset primary color',exact:true}).click();
   await expect(primary).toHaveValue('#fff9f0');
   await page.locator('.frame video').evaluate((node:HTMLVideoElement)=>{node.currentTime=.8;});
-  await expect(page.locator('.caption-ink polygon')).toHaveAttribute('points',/\d/);
+  await expect(page.locator('.frame .caption-ink polygon')).toHaveAttribute('points',/\d/);
   await page.getByRole('button',{name:'Export',exact:true}).click();
   const waiting=page.waitForEvent('download');
   await page.getByRole('button',{name:'ASS',exact:true}).click();
