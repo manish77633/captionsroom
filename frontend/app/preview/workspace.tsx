@@ -11,6 +11,7 @@ import { loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalProjectEdit
 import {tabApiUrl} from '../tab-session';
 import { demoMedia } from './demo';
 import { readVideoMetadata } from './video-metadata';
+import {clipDurationError,type MediaLimits} from '../../../shared/export-policy';
 
 const sampleSource=demoMedia.video;
 const localPreview=process.env.NODE_ENV==='development';
@@ -71,7 +72,7 @@ function requestExport(url:string,data:FormData,report:(progress:PreviewExportPr
 }
 
 type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
-export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:AccountSnapshot}){
+export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits}){
   const client=useQueryClient();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
   const [showSample,setShowSample]=useState(!scope);
@@ -154,7 +155,8 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
     const url=URL.createObjectURL(file);
     try {
       const info=await readVideoMetadata(url);
-      if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
+      const durationError=clipDurationError(info.duration,mediaLimits?.clipSeconds??900);
+      if(durationError) throw new Error(durationError);
       const fingerprint=await videoFingerprint(file);
       const key=scope ? scope+':'+fingerprint : fingerprint;
       if(serverSnapshot.current?.mediaKey && serverSnapshot.current.mediaKey!==key)
@@ -188,7 +190,7 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
     if(signedIn) throw new Error('Open a project from Studio to save generations and MP4 exports to your account.');
   }
 
-  const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,source)=>{
+  const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,replacementAudio)=>{
     setRendering(true);
     try {
       if(!scope) await requireAnonymousPreview();
@@ -196,9 +198,10 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
       signal.throwIfAborted();
       if(!configured) throw new Error('Start the local renderer with npm run preview:render, or sign in to export through the cloud worker.');
       const selectedFile=selection?.media.id===media.id?selection.file:undefined;
-      const file=source ?? selectedFile ?? await readSampleVideo(signal);
+      const file=selectedFile ?? await readSampleVideo(signal);
       const data=new FormData();
       data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
+      if(replacementAudio && !settings.omitAudio && !editor.video?.muted) data.set('audio',replacementAudio);
       data.set('settings',JSON.stringify({editor,...settings}));
       const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
       let target='/api/local-preview/render';
@@ -315,7 +318,7 @@ export function PreviewWorkspace({scope,snapshot}: {scope?:string;snapshot?:Acco
     {!restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
-      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
+      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
         onTranscribe={localPreview?transcribeVideo:undefined} onAlign={localPreview?alignVideo:undefined}
         onCleanAudio={localPreview?enhanceAudio:undefined}
         onImportAudio={localPreview?importAudio:undefined} onChooseVideo={()=>fileInput.current?.click()}

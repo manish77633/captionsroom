@@ -9,7 +9,7 @@ import {useState} from 'react';
 import {api,message,openAccountDownload} from '../api';
 import './history.css';
 
-type Row={id:string;createdAt:string;status:string;progress?:number;error?:string;downloadable?:boolean;
+type Row={id:string;createdAt:string;status:string;progress?:number;error?:string;downloadable?:boolean;bytes?:number;
   project?:{id:string;name:string;deleted?:boolean};quota?:{seconds:number;state:'used'|'reserved'|'released'}};
 
 export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
@@ -30,12 +30,12 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
       <h2>Activity history</h2>
       <div className="history-controls">
         <div className="history-choice" role="group" aria-label="Activity type">
-          <button type="button" aria-pressed={kind==='transcription'} onClick={()=>{setKind('transcription');setPage(1);}}>Generations</button>
+          <button type="button" aria-pressed={kind==='transcription'} onClick={()=>{setKind('transcription');if(status==='deleted')setStatus('');setPage(1);}}>Generations</button>
           <button type="button" aria-pressed={kind==='render'} onClick={()=>{setKind('render');setPage(1);}}>MP4 exports</button>
         </div>
         <label>Status <select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}>
           <option value="">All statuses</option>
-          {['queued','running','retrying','completed','failed','cancelling','cancelled'].map(value=><option key={value} value={value}>{value}</option>)}
+          {(kind==='render'?['queued','running','retrying','completed','failed','cancelling','cancelled','deleted']:['queued','running','retrying','completed','failed','cancelling','cancelled']).map(value=><option key={value} value={value}>{value}</option>)}
         </select></label>
       </div>
     </div>
@@ -46,7 +46,7 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
       :!query.data.rows.length?<p>{status?'No activity matches this status.':kind==='transcription'?'No subtitle generations yet.':'No account MP4 exports yet.'}</p>
       :<div className="history-scroll"><table>
         <thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Submitted</th>
-          {kind==='transcription'&&<th scope="col">Generation minutes</th>}{canDownload&&<th scope="col">Download</th>}</tr></thead>
+          <th scope="col">{kind==='transcription'?'Generation minutes':'Storage used'}</th>{canDownload&&<th scope="col">Download</th>}</tr></thead>
         <tbody>{query.data.rows.map(row=><tr key={row.id}>
           <td>{row.project?(projectLinks&&!row.project.deleted?<Link href={'/editor/'+row.project.id}>{row.project.name}</Link>:row.project.name):'Project unavailable'}
             {row.project?.deleted&&<small>Deleted project</small>}</td>
@@ -54,6 +54,7 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
             {row.error&&<small>{row.error}</small>}</td>
           <td>{new Date(row.createdAt).toLocaleString()}</td>
           {kind==='transcription'&&<td>{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
+          {kind==='render'&&<td>{typeof row.bytes==='number'?(row.bytes/1048576).toFixed(2)+' MB':'—'}</td>}
           {canDownload&&<td>{row.downloadable?<button type="button" onClick={()=>{
             setDownloadError('');void openAccountDownload('/jobs/'+row.id+'/download').catch(error=>setDownloadError(message(error)));
           }}>Download MP4</button>:row.status==='completed'?'File unavailable':null}</td>}

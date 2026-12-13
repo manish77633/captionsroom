@@ -35,20 +35,22 @@ import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from 
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
 import { VideoInspector, videoClipStyle } from './video-inspector';
 import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
+import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
+import {readVideoMetadata} from '../preview/video-metadata';
 
-type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;transcript?:{timing:string};accountPreview?:boolean;previewOwner?:string;localMediaKey?:string};
+type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;transcript?:{timing:string};accountPreview?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 type ClipGesture={caption:Caption; initialX:number; pixelsPerSecond:number; mode:'move'|'start'|'end'; moved:boolean};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
-export type PreviewExportSettings={resolution:'original'|'720'|'1080';quality:'standard'|'high'|'maximum';omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
+export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number};
-export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,source?:Blob)=>Promise<void>;
+export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File)=>Promise<void>;
 export type PreviewTranscriber=(preferences:{spoken:string;script:string;target?:string},signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAligner=(editor:Editor,spoken:string,signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAudioCleaner=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewAudioImporter=(file:File,signal:AbortSignal)=>Promise<Blob>;
 type PreviewWaveform=(signal:AbortSignal,source?:Blob)=>Promise<number[]>;
-type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:string;blob:Blob;name:string};useCleanAudio:boolean};
+type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:string;blob:Blob;file:File};useCleanAudio:boolean};
 
 function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:{
   video:RefObject<HTMLVideoElement|null>;playing:boolean;pausedTime:number;captions:Caption[];
@@ -179,8 +181,9 @@ function readLocalPresets():PersonalPreset[]{
     });
   }catch{return [];}
 }
-export function StudioPreview({media,onExport,onTranscribe,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
+export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
+  mediaLimits?:MediaLimits;
   onAlign?:PreviewAligner;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
@@ -196,7 +199,7 @@ export function StudioPreview({media,onExport,onTranscribe,onAlign,onCleanAudio,
 }){
   const project:Project=media ? {...media,revision:0,uploaded:true,editor:initialEditor ?? {style:defaultStyle,captions:[]}} :
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
-  return <Workspace key={project.id} project={project} reload={async()=>project}
+  return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
     preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onAlign={onAlign}
     onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
@@ -305,7 +308,17 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
   const showHindiScript=target==='Hindi' || (!target && ['auto','Hindi','mixed Hindi-English'].includes(spoken));
-  const [resolution,setResolution]=useState<PreviewExportSettings['resolution']>('original'),[quality,setQuality]=useState<PreviewExportSettings['quality']>('high'),[exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
+  const policy=project.mediaLimits?exportPolicies[project.mediaLimits.tier]:undefined;
+  const qualities=policy?.qualities??exportQualities;
+  const resolutions=policy?.resolutions??exportResolutions;
+  const frameRates=policy?.frameRates??exportFrameRates;
+  const [requestedQuality,setQuality]=useState<ExportOptions['quality']>();
+  const [requestedResolution,setResolution]=useState<ExportOptions['resolution']>('original');
+  const [requestedFps,setFps]=useState<ExportOptions['fps']>('source');
+  const [exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
+  const quality=requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:qualities[qualities.length-1];
+  const resolution=resolutions.includes(requestedResolution)?requestedResolution:'original';
+  const fps=frameRates.includes(requestedFps)?requestedFps:'source';
   const [editorDialog,setEditorDialog]=useState<
     {title:string;description:string;submit:string;discard?:()=>void} & (
       {confirm:()=>void} | {name:string;confirm:(name:string)=>void}
@@ -333,6 +346,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const account=useQuery({queryKey:['account'],queryFn:()=>api<StudioAccount & {templates:PersonalPreset[]}>('/account'),retry:false});
   useEffect(()=>{if(preview && panel==='templates') setLocalPresets(readLocalPresets());},[preview,panel]);
   const duration=project.duration || 0;
+  const clipError=project.mediaLimits?clipDurationError(duration,project.mediaLimits.clipSeconds):undefined;
   const captionBlocks=useMemo(()=>captionRenderBlocks(editor.style,editor.captions,duration),[editor.style,editor.captions,duration]);
   const clip=editor.video??defaultVideoClip;
   const transformed=hasVideoTransform(clip);
@@ -593,7 +607,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       const blob=await onImportAudio(file,controller.signal);
       controller.signal.throwIfAborted();
       changeAudio({omitAudio:false,useCleanAudio:false,cleanedVideo:undefined,
-        audioReplacement:{url:rememberAudioUrl(blob),blob,name:file.name}});
+        audioReplacement:{url:rememberAudioUrl(blob),blob,file}});
     } catch(error){
       if(!controller.signal.aborted) setProblem(message(error));
     } finally {
@@ -763,6 +777,14 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     setUploadPct(0);
     void action(async()=>{
       try{
+        if(project.mediaLimits){
+          const url=URL.createObjectURL(file);
+          try{
+            const info=await readVideoMetadata(url).catch(()=>undefined);
+            const error=info&&clipDurationError(info.duration,project.mediaLimits.clipSeconds);
+            if(error) throw new Error(error);
+          }finally{URL.revokeObjectURL(url);}
+        }
         await uploadProjectVideo(path,file,mime,ctrl.signal,setUploadPct);
         clearHandedOffVideo(project.id);
         await reload();
@@ -970,8 +992,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       try {
         await persist();
         await previewExporter(store.getState().editor,preview,
-          {resolution,quality,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined},
-          setLocalExportProgress,controller.signal,audioReplacement?.blob);
+          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined},
+          setLocalExportProgress,controller.signal,audioReplacement?.file);
         setLocalExported(true);
       } catch(error) {
         if(!controller.signal.aborted) throw error;
@@ -1052,7 +1074,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <option value="original">Original</option><option value="Devanagari">Hindi (देवनागरी)</option><option>Roman Hindi</option></select></label>}
           {showHindiScript && script==='Roman Hindi' && <p className="hint">Hindi in Latin letters, such as “Woh bol rahi hai”.</p>}
           {previewTranscriber && <GeminiUsage usage={usage}/>}
-          <button disabled={busy || mediaProcessing || !duration || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
+          {clipError&&<p role="status">{clipError}</p>}
+          <button disabled={busy || mediaProcessing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
             Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
             onClick={()=>{
               const generate=()=>void action(generateSubtitles,!preview);
@@ -1177,7 +1200,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <button type="button" aria-label={timelineExpanded?'Exit full-width timeline':'Full-width timeline'} title={timelineExpanded?'Exit full-width timeline':'Full-width timeline'}
               aria-pressed={timelineExpanded} onClick={()=>setTimelineExpanded(!timelineExpanded)}>{timelineExpanded?<Minimize size={16}/>:<Maximize size={16}/>}</button>
           </div>
-          {audioReplacement && <span className="sr-only" role="status">{audioReplacement.name}</span>}
+            {audioReplacement && <span className="sr-only" role="status">{audioReplacement.file.name}</span>}
           <MediaTimeline duration={duration} timecode={timecode} zoom={zoom} onZoom={setZoom} trackHeight={trackHeight} onTrackHeight={setTrackHeight} video={project.video}
             audio={!omitAudio && hasAudio} audioSource={modifiedAudioSource}
             mediaKey={project.id} onSeek={jump} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
@@ -1484,19 +1507,27 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               },false)}><Download size={15}/> Download MP4</button>}
             </div>}
             {exportJob?.status==='failed' && <p className="error" role="alert">{exportJob.error || 'MP4 export failed. Try again.'}</p>}
-            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'Render an MP4 with embedded captions and original audio.'}</p>
+            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'Render a captioned MP4 from the original video. Maximum quality can make larger files.'}</p>
             {preview && !previewExporter ? <Link href="/signup" className="button accent">Create an account</Link> : <>
-            <label>Resolution<select disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as typeof resolution)}><option value="original">Original</option><option value="720">720p</option><option value="1080">1080p</option></select></label>
-            <label>Quality<select disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as typeof quality)}><option value="standard">Standard</option><option value="high">High</option><option value="maximum">Maximum</option></select></label>
+            <label>Resolution<select disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
+              {resolutions.map(value=><option key={value} value={value}>{value==='original'?(policy?`Match source (up to ${policy.maxShortEdge===2160?'4K':policy.maxShortEdge+'p'})`:'Original'):value==='4k'?'4K':value+'p'}</option>)}
+            </select></label>
+            <label>Frame rate<select disabled={busy} value={fps} onChange={e=>setFps(e.target.value as ExportOptions['fps'])}>
+              {frameRates.map(value=><option key={value} value={value}>{value==='source'?(policy?`Match source (up to ${policy.maxFps} fps)`:'Match source'):value+' fps'}</option>)}
+            </select></label>
+            <label>Quality<select disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as ExportOptions['quality'])}>
+              {qualities.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
+            </select></label>
+            {clipError&&<p role="status">{clipError}</p>}
             {preview && previewExporter && playbackRate!==1 && <label>
               <input type="checkbox" checked={exportAtPreviewSpeed} onChange={e=>setExportAtPreviewSpeed(e.target.checked)} disabled={busy}/>
               Export MP4 at {playbackRate}× playback speed
             </label>}
-            <button className="accent" disabled={busy || mediaProcessing || activeJobs.some(j=>j.kind==='render')} onClick={()=>{
+            <button className="accent" disabled={busy || mediaProcessing || Boolean(clipError) || activeJobs.some(j=>j.kind==='render')} onClick={()=>{
               if(preview){renderPreview();return;}
               void action(async()=>{
                 await persist();
-                const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,revision:revision.current});
+                const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current});
                 setExportJobId(job.id);
               });
             }}>{localExportProgress?'Export in progress…':preview?'Download captioned MP4':'Render MP4'}</button>

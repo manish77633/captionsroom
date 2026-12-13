@@ -5,22 +5,21 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, language, splitCaption } from '../../shared/editor.js';
+import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, exportSettings, language, splitCaption } from '../../shared/editor.js';
+import {clipDurationError,exportAllowed,exportPolicies,renderFrameRate} from '../../shared/export-policy.js';
 import { randomUUID } from 'node:crypto';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
 import { outputDimensions } from '../../shared/subtitles.js';
-import { renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles } from '../../worker/src/media.js';
+import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
 
-const metadataSchema=z.object({
+const metadataSchema=exportSettings.extend({
   omitAudio:z.boolean().optional(),
   cleanAudio:z.boolean().optional(),
   speed:z.number().min(.5).max(2).default(1),
   editor:editorSchema,
-  resolution:z.enum(['original','720','1080']),
-  quality:z.enum(['standard','high','maximum']),
 });
 const ffmpeg=process.env.FFMPEG_PATH || 'ffmpeg';
 const ffprobe=process.env.FFPROBE_PATH || 'ffprobe';
@@ -96,6 +95,9 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
       res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
     }
     const seconds=Math.ceil(duration);
+    const clipLimit=Number(req.get('X-Clip-Limit-Seconds')??900);
+    const durationError=clipDurationError(duration,clipLimit);
+    if(durationError){res.status(422).json({error:durationError});return;}
     const allowance=req.get('X-Generation-Allowance-Seconds');
     if(allowance!==undefined && seconds>Number(allowance)){
       res.status(429).json({error:'This video exceeds your remaining monthly generation allowance.'});return;
@@ -327,8 +329,8 @@ app.post('/api/local-preview/replace-audio',requireLocalOrigin,allowLocalRequest
       res.status(422).json({error:'Choose a supported video up to 15 minutes.'});return;
     }
     const videoCodec=picture.codec_name==='h264'?['-c:v','copy']:['-c:v','libx264','-threads','2','-preset','ultrafast','-pix_fmt','yuv420p'];
-    await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media','-protocol_whitelist','file,pipe',
-      '-format_whitelist','wav,mp3,aac,mov,mp4,m4a,ogg,flac,matroska,webm','-i','audio.media','-map','0:V:0','-map','1:a:0',
+    await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media',
+      ...audioInputOptions,'-i','audio.media','-map','0:V:0','-map','1:a:0',
       ...videoCodec,'-af','aresample=async=1:first_pts=0,apad','-t',String(duration),'-c:a','aac','-b:a','192k','-movflags','+faststart','replacement.mp4'],directory,signal);
     const output=join(directory,'replacement.mp4');
     const {size}=await stat(output);
@@ -363,17 +365,26 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
       }
       const form=await new Request('http://localhost',{method:'POST',headers:{'Content-Type':contentType},
         body:new Uint8Array(req.body.buffer,req.body.byteOffset,req.body.byteLength) as Uint8Array<ArrayBuffer>}).formData();
-      const video=form.get('video'), metadata=form.get('settings');
+      const video=form.get('video'), metadata=form.get('settings'), audio=form.get('audio');
       if(!(video instanceof File) || video.size===0 || video.size>maxVideoBytes || typeof metadata!=='string' || metadata.length>1_000_000) {
         res.status(400).json({error:`Choose a video up to ${localPreviewMaxMiB} MiB and valid caption settings.`});
         return;
       }
+      if(audio!==null && (!(audio instanceof File) || !audio.size || audio.size>localPreviewAudioMaxBytes || video.size+audio.size>maxVideoBytes)){
+        res.status(400).json({error:`Choose an audio file up to ${localPreviewAudioMaxMiB} MiB and keep the combined upload under ${localPreviewMaxMiB} MiB.`});
+        return;
+      }
       const parsed=metadataSchema.parse(JSON.parse(metadata));
+      const tier=z.enum(['free','web-creator','web-studio']).optional().parse(req.get('X-Export-Tier'));
+      const policy=tier?exportPolicies[tier]:undefined;
+      if(tier && !exportAllowed(tier,parsed)){
+        res.status(403).json({error:'These MP4 export settings require a higher plan'});return;
+      }
       directory=await mkdtemp(join(tmpdir(),'captionroom-local-'));
       await writeFile(join(directory,'source.media'),new Uint8Array(await video.arrayBuffer()),{signal:abort.signal});
       const info=JSON.parse(await runMedia(ffprobe,[
         '-v','error',...videoInputOptions,'-select_streams','V:0','-show_streams','-show_format','-of','json','source.media',
-      ],directory,abort.signal)) as {streams?:{width:number;height:number;side_data_list?:{rotation?:number}[];tags?:{rotate?:string}}[];format?:{duration?:string}};
+      ],directory,abort.signal)) as {streams?:{width:number;height:number;avg_frame_rate?:string;side_data_list?:{rotation?:number}[];tags?:{rotate?:string}}[];format?:{duration?:string}};
       const videoStream=info.streams?.[0], duration=Number(info.format?.duration);
       if(!videoStream || !Number.isFinite(duration) || duration<=0 || duration>900 ||
         videoStream.width<2 || videoStream.height<2 || videoStream.width*videoStream.height>4096*2160 ||
@@ -382,14 +393,22 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
         return;
       }
       const rotation=videoStream.side_data_list?.[0]?.rotation ?? Number(videoStream.tags?.rotate || 0);
+      const clipLimit=Number(req.get('X-Clip-Limit-Seconds')??900);
+      const durationError=clipDurationError(Math.max(duration,duration/parsed.speed),clipLimit);
+      if(durationError){res.status(422).json({error:durationError});return;}
+      const [rate, divisor]=videoStream.avg_frame_rate?.split('/').map(Number)??[];
+      const outputFps=renderFrameRate(parsed.fps,divisor?rate/divisor:0,policy?.maxFps,parsed.speed);
       const portraitTurn=Math.abs(rotation)%180===90;
       const [width,height]=outputDimensions(portraitTurn?videoStream.height:videoStream.width,
-        portraitTurn?videoStream.width:videoStream.height,parsed.resolution);
+        portraitTurn?videoStream.width:videoStream.height,parsed.resolution,policy?.maxShortEdge);
+      const replacementAudio=audio instanceof File?{file:'audio.media',duration}:undefined;
+      if(replacementAudio && audio instanceof File)
+        await writeFile(join(directory,replacementAudio.file),new Uint8Array(await audio.arrayBuffer()),{signal:abort.signal});
       const glassBlurLevels=await writeCaptionRenderFiles(directory,parsed.editor,width,height);
       await copyCaptionFonts(directory);
       report('rendering',0);
       await runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels)],directory,abort.signal,
+        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps)],directory,abort.signal,
         seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
       report('finalizing');
       const result=join(directory,'render.mp4');

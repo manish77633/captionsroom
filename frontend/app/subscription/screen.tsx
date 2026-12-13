@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ArrowUpRight, Captions, Check, Clapperboard, CreditCard, Diamond, LayoutGrid, MonitorPlay, Plug, Receipt, Rocket, Zap, type LucideIcon } from 'lucide-react';
-import { billingPlans, type BillingPlan } from '../../../shared/billing';
+import { billingPlans,freeMonthlyGenerationMinutes,type BillingPlan } from '../../../shared/billing';
+import {exportPolicies} from '../../../shared/export-policy';
 import { api, message } from '../api';
 import { AccountStudio, type StudioAccount } from '../studio-ui/account-studio';
 
@@ -61,7 +62,9 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
         <div className="desk-price-line"><strong className="desk-price">{money(0)}</strong><span>/ month</span></div>
         <Link className="desk-button" href={signedOut?'/signup':'/studio'}>{signedOut?'Create an account':'Open studio'} <ArrowUpRight size={15}/></Link>
         <div className="desk-price-features"><strong>What’s included</strong><ul>
-          <li><Check size={15}/> Browser caption editor</li><li><Check size={15}/> Editable timing and caption styles</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li>
+          <li><Check size={15}/> {freeMonthlyGenerationMinutes} minutes of transcription per month</li>
+          <li><Check size={15}/> Up to {exportPolicies.free.clipSeconds} seconds per video</li>
+          <li><Check size={15}/> 720p MP4 up to 30 fps</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li>
         </ul></div>
       </article>}
       {catalog.filter(plan => plan.product===tab).map(plan => {
@@ -78,7 +81,8 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
               : <span className="desk-price-status">{web?'Checkout unavailable':'Coming soon'}</span>}
           <div className="desk-price-features"><strong>{web?'What’s included':'Planned features'}</strong><ul>
             <li><Check size={15}/><span><b>{plan.minutes} minutes</b> of transcription per month</span></li>
-            {web ? <><li><Check size={15}/> Cloud caption editor and saved styles</li><li><Check size={15}/> Captioned MP4 exports</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li></>
+            {web ? <><li><Check size={15}/> Up to {exportPolicies[studio?'web-studio':'web-creator'].clipSeconds/60} minutes per video</li>
+              <li><Check size={15}/> {studio?'4K':'1080p'} MP4 up to 60 fps</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li></>
               : <li><Check size={15}/> Access through a plugin license</li>}
           </ul></div>
         </article>;

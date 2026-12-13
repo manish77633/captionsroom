@@ -21,6 +21,9 @@ import { onboardingList, replaceRetiredOnboardingMedia, starterVideos } from "..
 import { User, Session, Project, Processing, OnboardingCatalog, Subscription, SubscriptionPayment } from '../../shared/db.js';
 import { storageEnv, redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
+import {accountStorageUsage as usage,acquireAccountQuota,releaseAccountQuota} from '../../shared/account-storage.js';
+import {billingPlans,freeMonthlyGenerationMinutes} from '../../shared/billing.js';
+import {clipDurationError,exportAllowed,exportPolicies} from '../../shared/export-policy.js';
 import { captionSchema, defaultStyle, editorSchema, language, exportSettings, queues, styleSchema, type QueueName } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import {
@@ -41,7 +44,7 @@ export const envSchema = storageEnv.extend({
   MAX_UPLOAD_SIZE_MB:z.coerce.number().int().min(1).max(1024).default(256),
   SIGNED_URL_EXPIRY_SECONDS:z.coerce.number().int().min(60).max(3600).default(900),
   SMTP_URL:z.string().optional(), MAIL_FROM:z.string().optional(),
-  MONTHLY_GENERATION_MINUTES:z.coerce.number().int().positive().default(30),
+  MONTHLY_GENERATION_MINUTES:z.coerce.number().int().positive().default(freeMonthlyGenerationMinutes),
   GOOGLE_CLIENT_ID:z.string().trim().optional(), GOOGLE_CLIENT_SECRET:z.string().trim().optional(),
   ...billingEnv.shape,
   TRUST_PROXY_HOPS:z.coerce.number().int().min(0).max(3).default(0),
@@ -82,6 +85,15 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(accountPreview && origin==='http://localhost:3000') acceptedOrigins.add('http://127.0.0.1:3000');
   const bucket = env.R2_BUCKET_NAME;
   const billing = createBilling(env);
+  const webTier=(user:string,now=new Date())=>billing.webTier(user,now,env.NODE_ENV==='production');
+  async function mediaLimits(user:string){
+    const tier=await webTier(user);
+    return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS)};
+  }
+  function requireClipDuration(duration:number,limit:number){
+    const error=clipDurationError(duration,limit);
+    if(error) fail(422,error);
+  }
   const s3 = storageClient(env);
   const connection = {...redisConnection(env.REDIS_URL),maxRetriesPerRequest:1,commandTimeout:5000};
   const queue = accountPreview ? undefined : Object.fromEntries(queues.map(kind=>[kind,new Queue(kind,{connection})])) as JobQueues;
@@ -94,7 +106,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const refreshName=(res:Response)=>res.locals.authPath?'cr_tab_refresh':'cr_refresh';
   const accessAge = 15*60;
   const refreshAge = 14*24*3600;
-  const signMedia = (key:string) => getSignedUrl(s3,new GetObjectCommand({Bucket:bucket,Key:key}),
+  const signMedia = (key:string,inline=false) => getSignedUrl(s3,new GetObjectCommand({
+    Bucket:bucket,Key:key,...(inline?{ResponseContentDisposition:'inline'}:{}),
+  }),
     {expiresIn:env.SIGNED_URL_EXPIRY_SECONDS});
   const sessionKey = (token:string) => hash(env.JWT_REFRESH_SECRET + ':' + token);
   const refreshMatch=(req:Request,res:Response)=>({
@@ -147,16 +161,12 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
   });
   async function withQuota<T>(res:Response,operation:()=>Promise<T>,user=owner(res),leaseMs=120_000) {
-    const token=randomUUID();
-    const lease=await User.updateOne({_id:user,disabled:false,$or:[
-      {quotaLeaseUntil:null},{quotaLeaseUntil:{$lt:new Date()}},
-    ]},{$set:{quotaLeaseUntil:new Date(Date.now()+leaseMs),quotaLeaseToken:token}},{timestamps:false});
-    if(!lease.modifiedCount) return fail(409,'Your account is handling another request. Try again.');
+    const token=await acquireAccountQuota(user,leaseMs);
+    if(!token) return fail(409,'Your account is handling another request. Try again.');
     try {
       return await operation();
     } finally {
-      await User.updateOne({_id:user,quotaLeaseToken:token},
-        {$unset:{quotaLeaseUntil:1,quotaLeaseToken:1}},{timestamps:false})
+      await releaseAccountQuota(user,token)
         .catch(()=>log.warn('Account quota lock could not be released'));
     }
   }
@@ -177,7 +187,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
     const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
     const bonus = (credits ?? []).filter(credit=>credit.month?.getTime()===start.getTime()).reduce((sum,credit)=>sum+(credit.minutes ?? 0),0);
-    const limitSeconds=(Math.max(env.MONTHLY_GENERATION_MINUTES,await billing.webMinutes(user,now))+bonus)*60;
+    const tier=await webTier(user,now);
+    const limitSeconds=((tier==='free'?env.MONTHLY_GENERATION_MINUTES:billingPlans[tier].minutes)+bonus)*60;
     return {usedSeconds,reservedSeconds,completed,limitSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds-reservedSeconds),resetsAt:end.toISOString()};
   }
   async function enqueue(res:Response, project:string, kind:QueueName,snapshot:unknown,generationSeconds?:number) {
@@ -210,29 +221,6 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(await Processing.countDocuments({owner:owner(res),active:true,kind:{$ne:'cleanup'}}) >= res.locals.user.jobLimit) {
       fail(429,'Your processing slots are in use');
     }
-  }
-  async function usage(user:string,excludePending?:Types.ObjectId) {
-    const owner=new Types.ObjectId(user);
-    const reservation={ $and:[{$gt:['$uploadExpires',new Date()]},
-      ...(excludePending ? [{$ne:['$_id',excludePending]}] : [])] };
-    const [projects,jobs] = await Promise.all([
-      Project.aggregate<{sourceBytes:number;previewBytes:number;pendingBytes:number}>([
-        {$match:{owner,deleted:false}},
-        {$group:{_id:null,sourceBytes:{$sum:'$bytes'},
-          previewBytes:{$sum:{$add:[{$ifNull:['$previewBytes',0]},{$ifNull:['$thumbnailBytes',0]}]}},
-          pendingBytes:{$sum:{$cond:[reservation,{$ifNull:['$uploadBytes',0]},0]}}}},
-      ]),
-      Processing.aggregate<{jobs:number;exportBytes:number;activeJobs:number;transcriptionTokens:number;transcriptionCalls:number}>([
-        {$match:{owner,kind:{$in:['render','transcription']}}},
-        {$group:{_id:null,jobs:{$sum:1},exportBytes:{$sum:{$cond:[{$eq:['$status','completed']},{$ifNull:['$bytes',0]},0]}},
-          activeJobs:{$sum:{$cond:['$active',1,0]}},
-          transcriptionTokens:{$sum:{$ifNull:['$apiTokens','$usage.totalTokenCount',0]}},
-          transcriptionCalls:{$sum:{$ifNull:['$apiCalls',{$cond:[{$eq:['$kind','transcription']},{$cond:['$usage',1,0]},0]}]}}}},
-      ]),
-    ]);
-    const {sourceBytes=0,previewBytes=0,pendingBytes=0}=projects[0] || {};
-    const {exportBytes=0,activeJobs=0,jobs:count=0,transcriptionTokens=0,transcriptionCalls=0}=jobs[0] || {};
-    return {bytes:sourceBytes+previewBytes+exportBytes,sourceBytes,previewBytes,exportBytes,pendingBytes,activeJobs,jobs:count,transcriptionTokens,transcriptionCalls};
   }
   async function adminUsage() {
     const [jobs,projects]=await Promise.all([
@@ -479,15 +467,16 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const user=res.locals.user;
     res.json({name:user.name,email:user.email,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await usage(owner(res)),
       storageLimit:user.storageLimit,jobLimit:user.jobLimit,maxUploadBytes:env.MAX_UPLOAD_SIZE_MB*1024**2,
+      mediaLimits:await mediaLimits(owner(res)),
       ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits)});
   });
   const activityQuery=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),
     kind:z.enum(['transcription','render']).default('transcription'),
-    status:z.enum(['queued','running','retrying','completed','failed','cancelled','cancelling']).optional()});
+    status:z.enum(['queued','running','retrying','completed','failed','cancelled','cancelling','deleted']).optional()});
   async function accountActivity(target:string, query:unknown) {
     const {page,kind,status}=activityQuery.parse(query);
     const jobs=await Processing.find({owner:target,kind,...(status?{status}:{})})
-      .select('project kind status progress error createdAt generationSeconds apiCalls active localExportName result')
+      .select('project kind status progress error createdAt generationSeconds apiCalls active localExportName result bytes')
       .sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(26).lean();
     const projectIds=jobs.map(job=>job.project).filter(Boolean);
     const projects=await Project.find({owner:target,_id:{$in:projectIds}}).select('name deleted').lean();
@@ -501,7 +490,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         ? Boolean(job.localExportName && await stat(join(localExportDirectory,job._id+'.mp4')).then(file=>file.isFile(),()=>false))
         : Boolean(job.result));
       return {id:String(job._id),project:project?{id:String(project._id),name:project.name,deleted:project.deleted}:undefined,
-        status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota,
+        status:job.status,progress:job.progress,error:job.error,createdAt:job.createdAt,quota,bytes:job.bytes,
         downloadable};
     }))};
   }
@@ -554,7 +543,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     });
     res.status(201).json({id:String(p._id)});
   });
-  routes.get('/projects/:id',async(req,res)=>res.json(await mediaProject(await findProject(req,res))));
+  routes.get('/projects/:id',async(req,res)=>res.json({
+    ...await mediaProject(await findProject(req,res)),mediaLimits:await mediaLimits(owner(res)),
+  }));
   routes.post('/projects/:id/archive',async(req,res)=>{
     const p=await findProject(req,res);
     await withQuota(res,async()=>{
@@ -607,6 +598,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }).parse(req.body);
     if(!mediaKey.startsWith(String(p._id)+':') || editor.captions.some(cue=>cue.end>duration))
       return fail(400,'Caption timing or video identity is invalid');
+    requireClipDuration(duration,(await mediaLimits(owner(res))).clipSeconds);
     const updated=await Project.updateOne({_id:p._id,owner:p.owner,revision,deleted:false},
       {$set:{editor,localMediaKey:mediaKey},$inc:{revision:1}});
     if(!updated.modifiedCount) return fail(409,'This project was changed in another tab. Reload before saving.');
@@ -684,7 +676,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         .catch(()=>log.warn('Could not remove a temporary upload object'));
       if(!result.modifiedCount) return fail(409,'Upload changed. Refresh the project.');
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
-    res.status(202).json(await enqueue(res,String(p._id),'metadata',{}));
+    res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res))));
   });
   if(accountPreview) routes.post('/projects/:id/local-transcribe',async(req,res)=>{
     const project=await findProject(req,res);
@@ -696,18 +688,19 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const result=await withQuota(res,async()=>{
       const user=owner(res);
       await jobLimit(res);
+      const {clipSeconds}=await mediaLimits(user);
       const remaining=(await generationUsage(user,res.locals.user.generationCredits)).remainingSeconds;
       if(remaining<1) return fail(429,'Monthly subtitle generation allowance exceeded');
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
         body:Readable.toWeb(req) as ReadableStream,
         headers:{'Content-Type':'application/octet-stream',Origin:req.get('Origin')!,
-          'X-Generation-Allowance-Seconds':String(remaining)},
+          'X-Generation-Allowance-Seconds':String(remaining),'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal:AbortSignal.timeout(150_000)};
       const response=await fetch('http://127.0.0.1:'+port+'/api/local-preview/transcribe?'+query,request)
         .catch(()=>fail(503,'Local transcription service is unavailable'));
       const data=await response.json().catch(()=>null);
       if(!response.ok) return fail(response.status,typeof data?.error==='string'?data.error:'Local transcription failed');
-      const seconds=z.number().int().min(1).max(Math.min(remaining,900)).safeParse(data?.generationSeconds);
+      const seconds=z.number().int().min(1).max(Math.min(remaining,clipSeconds)).safeParse(data?.generationSeconds);
       const parsed=z.array(captionSchema).min(1).max(2000).safeParse(data?.captions);
       if(!seconds.success||!parsed.success) return fail(502,'Local transcription returned an invalid result');
       const latest=await Project.exists({_id:project._id,owner:user,deleted:false});
@@ -722,16 +715,20 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   routes.post('/projects/:id/transcribe',async(req,res)=>{
     const p=await findProject(req,res);
     if(!p.duration || !p.audio) return fail(409,'A processed video with audio is required');
+    requireClipDuration(p.duration,(await mediaLimits(owner(res))).clipSeconds);
     res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision},Math.ceil(p.duration)));
   });
   routes.post('/projects/:id/exports',async(req,res)=>{
     const p=await findProject(req,res);
     if(!p.duration || !p.source) return fail(409,'Video is still processing');
+    const {revision,...settings}=exportSettings.extend({revision:z.number().int().nonnegative()}).parse(req.body);
+    const {tier,clipSeconds}=await mediaLimits(owner(res));
+    requireClipDuration(p.duration,clipSeconds);
+    if(!exportAllowed(tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
+    if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
     const {bytes,pendingBytes}=await usage(owner(res));
     if(bytes+pendingBytes >= res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
-    const {revision,...settings}=exportSettings.extend({revision:z.number().int().nonnegative()}).parse(req.body);
-    if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
-    res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration}));
+    res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,tier,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration,fpsSource:p.fps}));
   });
   if(accountPreview) routes.post('/projects/:id/local-exports',async(req,res)=>{
     const project=await findProject(req,res);
@@ -739,6 +736,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!contentType || !req.is('multipart/form-data')) return fail(415,'Send video and render settings as multipart form data');
     const renderId=z.uuid().parse(req.get('X-Render-Id'));
     const ownerId=owner(res);
+    const {tier,clipSeconds}=await mediaLimits(ownerId);
     const filename=z.string().min(1).max(180).parse(req.query.name)
       .replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_');
     const jobId=new Types.ObjectId();
@@ -753,7 +751,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(730_000)]);
       const options:RequestInit & {duplex:'half'}={
         method:'POST',duplex:'half',body:Readable.toWeb(req) as ReadableStream,
-        headers:{'Content-Type':contentType,'X-Render-Id':renderId,Origin:req.get('Origin')!},
+        headers:{'Content-Type':contentType,'X-Render-Id':renderId,Origin:req.get('Origin')!,
+          'X-Export-Tier':tier,'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal,
       };
       const upstream=await fetch('http://127.0.0.1:'+port+'/api/local-preview/render',options)
@@ -822,7 +821,20 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }
     if(accountPreview) return fail(404,'Saved export file is unavailable');
     if(!job?.result) return fail(404,'Export is unavailable');
-    res.redirect(await signMedia(job.result));
+    res.redirect(await signMedia(job.result,playback));
+  });
+  routes.delete('/exports/:id',async(req,res)=>{
+    const target=id(req.params.id);
+    const user=owner(res);
+    await withQuota(res,async()=>{
+      const job=await Processing.findOne({_id:target,owner:user,kind:'render',status:{$in:['completed','deleted']}});
+      if(!job) return fail(404,'Export is unavailable');
+      if(job.status==='deleted') return;
+      if(accountPreview && job.localExportName) await rm(join(localExportDirectory,job._id+'.mp4'),{force:true});
+      else if(!accountPreview && job.result) await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:job.result}));
+      await Processing.updateOne({_id:target,owner:user,status:'completed'},{$set:{status:'deleted'},$unset:{result:1}});
+    });
+    res.json({});
   });
   routes.post('/jobs/:id/cancel',async(req,res)=>{
     const job=await Processing.findOneAndUpdate({_id:id(req.params.id),owner:owner(res),active:true,kind:{$ne:'cleanup'}},{status:'cancelling'});
@@ -913,8 +925,14 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         return fail(409,'The account or original video is unavailable');
       if(await Processing.countDocuments({owner:target,active:true,kind:{$ne:'cleanup'}})>=(user.jobLimit ?? 2))
         return fail(409,'The account is using all its processing slots');
+      const limits=await mediaLimits(target);
+      if(kind==='render'){
+        const settings=exportSettings.parse(job.snapshot);
+        requireClipDuration(Number(job.snapshot.duration),limits.clipSeconds);
+        if(!exportAllowed(limits.tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
+      }
       try {
-        const record=await Processing.create({owner:job.owner,project:job.project,kind,snapshot:job.snapshot,retryOf:original,
+        const record=await Processing.create({owner:job.owner,project:job.project,kind,snapshot:{...job.snapshot,...limits},retryOf:original,
           adminChange:{actor:owner(res),action:'Job retried',reason,before:{job:original},after:{kind},at:new Date()}});
         return {record,created:true};
       } catch(error) {

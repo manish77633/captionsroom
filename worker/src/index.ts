@@ -7,11 +7,13 @@ import { Worker, type Job } from 'bullmq';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import pino from 'pino';
 import { z } from 'zod';
-import { Project, Processing } from '../../shared/db.js';
+import { Project, Processing, User } from '../../shared/db.js';
+import {accountStorageUsage,acquireAccountQuota,releaseAccountQuota} from '../../shared/account-storage.js';
 import { storageEnv,redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import { editorSchema, exportSettings, exportedTemplates, language, queues, type QueueName } from '../../shared/editor.js';
 import { outputDimensions } from '../../shared/subtitles.js';
+import {clipDurationError,exportPolicies,renderFrameRate,type ExportTier} from '../../shared/export-policy.js';
 import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio, writeCaptionRenderFiles } from './media.js';
 import { copyCaptionFonts } from './caption-fonts.js';
 import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
@@ -87,7 +89,7 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       for(const item of exports) {
         await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:item.result!}),{abortSignal:signal});
       }
-      await Processing.updateMany({project:project._id,kind:'render'},{$set:{status:'deleted'},$unset:{result:1,bytes:1}});
+      await Processing.updateMany({project:project._id,kind:'render',status:'completed'},{$set:{status:'deleted'},$unset:{result:1}});
       await Project.updateOne({_id:project._id,deleted:true},{$unset:{cleanupPending:1,cleanupCheckedAt:1}});
       await Processing.updateOne({_id:jobId},{status:'completed',progress:100,active:false});
       return;
@@ -116,8 +118,16 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       const duration=Number(info.format?.duration);
       const video=info.streams.find(s=>s.codec_type==='video' && !s.disposition?.attached_pic);
       const audio=info.streams.find(s=>s.codec_type==='audio');
-      if(!video?.height || !video.width || !Number.isFinite(duration) || duration<.05 || duration>env.MAX_VIDEO_DURATION_SECONDS ||
+      if(!video?.height || !video.width || !Number.isFinite(duration) || duration<.05 ||
         video.height>4320 || video.width>7680) throw new Error('Unsupported video dimensions, format or duration');
+      const clipLimit=Math.min(record.snapshot?.clipSeconds??env.MAX_VIDEO_DURATION_SECONDS,env.MAX_VIDEO_DURATION_SECONDS);
+      const durationError=clipDurationError(duration,clipLimit);
+      if(durationError){
+        await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:project.source}),{abortSignal:signal});
+        await Project.updateOne({_id:project._id,deleted:false,source:project.source},{$unset:{source:1,bytes:1}});
+        await Processing.updateOne({_id:jobId},{status:'failed',active:false,error:durationError});
+        return;
+      }
       const rotation=video.side_data_list?.[0]?.rotation || 0;
       const [width,height]=Math.abs(rotation)%180===90 ? [video.height,video.width] : [video.width,video.height];
       const [numerator,denominator]=(video.avg_frame_rate || '0/1').split('/').map(Number);
@@ -155,12 +165,14 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
     }
     if(kind==='render') {
       const settings=exportSettings.parse(record.snapshot);
-      const [width,height]=outputDimensions(record.snapshot.width,record.snapshot.height,settings.resolution);
+      const policy=exportPolicies[record.snapshot.tier as ExportTier];
+      const [width,height]=outputDimensions(record.snapshot.width,record.snapshot.height,settings.resolution,policy?.maxShortEdge);
+      const outputFps=renderFrameRate(settings.fps,record.snapshot.fpsSource,policy?.maxFps);
       const editor=editorSchema.parse(record.snapshot.editor);
       const glassBlurLevels=await writeCaptionRenderFiles(cwd,editor,width,height);
       await copyCaptionFonts(cwd);
       let last=0;
-      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels),seconds=>{
+      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels,undefined,outputFps),seconds=>{
         const value=Math.min(89,Math.floor(15+seconds/record.snapshot.duration*74));
         if(value>=last+3) {last=value;void progress(value).catch(()=>{});}
       });
@@ -169,10 +181,22 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       const bytes=await put('render.mp4',result,'video/mp4','attachment; filename="captionroom.mp4"');
       signal.throwIfAborted();
       const used=exportedTemplates(editor);
-      const saved=await Processing.updateOne({_id:jobId,status:'running'},{result,bytes,status:'completed',progress:100,active:false,
-        ...(used.length?{exportedTemplates:used}:{})});
-      if(!saved.modifiedCount) throw new Error('Rendering cancelled');
-      committed=true;
+      const lease=await acquireAccountQuota(record.owner,30_000);
+      if(!lease) throw new Error('Account storage is being updated. Retry the export.');
+      try {
+        const [storage,user]=await Promise.all([
+          accountStorageUsage(record.owner),User.findById(record.owner).select('storageLimit').lean(),
+        ]);
+        if(!user || storage.bytes+storage.pendingBytes+bytes>user.storageLimit)
+          throw new Error('Storage allowance exceeded');
+        signal.throwIfAborted();
+        const saved=await Processing.updateOne({_id:jobId,status:'running'},{result,bytes,status:'completed',progress:100,active:false,
+          ...(used.length?{exportedTemplates:used}:{})});
+        if(!saved.modifiedCount) throw new Error('Rendering cancelled');
+        committed=true;
+      } finally {
+        await releaseAccountQuota(record.owner,lease).catch(()=>log.warn('Account quota lock could not be released'));
+      }
       return;
     }
     await Processing.updateOne({_id:jobId},{status:'completed',progress:100,active:false});
@@ -181,7 +205,8 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       await Processing.updateOne({_id:jobId},{status:'cancelled',active:false});
       return;
     }
-    const message=kind==='metadata' ? 'Unable to process this video. Check its format and duration.' :
+    const message=error instanceof Error && error.message==='Storage allowance exceeded' ? error.message :
+      kind==='metadata' ? 'Unable to process this video. Check its format and duration.' :
       kind==='transcription' ? 'Transcription failed. Check provider quota or retry.' :
       kind==='render' ? 'Video rendering failed. Retry the export.' : 'Media cleanup failed';
     const retry=job.attemptsMade+1<(job.opts.attempts || 1);

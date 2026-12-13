@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ImagePlus, Play, Plus, X } from 'lucide-react';
+import { Download, ImagePlus, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useRouter } from 'next/navigation';
 import { api, message, openAccountDownload } from '../api';
@@ -18,6 +18,7 @@ import { useOnboardingVideos } from '../studio-ui/onboarding';
 import type { OnboardingVideo } from '../../../shared/onboarding';
 import { VideoPreview } from './video-preview';
 import { tabApiUrl } from '../tab-session';
+import {clipDurationError} from '../../../shared/export-policy';
 
 type Project = {id:string; name:string; thumbnail?:string; playback?:string; bytes?:number; width?:number; height?:number; duration?:number; status:string; updatedAt:string;archivedAt?:string;localMedia?:boolean};
 type ActiveProject={id:string;name:string;uploaded:boolean;uploading:boolean};
@@ -26,7 +27,8 @@ const videoTypes: Record<string,string> = {mp4:'video/mp4',mov:'video/quicktime'
 
 export default function Studio() {
   return <AccountStudio>{account => <Projects key={account.email} name={account.name}
-    maxUploadBytes={account.accountPreview ? localPreviewMaxBytes : account.maxUploadBytes} local={account.accountPreview} previewOwner={account.previewOwner} />}</AccountStudio>;
+    maxUploadBytes={account.accountPreview ? localPreviewMaxBytes : account.maxUploadBytes} maxClipSeconds={account.mediaLimits?.clipSeconds}
+    local={account.accountPreview} previewOwner={account.previewOwner} />}</AccountStudio>;
 }
 
 function LocalVideo({item}: {item:LocalExport}) {
@@ -52,7 +54,7 @@ function LocalVideo({item}: {item:LocalExport}) {
   </article>;
 }
 
-function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;maxUploadBytes:number;local?:boolean;previewOwner?:string}) {
+function Projects({name,maxUploadBytes,maxClipSeconds,local=false,previewOwner}: {name:string;maxUploadBytes:number;maxClipSeconds?:number;local?:boolean;previewOwner?:string}) {
   const client = useQueryClient();
   const router = useRouter();
   const picker = useRef<HTMLInputElement>(null);
@@ -108,7 +110,8 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
         const url=URL.createObjectURL(file);
         try {
           const info=await readVideoMetadata(url);
-          if(info.duration>900) throw new Error('Choose a video that is 15 minutes or shorter.');
+          const durationError=clipDurationError(info.duration,maxClipSeconds??900);
+          if(durationError) throw new Error(durationError);
           const fingerprint=await videoFingerprint(file);
           const project=existing ?? await api<{id:string}>('/projects','POST',{name:title.trim().slice(0,100) || 'Untitled project'});
           try { await savePreviewVideo({file,key:project.id+':'+fingerprint,...info},project.id); }
@@ -157,7 +160,9 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
             <div><h3>{item.project&&!item.project.deleted?<Link href={'/editor/'+item.project.id}>{item.project.name}</Link>:item.project?.name??'Exported project'}</h3>
               <p>{item.localExportName && <>{item.localExportName} · </>}{new Date(item.createdAt).toLocaleString()}
                 {typeof item.bytes==='number' && ' · '+(item.bytes/1048576).toFixed(1)+' MB'}</p></div>
-            {item.available?<div className="desk-actions">
+            <div className="desk-actions">
+              {item.project&&!item.project.deleted&&<Link className="desk-button" href={'/editor/'+item.project.id}><Pencil size={16}/> Edit project</Link>}
+              {item.available?<>
               <button type="button" disabled={busy} onClick={()=>void action(async()=>{
                 await api('/account');
                 setPlaying({name:item.localExportName??item.project?.name??'Exported MP4',url:await tabApiUrl('/jobs/'+item.id+'/playback')});
@@ -165,7 +170,14 @@ function Projects({name,maxUploadBytes,local=false,previewOwner}: {name:string;m
               <button type="button" disabled={busy} onClick={() => void action(() => openAccountDownload('/jobs/'+item.id+'/download'))}>
                 <Download size={16}/> Download MP4
               </button>
-            </div>:<p>File unavailable</p>}
+              </>:<p>File unavailable</p>}
+              <button type="button" disabled={busy} onClick={()=>{
+                if(window.confirm('Delete this MP4? Its storage usage stays counted.')) void action(async()=>{
+                  await api('/exports/'+item.id,'DELETE');
+                  await Promise.all([client.invalidateQueries({queryKey:['exports']}),client.invalidateQueries({queryKey:['account-activity']}),client.invalidateQueries({queryKey:['admin']})]);
+                });
+              }}><Trash2 size={16}/> Delete MP4</button>
+            </div>
           </div>) : exports.isSuccess && <p>No account exports yet.</p>}
         </div>
         {local && <>

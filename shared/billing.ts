@@ -1,3 +1,5 @@
+export const freeMonthlyGenerationMinutes=5;
+
 export const billingPlans = {
   'web-creator': {name:'Web Creator', rupees:499, minutes:120, product:'web'},
   'web-studio': {name:'Web Studio', rupees:999, minutes:300, product:'web'},

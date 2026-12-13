@@ -4,6 +4,8 @@ The worker downloads originals to isolated temporary directories. FFprobe checks
 
 Exports render an immutable editor snapshot using ASS/libass and encode H.264 and AAC. They preserve the input aspect ratio and audio content. Progress reflects FFmpeg's encoded output time. Media is streamed off disk into private R2 storage.
 
+The editor defaults to Original resolution and Maximum quality. Cloud exports read the original R2 object. Local exports read the original browser file and send replacement audio separately when selected. The edited picture is encoded once for delivery at H.264 CRF 15 with AAC up to 320 kbps at Maximum. Source cadence is retained unless a different playback speed is selected. The export is a newly encoded MP4.
+
 Liquid Glass draws its pill and timed word colors in ASS. The MP4 pipeline uses additional rounded, time-faded masks to blend blurred and saturated video into the pill area before drawing the caption. Standalone ASS contains the pill and word animation. The localized background effect is rendered by the MP4 pipeline.
 
 Local MP4 exports can optionally use the selected preview speed. ASS is burned against source timestamps before FFmpeg retimes the video frames, and an audio tempo filter applies the same rate. Standalone subtitle downloads keep source timestamps.

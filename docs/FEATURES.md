@@ -4,6 +4,17 @@ The first release targets upload, transcription, caption editing, and export. Se
 
 ## Caption editor polish
 
+| Web plan | Max clip length for uploads, generation and MP4 export | Monthly generation | MP4 ceiling |
+| --- | --- | --- | --- |
+| Free | 1 minute | 5 minutes | 720p at 30 fps |
+| Creator | 5 minutes | 120 minutes | 1080p at 60 fps |
+| Studio | 15 minutes | 300 minutes | 4K at 60 fps |
+
+Match source respects the plan ceiling. Selecting an explicit higher resolution upscales the original. Selecting 60 fps for a slower source repeats frames. Paid plans provide both 30 and 60 fps options. Clip duration and export choices are checked before generation or rendering, and cloud uploads are checked against actual media metadata.
+
+- [x] Reopen an exported video's original project from Export History to edit captions or generate a new transcript. Edit and playback require access to the source project and saved MP4, respectively.
+- [x] Keep storage debits and generation history after export or project deletion. Reopening a project consumes no additional storage. Each successful new MP4 counts by its actual file size.
+
 - [x] Show the local Gemini daily budget, remaining attempts and cooldown next to Generate subtitles. The active Google project quota is available in AI Studio.
 - [x] Edit one video at a time in the local editor and switch clips with Replace video. Signed-in accounts have one active project slot.
 - [x] Save the active local video and its caption edits across reloads. Import Captionroom JSON backups to resume earlier work.

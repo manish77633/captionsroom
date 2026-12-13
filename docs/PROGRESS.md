@@ -1,5 +1,23 @@
 # Progress
 
+## Plan-based clip lengths, resolution and FPS
+
+- Free supports one-minute clips, five generation minutes per UTC month, and 720p at up to 30 fps. Creator supports five-minute clips, 120 monthly minutes and 1080p at up to 60 fps. Studio supports 15-minute clips, 300 monthly minutes and 4K at up to 60 fps. Paid limits use Razorpay entitlement and the configured billing mode.
+- Verified Free rejects 4K/60 fps and a 61-second clip. Real FFmpeg renders from a 720p/30 fps source returned 720p/30 fps, 1080p/60 fps and 4K/60 fps for their respective plans. API regression coverage verifies the 60-, 300- and 900-second boundaries. The running account API returned the five-minute base allowance, and retained the admin's prior 318 seconds of usage.
+- TypeScript and all 109 Vitest tests passed with FFmpeg and FFprobe enabled. Live paid checkout and 15-minute Deepgram generation on the VPS remain unverified.
+
+## Source-quality MP4 exports (2026-12-13)
+
+- The editor defaults to Original resolution and Maximum quality. Local audio replacement sends the original video and the uploaded audio as distinct inputs for final rendering. The cloud worker continues to render from the verified original in R2.
+- The real local render endpoint returned HTTP 200 for a captioned Maximum-quality export with replacement audio. FFprobe confirmed the original 3840 × 2160 resolution, 60 fps, and AAC padded to the original clip duration. All 108 Vitest tests passed with FFmpeg and FFprobe enabled. End-to-end VPS export remains pending.
+
+## Re-edit exports and retain storage usage (2026-12-13)
+
+- Export History offers Edit project and Delete MP4. Editing uses the existing source project, editor snapshot, and metered generation routes. Deleting the MP4 removes it from the playable library and keeps its byte count and activity record.
+- The account storage allowance counts stored source, derived media, and successful export bytes after deletion. New renders count their actual MP4 bytes. The cloud worker checks the final size under the same account quota lease as the API. Previously deleted cloud exports whose bytes were already erased cannot be reconstructed from the job record.
+- Edge with intercepted responses verified the original-project edit link and that deleting an export refreshes the list. The API regression test verified owner scoping, retry, and preservation of job bytes. Live VPS and R2 export and deletion remain pending.
+- TypeScript, ESLint, and 106 Vitest tests passed, with two skipped. After the backend restart, account, export history, and deleted-export activity returned HTTP 200.
+
 ## Account library and export playback (2026-12-13)
 
 - Studio exposes all projects, saved drafts, and export history. Save draft archives the project and frees the active slot. Account export history includes the originating project and uses authenticated playback for available MP4s. Admin user details label saved drafts and retain separate generation and export activity.

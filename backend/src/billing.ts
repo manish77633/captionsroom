@@ -72,10 +72,11 @@ export function createBilling(env: BillingEnv) {
     providerId,
     paymentId,
     available,
-    async webMinutes(owner: string, now: Date) {
-      if (!configured) return 0;
+    async webTier(owner: string, now: Date, liveOnly=false):Promise<'free'|'web-creator'|'web-studio'> {
+      if (!configured || (liveOnly && mode!=='live')) return 'free';
       const paid = await Subscription.find({owner,mode,plan:{$in:['web-creator','web-studio']},paidThrough:{$gt:now}}).select('plan').lean();
-      return Math.max(0,...paid.map(row => billingPlans[row.plan as BillingPlan].minutes));
+      if(paid.some(row=>row.plan==='web-studio')) return 'web-studio';
+      return paid.some(row=>row.plan==='web-creator')?'web-creator':'free';
     },
     async account(owner: string) {
       if (!configured) return {catalog,subscriptions:[],payments:[]};

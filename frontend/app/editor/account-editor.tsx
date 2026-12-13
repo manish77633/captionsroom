@@ -9,7 +9,7 @@ export function AccountEditor({id}: {id:string}) {
     <p className="hint" style={{padding:'8px 16px'}}>
       <Link href="/studio">Back to projects</Link> · {project.name} · Caption edits and exports save to your account. The source video stays in this browser.
     </p>
-    <PreviewWorkspace key={project.id} scope={project.id}
+    <PreviewWorkspace key={project.id} scope={project.id} mediaLimits={project.mediaLimits}
       snapshot={{revision:project.revision,editor:project.editor,mediaKey:project.localMediaKey}} />
   </div>} />;
 }

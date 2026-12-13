@@ -1,6 +1,7 @@
 import { captionEmphasisAt, captionFontWeight, tokenizeCaption, estimateWordTimings, type Caption, type CaptionWord, type Editor, type Style } from './editor.ts';
 import { getTemplate } from './templates/index.ts';
 import { inkColor, inkPolygon, inkProgress, inkSize } from './caption-ink.ts';
+import type {ExportResolution} from './export-policy.ts';
 
 export function resolveCaptionStyle(style:Style,caption:Caption):Style {
   const merged={...style,...caption.style};
@@ -769,8 +770,10 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
   ];
   return [...lines,...events].join('\n') + '\n';
 }
-export function outputDimensions(width: number, height: number, resolution: 'original'|'720'|'1080') {
-  const scale = resolution === 'original' ? 1 : Math.min(Number(resolution) / Math.min(width,height), 7680 / Math.max(width,height));
+export function outputDimensions(width: number, height: number, resolution:ExportResolution,maxShortEdge=Infinity) {
+  const shortEdge=Math.min(width,height);
+  const target=resolution==='original'?shortEdge:resolution==='4k'?2160:Number(resolution);
+  const scale=Math.min(target/shortEdge,maxShortEdge/shortEdge,7680/Math.max(width,height));
   return [width,height].map(n => Math.max(2, Math.round(n * scale / 2) * 2)) as [number,number];
 }
 

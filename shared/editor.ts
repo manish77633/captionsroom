@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { videoClipSchema } from './video-clip.ts';
 import { deepgramLanguages } from './transcription-languages.ts';
 import { templateIds } from './templates/ids.ts';
+import {exportFrameRates,exportQualities,exportResolutions} from './export-policy.ts';
 
 const multiFaceFonts=['Poppins','Barlow','Barlow Condensed','Figtree'] as const;
 const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
@@ -271,7 +272,7 @@ export const language = z.object({
   target: z.enum(['Hindi','English',...deepgramLanguages]).optional(),
 });
 export const exportSettings = z.object({
-  resolution: z.enum(['original','720','1080']), quality: z.enum(['standard','high','maximum']),
+  resolution:z.enum(exportResolutions),quality:z.enum(exportQualities),fps:z.enum(exportFrameRates).default('source'),
 });
 export const queues = ['metadata','transcription','render','cleanup'] as const;
 export type QueueName = typeof queues[number];

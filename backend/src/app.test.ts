@@ -24,6 +24,70 @@ const {app,close}=createApp(testEnv);
 afterAll(close);
 
 describe('API boundaries',()=>{
+  it('enforces plan-specific export and generation limits at the account API',async()=>{
+    const owner='0123456789abcdef01234567',project='0123456789abcdef01234569';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const deployment=createApp({...testEnv,RAZORPAY_KEY_ID:'rzp_test_key',RAZORPAY_KEY_SECRET:'unit-test-secret',RAZORPAY_WEBHOOK_SECRET:'test-webhook-secret'});
+    const media={_id:project,source:'original.mp4',audio:true,duration:60,revision:0};
+    let tier='free';
+    const mocks=[vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
+      vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,storageLimit:0} as never),
+      vi.spyOn(Project,'findOne').mockImplementation(()=>Promise.resolve(media) as never),
+      vi.spyOn(Project,'aggregate').mockResolvedValue([]),
+      vi.spyOn(Processing,'aggregate').mockResolvedValue([]),
+      vi.spyOn(Subscription,'find').mockReturnValue({select:()=>({lean:async()=>tier==='free'?[]:[{plan:tier}]})} as never)];
+    const post=(path:string)=>request(deployment.app).post('/api/projects/'+project+path).set('Origin',origin).set('Cookie','cr_access='+access);
+    const render=(resolution:string,quality:string,fps:string)=>post('/exports').send({resolution,quality,fps,revision:0});
+    try {
+      expect((await render('4k','maximum','60')).status).toBe(403);
+      media.duration=61;
+      expect((await render('720','standard','30')).status).toBe(422);
+      expect((await post('/transcribe').send({spoken:'Hindi',script:'original'})).status).toBe(422);
+      tier='web-creator';
+      media.duration=300;
+      expect((await render('4k','maximum','60')).status).toBe(403);
+      expect((await render('1080','high','60')).body.error).toBe('Storage allowance exceeded');
+      media.duration=301;
+      expect((await render('1080','high','60')).status).toBe(422);
+      tier='web-studio';
+      media.duration=900;
+      expect((await render('4k','maximum','60')).body.error).toBe('Storage allowance exceeded');
+      media.duration=901;
+      expect((await render('4k','maximum','60')).status).toBe(422);
+    } finally {
+      mocks.forEach(mock=>mock.mockRestore());
+      await deployment.close();
+    }
+  });
+
+  it('scopes export deletion to its owner and preserves billed bytes and job history',async()=>{
+    const preview=createApp(testEnv,{accountPreview:true});
+    const owner='0123456789abcdef01234567';
+    const exportId='0123456789abcdef01234568';
+    const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'user'} as never);
+    const lease=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+    const find=vi.spyOn(Processing,'findOne').mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({status:'completed',bytes:1024} as never)
+      .mockResolvedValueOnce({status:'deleted',bytes:1024} as never);
+    const change=vi.spyOn(Processing,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+    const remove=()=>request(preview.app).delete('/api/exports/'+exportId).set('Origin',origin).set('Cookie','cr_access='+access);
+    try {
+      expect((await remove()).status).toBe(404);
+      expect(change).not.toHaveBeenCalled();
+      expect((await remove()).status).toBe(200);
+      expect(find.mock.calls[1]?.[0]).toMatchObject({owner,kind:'render'});
+      expect(change).toHaveBeenCalledWith(expect.objectContaining({owner,status:'completed'}),
+        {$set:{status:'deleted'},$unset:{result:1}});
+      expect((await remove()).status).toBe(200);
+      expect(change).toHaveBeenCalledTimes(1);
+    } finally {
+      session.mockRestore();user.mockRestore();lease.mockRestore();find.mockRestore();change.mockRestore();
+      await preview.close();
+    }
+  });
+
   it('requires an account for billing and scopes profile writes to the authenticated owner',async()=>{
     expect((await request(app).get('/api/billing')).status).toBe(401);
     const owner='0123456789abcdef01234567';
@@ -273,7 +337,7 @@ describe('API boundaries',()=>{
     const owner='0123456789abcdef01234567',project='0123456789abcdef01234569';
     const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
     const find=vi.spyOn(Project,'findOne').mockResolvedValueOnce(null).mockResolvedValue({_id:project} as never);
-    const aggregate=vi.spyOn(Processing,'aggregate').mockResolvedValueOnce([{usedSeconds:1800}]).mockResolvedValue([{usedSeconds:1792}]);
+    const aggregate=vi.spyOn(Processing,'aggregate').mockResolvedValueOnce([{usedSeconds:300}]).mockResolvedValue([{usedSeconds:292}]);
     const create=vi.spyOn(Processing,'create').mockResolvedValue({} as never);
     const mocks=[vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
       vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,jobLimit:2} as never),

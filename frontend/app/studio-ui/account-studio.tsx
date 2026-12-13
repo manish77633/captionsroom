@@ -6,10 +6,12 @@ import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import { ApiError, api, message } from '../api';
 import { StudioShell } from './shell';
+import type {MediaLimits} from '../../../shared/export-policy';
 
 export type StudioAccount = {
   accountPreview?: boolean;
   previewOwner?: string;
+  mediaLimits?:MediaLimits;
   name: string; email: string; role: string; picture?:string; createdAt?:string; lastSeen?:string; googleAccount?: boolean;
   maxUploadBytes: number; profile?: Record<string,string>; bytes: number; storageLimit: number; activeJobs: number; jobLimit: number;
   generation: { usedSeconds: number; reservedSeconds: number; limitSeconds: number; remainingSeconds: number; completed: number; resetsAt: string };
