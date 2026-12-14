@@ -44,7 +44,7 @@ const styleFields = z.object({
   highlightColor: color.nullable().optional(),
   appearance: z.enum(Object.keys(captionAppearances) as [keyof typeof captionAppearances,...(keyof typeof captionAppearances)[]]).optional(),
   decoration:z.literal('inkLoop').nullable().optional(),
-  textCase: z.enum(['original','uppercase','lowercase']).optional(),
+  textCase: z.enum(['original','sentence','uppercase','lowercase']).optional(),
   underline: z.boolean().optional(),
   emphasisFont: z.enum(fonts).nullable().optional(),
   emphasisWeight: z.literal(fontWeights).nullable().optional(),

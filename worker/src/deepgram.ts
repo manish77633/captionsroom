@@ -17,6 +17,18 @@ const responseSchema=z.object({
   }))}))}),
 });
 type ProviderWord=z.infer<typeof responseSchema>['results']['channels'][number]['alternatives'][number]['words'][number];
+const romanPlaceNames:Readonly<Record<string,string>>={dilli:'Delhi',dillii:'Delhi',delhi:'Delhi',
+  jayapur:'Jaipur',jaypur:'Jaipur',jaipur:'Jaipur'};
+const romanWord=(text:string)=>romanizeHindi(text).toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,'');
+const adjacentNumber=/^(?:\d|ek$|do$|teen$|tin$|char$|chaar$|panch$|paanch$|chhah?$|saat$|aath$|nau$|das$|bees$|bis$|tees$|tis$|chalis$|pachas$|pachaas$|sau$|hazaar$|hazar$|lakh$|laakh$|crore$|karod$|dedh$|dhai$|saadhe$)/u;
+
+function cleanRomanWord(text:string,previous:ProviderWord|undefined,next:ProviderWord|undefined){
+  const token=romanWord(text);
+  const place=Object.hasOwn(romanPlaceNames,token)?romanPlaceNames[token]:undefined;
+  const standaloneHundred=token==='sau' && ![previous,next].some(word=>word && adjacentNumber.test(romanWord(word.word)));
+  const replacement=place ?? (standaloneHundred?'100':undefined);
+  return replacement?text.replace(/[\p{L}\p{N}]+/u,replacement):text;
+}
 
 export class DeepgramProvider implements TranscriptionProvider {
   constructor(private readonly key:string){}
@@ -32,6 +44,10 @@ export class DeepgramProvider implements TranscriptionProvider {
     const query=new URLSearchParams({model:'nova-3',language:languageCode,punctuate:'true'});
     const hints=bilingual?['hi','en']:multilingualHint?[code]:[];
     for(const hint of hints) query.append('language_hint',hint);
+    const roman=script==='Roman Hindi' && (bilingual || spoken==='auto' || code==='hi');
+    if(roman){
+      for(const place of ['Delhi','Jaipur','दिल्ली','जयपुर']) query.append('keyterm',place);
+    }
     const response=await fetch('https://api.deepgram.com/v1/listen?'+query,{
       method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':extname(audio)==='.wav'?'audio/wav':'audio/mpeg'},
       body:await readFile(audio,{signal}),signal,
@@ -53,11 +69,13 @@ export class DeepgramProvider implements TranscriptionProvider {
       words=[];
       review=false;
     }
-    for(const word of alternative?.words??[]){
+    const providerWords=alternative?.words??[];
+    for(const [index,word] of providerWords.entries()){
       const punctuated=word.punctuated_word?.trim();
       const raw=punctuated && /^\S+$/u.test(punctuated)?punctuated:word.word.trim();
-      const hindi=spoken==='Hindi' || (bilingual || spoken==='auto') && (!word.language || word.language==='hi');
-      const text=script==='Roman Hindi' && hindi?romanizeHindi(raw):raw;
+      const hindi=code==='hi' || (bilingual || spoken==='auto') && (!word.language || word.language==='hi');
+      const display=script==='Roman Hindi' && hindi?romanizeHindi(raw):raw;
+      const text=roman?cleanRomanWord(display,providerWords[index-1],providerWords[index+1]):display;
       const start=Math.max(previousEnd,word.start);
       const end=Math.min(duration,word.end);
       if(!/^\S+$/u.test(text) || text.length>500 || end<=start) continue;

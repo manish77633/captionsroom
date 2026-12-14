@@ -159,13 +159,33 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       if(durationError) throw new Error(durationError);
       const fingerprint=await videoFingerprint(file);
       const key=scope ? scope+':'+fingerprint : fingerprint;
-      if(serverSnapshot.current?.mediaKey && serverSnapshot.current.mediaKey!==key)
-        throw new Error('Choose the original video to reopen this draft, or use Replace video to start a new project.');
       await saveCurrent.current?.();
-      const editor=await restoreEditor(key,info.duration);
+      const current=serverSnapshot.current;
+      const replacing=Boolean(scope && current && current.mediaKey!==key &&
+        (current.mediaKey || current.editor.captions.length));
+      let editor:Editor|undefined;
+      if(replacing && current){
+        const lastCaptionEnd=current.editor.captions.at(-1)?.end ?? 0;
+        if(lastCaptionEnd>info.duration)
+          throw new Error(`This draft has subtitles through ${lastCaptionEnd.toFixed(2)} s. Choose a video at least that long to keep all subtitle timings.`);
+        editor={...current.editor,video:undefined};
+      } else {
+        editor=await restoreEditor(key,info.duration);
+      }
       const saved={file,key,...info};
-      await savePreviewVideo(saved,scope);
-      if(scope) await saveLocalProjectEdit(scope);
+      if(replacing && editor){
+        const previous=await loadPreviewVideo(scope);
+        await saveCaptions(key,editor);
+        await savePreviewVideo(saved,scope);
+        try {await saveAccountEditor(editor,key,info.duration);}
+        catch(error){
+          await savePreviewVideo(previous??null,scope);
+          throw error;
+        }
+      } else {
+        await savePreviewVideo(saved,scope);
+      }
+      if(scope) await saveLocalProjectEdit(scope).catch(()=>{});
       selectVideo(saved,editor,url);
     } catch(error) {
       URL.revokeObjectURL(url);

@@ -18,6 +18,15 @@ const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world>
 const editor:Editor = {style:defaultStyle,captions:[caption]};
 
 describe('subtitle serialization', ()=>{
+  it('capitalizes the first cased letter in layout and ASS without editing the caption',()=>{
+    const style=editorSchema.parse({style:{...defaultStyle,size:3,textCase:'sentence'},captions:[]}).style;
+    const cue={id:'sentence',start:0,end:2,text:'“age jo iPhone”'};
+    const layout=captionPresentation(style,cue,1080,1920);
+    expect(layout.lines.flat().map(word=>word.text)).toEqual(['“Age','jo','iPhone”']);
+    const project={style,captions:[cue]};
+    expect(subtitleFile('ass',project,1080,1920)).toContain('“Age jo iPhone”');
+    expect(subtitleFile('srt',project,1080,1920)).toContain(cue.text);
+  });
   it('keeps all Glass words in the row and emits a separately fading rounded blur mask',()=>{
     const style=templates['Liquid Glass'];
     const captions=[{id:'glass',start:0,end:3,text:'All these words start dim'}];

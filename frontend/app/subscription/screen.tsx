@@ -99,6 +99,7 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
   const query=useQuery({queryKey:['billing'],queryFn:() => api<Billing>('/billing'),refetchInterval:15000,retry:false});
   const data=query.data;
   const active=data?.subscriptions.find(sub => billingPlans[sub.plan].product==='web' && sub.paidThrough && Date.parse(sub.paidThrough)>Date.now());
+  const currentTier=account.mediaLimits?.tier ?? active?.plan ?? 'free';
   async function action(work:()=>Promise<void>) {
     if (busy) return;
     setBusy(true);setError('');
@@ -115,7 +116,7 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
     {(error || query.error) && <p role="alert">{error || message(query.error)}</p>}
     {tab==='overview' && <>
       <section className="desk-panel desk-plan">
-        <header><span className="desk-icon"><Zap /></span><div><p>Current web plan</p><h2>{active ? billingPlans[active.plan].name : 'Free'}</h2></div></header>
+        <header><span className="desk-icon"><Zap /></span><div><p>Current web plan</p><h2>{currentTier==='free'?'Free':billingPlans[currentTier].name}</h2></div></header>
         <p>{(account.generation.remainingSeconds/60).toFixed(1)} minutes of transcription remaining this month.</p>
         <div className="desk-actions"><Link className="desk-button desk-primary" href="/subscription?tab=web">View web plans</Link><Link className="desk-button" href="/subscription?tab=billing">Billing history</Link></div>
       </section>

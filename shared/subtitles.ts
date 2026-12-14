@@ -2,6 +2,7 @@ import { captionEmphasisAt, captionFontWeight, tokenizeCaption, estimateWordTimi
 import { getTemplate } from './templates/index.ts';
 import { inkColor, inkPolygon, inkProgress, inkSize } from './caption-ink.ts';
 import type {ExportResolution} from './export-policy.ts';
+import {captionFontAdvances} from './caption-font-advances.ts';
 
 export function resolveCaptionStyle(style:Style,caption:Caption):Style {
   const merged={...style,...caption.style};
@@ -209,9 +210,10 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
   const lines:GlyphRun[][]=[];
   let index=0;
   for(const paragraph of caption.text.replace(/\r\n?/g,'\n').split('\n')){
+    const display=style.textCase==='sentence'?paragraph.replace(/\p{Cased_Letter}/u,letter=>letter.toUpperCase()):paragraph;
     let line:GlyphRun[]=[];
     let used=0;
-    for(const {0:token} of paragraph.matchAll(/\S+/gu)){
+    for(const {0:token} of display.matchAll(/\S+/gu)){
       const word=style.textCase==='uppercase'?token.toUpperCase():style.textCase==='lowercase'?token.toLowerCase():token;
       const graphemes=Array.from(segmenter.segment(word),part=>part.segment);
       const font=captionRunFont(word,style);
@@ -244,7 +246,16 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     }
     lines.push(line);
   }
-  return {style,fontSize,letterSpacing,lineHeight:fontSize*(style.lineSpacing??1.08),stroke:style.outline*height/720,shadow:style.shadow*height/720,x,y,maxWidth,lines};
+  const layout={style,fontSize,letterSpacing,lineHeight:fontSize*(style.lineSpacing??1.08),stroke:style.outline*height/720,shadow:style.shadow*height/720,x,y,maxWidth,lines};
+  if(style.appearance!=='liquidGlass' || !style.glass) return layout;
+  const glass=style.glass;
+  const {w,h}=glassDimensions(layout,glass);
+  const scale=Math.min(1,Math.max(1,width*.94-4)/w,Math.max(1,height*.94-4)/h);
+  const fitted={...layout,fontSize:fontSize*scale,letterSpacing:letterSpacing*scale,lineHeight:layout.lineHeight*scale};
+  const box=glassDimensions(fitted,glass);
+  const anchor=style.alignment==='left'?0:style.alignment==='right'?1:.5;
+  const left=Math.max(width*.03,Math.min(width*.97-box.w,x-box.w*anchor));
+  return {...fitted,x:left+box.w*anchor,y:Math.max(box.h/2,Math.min(height-box.h/2,y))};
 }
 
 export function activeWordIndex(caption:Caption,time:number) {
@@ -297,24 +308,51 @@ export function glassWordPaint(style:Style,glass:NonNullable<Style['glass']>,wor
   return {color,opacity:glass.upcomingStrength+(1-glass.upcomingStrength)*lit};
 }
 
-function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullable<Style['glass']>){
-  const {style,lines,fontSize,lineHeight,letterSpacing,x,y}=layout;
+function glassAdvance(style:Style,font:Style['font'],text:string){
+  const stem=font.replaceAll(' ','');
+  const weight=captionFontWeight(style,font);
+  const face=({400:'',500:'Medium',600:'SemiBold',700:'Bold',800:'ExtraBold'} as const)[weight];
+  const upright=face?stem+'-'+face:stem+'-Regular';
+  const italicFace=stem+'-'+face+(font==='DejaVu Sans' || font==='DejaVu Sans Mono'?'Oblique':'Italic');
+  const advances=(style.italic?captionFontAdvances[italicFace]:undefined) ??
+    captionFontAdvances[upright] ?? captionFontAdvances[stem] ?? captionFontAdvances[stem+'-Regular'];
+  return Array.from(segmenter.segment(text),({segment})=>{
+    const code=segment.charCodeAt(0);
+    const advance=segment.length===1 && code>=32 && code<=126?advances?.[code-32]:undefined;
+    if(advance) return advance/1000;
+    const components=Array.from(segment).filter(character=>!/[\p{Mark}\u200c\u200d]/u.test(character)).length;
+    return Math.max(widthInEm(segment,font),components*.9);
+  }).reduce((sum,value)=>sum+value,0);
+}
+
+function glassDimensions(layout:{style:Style;lines:GlyphRun[][];fontSize:number;lineHeight:number;letterSpacing:number},glass:NonNullable<Style['glass']>){
+  const {style,lines,fontSize,lineHeight,letterSpacing}=layout;
   const words=lines.flat();
-  const textWidth=words.reduce((sum,word)=>sum+Array.from(segmenter.segment(word.text),({segment})=>{
-    const em=widthInEm(segment,captionRunFont(word.text,style));
-    return Math.max(1,em*fontSize*(em===.67 ? .82 : 1)+letterSpacing);
-  }).reduce((a,b)=>a+b,0),0)+Math.max(0,words.length-1)*fontSize*.25;
-  const w=Math.max(1,textWidth+fontSize*(glass.paddingX*2+.06));
-  const h=Math.max(1,lineHeight+fontSize*glass.paddingY*2);
-  const left=x-w/2,top=y-h/2;
-  const r=Math.min(w/2,h/2,glass.radius*fontSize);
+  const text=words.map(word=>word.text).join(' ');
+  const textAdvance=words.reduce((sum,word)=>sum+glassAdvance(style,captionRunFont(word.text,style),word.text),0)
+    +Math.max(0,words.length-1)*glassAdvance(style,style.font,' ');
+  // Keep a little clearance for libass hinting and italic glyph overhang.
+  const gutter=Math.max(2,fontSize*(style.italic ? .16 : .08));
+  const textWidth=Math.max(1,textAdvance*fontSize+Array.from(text).length*Math.max(0,letterSpacing));
+  const inset=fontSize*glass.paddingX+gutter;
+  return {w:textWidth+inset*2,h:Math.max(1,lineHeight+fontSize*glass.paddingY*2),inset};
+}
+
+function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullable<Style['glass']>){
+  const {style,fontSize,x,y}=layout;
+  const {w,h,inset}=glassDimensions(layout,glass);
+  const left=x-(style.alignment==='center'?w/2:style.alignment==='right'?w:0),top=y-h/2;
+  const textX=style.alignment==='left'?left+inset:style.alignment==='right'?left+w-inset:x;
+  const r=Math.min(w/2,h/2,inset,glass.radius*fontSize);
   const c=r*.5523;
-  const format=(...values:number[])=>values.map(value=>Math.round(value*4)).join(' ');
-  const path='m '+format(r,0)+' l '+format(w-r,0)+' b '+format(w-r+c,0,w,r-c,w,r)+
+  const roundedPath=(originX:number,originY:number)=>{
+    const format=(...values:number[])=>values.map((value,index)=>Math.round((value+(index%2?originY:originX))*4)).join(' ');
+    return 'm '+format(r,0)+' l '+format(w-r,0)+' b '+format(w-r+c,0,w,r-c,w,r)+
     ' l '+format(w,h-r)+' b '+format(w,h-r+c,w-r+c,h,w-r,h)+
     ' l '+format(r,h)+' b '+format(r-c,h,0,h-r+c,0,h-r)+
     ' l '+format(0,r)+' b '+format(0,r-c,r-c,0,r,0);
-  return {left,top,w,h,path};
+  };
+  return {left,top,w,h,textX,path:roundedPath(0,0),clip:roundedPath(left,top)};
 }
 
 export function glassBackdropMasks(editor:Editor,width:number,height:number){
@@ -588,7 +626,8 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
           return '{\\1c'+toBgr(before.color)+glyphOpacity(before.opacity*style.opacity)+
             '\\t(0,'+duration+',\\1c'+toBgr(after.color)+glyphOpacity(after.opacity*style.opacity)+')}'+glyphs.get(run)!.plain;
         }).join(' ');
-        events.push('Dialogue: 2,'+from+','+to+','+name+',,0,0,0,,'+assPosition(x,y,x,y,duration)+
+        const fit='{\\fs'+assFontSize(style.font,fontSize)+'\\fsp'+layout.letterSpacing.toFixed(3)+'\\clip(3,'+box.clip+')}';
+        events.push('Dialogue: 2,'+from+','+to+','+name+',,0,0,0,,'+assPosition(box.textX,y,box.textX,y,duration)+fit+
           assFade(glassOpacity(caption,glass,start),glassOpacity(caption,glass,end),duration)+body);
       }
       continue;

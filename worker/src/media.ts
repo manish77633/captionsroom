@@ -61,11 +61,14 @@ export async function writeCaptionRenderFiles(directory:string,editor:Editor,wid
   return masks.map(mask=>mask.blur);
 }
 
-function glassGraph(input:string,blurLevels:number[],subtitles:string){
+function glassGraph(input:string,blurLevels:number[],subtitles:string,width:number,height:number){
   const segments=blurLevels.map((blur,index)=>{
     const current=index?`[glass${index-1}]`:input;
+    const soften=blur>=6
+      ? `,scale=${Math.ceil(width/2)}:${Math.ceil(height/2)}:flags=area,gblur=sigma=${blur/2},scale=${width}:${height}:flags=bilinear`
+      : blur?`,gblur=sigma=${blur}`:'';
     return `${current}format=gbrp,split=3[base${index}][frost${index}][shape${index}];`+
-      `[frost${index}]format=yuv444p,eq=saturation=1.4${blur?`,gblur=sigma=${blur}`:''},format=gbrp[soft${index}];`+
+      `[frost${index}]format=yuv444p,eq=saturation=1.4${soften},format=gbrp[soft${index}];`+
       `[shape${index}]format=yuv444p,drawbox=c=black:t=fill,ass=glass-${blur}.ass,format=gbrp[glassmask${index}];`+
       `[base${index}][soft${index}][glassmask${index}]maskedmerge[glass${index}]`;
   });
@@ -74,6 +77,7 @@ function glassGraph(input:string,blurLevels:number[],subtitles:string){
 
 export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number) {
   const crf={standard:24,high:19,maximum:15}[quality];
+  const encodePreset={standard:'veryfast',high:'fast',maximum:'medium'}[quality];
   const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'')+(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`)+
     (outputFps?`,fps=${outputFps}`:'');
   const audioOff=omitAudio || clip?.muted;
@@ -83,14 +87,14 @@ export function renderArguments(source:string,width:number,height:number,quality
     speed===1?'':`aresample=async=1:first_pts=0,atempo=${speed}`].filter(Boolean);
   const transformed=clip && hasVideoTransform(clip);
   const picture=blurLevels.length?['-filter_complex_threads','1','-filter_complex',
-    (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles),'-map','[glassRendered]']:
+    (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
     transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
     ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
   return ['-i',source,...(replacement?[...audioInputOptions,'-i',replacement.file]:[]),...picture,
     ...(audioOff?['-an']:['-map',replacement?'1:a:0':'0:a:0?','-c:a','aac','-b:a',quality==='maximum'?'320k':'192k']),
     ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),
     '-fps_mode','vfr','-enc_time_base','filter',
-    '-c:v','libx264','-threads','2','-preset','medium','-crf',String(crf),
+    '-c:v','libx264','-threads','2','-preset',encodePreset,'-crf',String(crf),
     '-pix_fmt','yuv420p','-movflags','+faststart',
     '-progress','pipe:1','render.mp4'];
 }

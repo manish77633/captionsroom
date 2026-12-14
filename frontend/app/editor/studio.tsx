@@ -320,7 +320,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const resolution=resolutions.includes(requestedResolution)?requestedResolution:'original';
   const fps=frameRates.includes(requestedFps)?requestedFps:'source';
   const [editorDialog,setEditorDialog]=useState<
-    {title:string;description:string;submit:string;discard?:()=>void} & (
+    {title:string;description:string;submit:string;discard?:()=>void;keepSubtitles?:()=>void} & (
       {confirm:()=>void} | {name:string;confirm:(name:string)=>void}
     ) | null
   >(null);
@@ -537,8 +537,11 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   }
   function replaceVideo(){
     showEditorDialog({
-      title:'Replace video',description:'Save this project as a draft in Studio, or permanently discard it before choosing another video.',
+      title:'Replace video',description:onFinishProject && onChooseVideo
+        ? 'Keep this draft’s subtitles with a different video, or save it and start a separate project.'
+        : 'Save this project as a draft in Studio, or permanently discard it before choosing another video.',
       submit:'Save draft and continue',confirm:()=>finishProject(true),discard:()=>finishProject(false),
+      keepSubtitles:onFinishProject?onChooseVideo:undefined,
     });
   }
   useEffect(()=>()=>cleanController.current?.abort(),[]);
@@ -1324,7 +1327,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <div className="row"><button type="submit" className="accent">Apply</button><button type="button" onClick={()=>setFrameText(undefined)}>Cancel</button></div>
           </form>}
         </div> : onChooseVideo ? <div className="empty"><Film/><h2>Add a video</h2>
-          <button className="accent" disabled={mediaBusy} onClick={onChooseVideo}><Upload size={16}/> Choose video</button>
+          <button className="accent" disabled={mediaBusy} onClick={onChooseVideo}><Upload size={16}/> {onFinishProject?'Choose video and keep subtitles':'Choose video'}</button>
           {onFinishProject && <button type="button" disabled={mediaBusy || busy} onClick={replaceVideo}>Replace video</button>}
           {onLoadDemo && <button type="button" disabled={mediaBusy} onClick={onLoadDemo}>Load demo</button>}
         </div> : project.uploaded ? <div className="empty"><Film/><h2>Preparing your video</h2>
@@ -1507,7 +1510,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               },false)}><Download size={15}/> Download MP4</button>}
             </div>}
             {exportJob?.status==='failed' && <p className="error" role="alert">{exportJob.error || 'MP4 export failed. Try again.'}</p>}
-            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'Render a captioned MP4 from the original video. Maximum quality can make larger files.'}</p>
+            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'For a faster export, choose High or Standard quality and a lower resolution or frame rate.'}</p>
             {preview && !previewExporter ? <Link href="/signup" className="button accent">Create an account</Link> : <>
             <label>Resolution<select disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
               {resolutions.map(value=><option key={value} value={value}>{value==='original'?(policy?`Match source (up to ${policy.maxShortEdge===2160?'4K':policy.maxShortEdge+'p'})`:'Original'):value==='4k'?'4K':value+'p'}</option>)}
@@ -1563,6 +1566,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 onChange={event=>setEditorDialog({...editorDialog,name:event.target.value})}/></label>}
               <div className="row">
                 <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>
+                {editorDialog.keepSubtitles && <button type="button" onClick={()=>{editorDialog.keepSubtitles?.();setEditorDialog(null);}}>Replace and keep subtitles</button>}
                 {editorDialog.discard && <button type="button" onClick={()=>{editorDialog.discard?.();setEditorDialog(null);}}>Discard project</button>}
                 <button type="submit" className="accent" disabled={'name' in editorDialog && !editorDialog.name.trim()}>{editorDialog.submit}</button>
               </div>

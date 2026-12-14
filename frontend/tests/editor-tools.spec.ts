@@ -103,6 +103,8 @@ test('on-video caption edits, safe areas, word timeline and template search work
   await page.getByRole('button',{name:'Uppercase',exact:true}).click();
   await page.getByRole('button',{name:'Underline',exact:true}).click();
   await expect(overlay).toContainText('BETTER');
+  await page.getByRole('button',{name:'Capitalize first letter',exact:true}).click();
+  await expect(overlay).toContainText('better');
   await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue('A better subtitle');
   const pane=page.locator('.captions .pane-body');
   await expect(pane).toBeVisible();
@@ -212,6 +214,13 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   await expect(caption.locator('.caption-preview-word').last()).toHaveCSS('opacity','0.5');
   await settings.getByLabel('Backdrop blur slider').fill('8');
   await expect(caption).toHaveCSS('backdrop-filter','blur(8px) saturate(1.4)');
+  await page.getByRole('textbox',{name:'Caption text'}).first().fill('age jo batane vala hoon woh');
+  await settings.getByRole('button',{name:'ALL CAPS'}).click();
+  await settings.getByLabel('Font size slider').fill('14');
+  await expect(caption).toContainText('AGE JO BATANE VALA HOON WOH');
+  const [pill,frame]=await Promise.all([caption.boundingBox(),page.locator('.monitor .frame').boundingBox()]);
+  expect(pill!.x).toBeGreaterThan(frame!.x);
+  expect(pill!.x+pill!.width).toBeLessThan(frame!.x+frame!.width);
 });
 
 test('the video fills the center pane and fullscreen keeps the captions visible while timeline scrubs',async({page})=>{

@@ -10,6 +10,8 @@ The first release targets upload, transcription, caption editing, and export. Se
 | Creator | 5 minutes | 120 minutes | 1080p at 60 fps |
 | Studio | 15 minutes | 300 minutes | 4K at 60 fps |
 
+Administrator accounts receive Studio web entitlements through their role. Their subscription history still reflects actual purchases.
+
 Match source respects the plan ceiling. Selecting an explicit higher resolution upscales the original. Selecting 60 fps for a slower source repeats frames. Paid plans provide both 30 and 60 fps options. Clip duration and export choices are checked before generation or rendering, and cloud uploads are checked against actual media metadata.
 
 - [x] Reopen an exported video's original project from Export History to edit captions or generate a new transcript. Edit and playback require access to the source project and saved MP4, respectively.

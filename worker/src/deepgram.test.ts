@@ -67,6 +67,17 @@ it.each([
   expect(result.captions[0].words).toEqual([{text:expected,start:.2,end:.4}]);
 });
 
+it('cleans known Roman Hindi names and standalone hundreds without changing word onsets',async()=>{
+  const tokens=['दिल्ली,','jayapur','सौ','rupaye','do','sau'];
+  const words=tokens.map((word,index)=>({word,start:index*.25,end:(index+1)*.25,language:'hi'}));
+  const send=vi.fn().mockResolvedValue(Response.json({results:{channels:[{alternatives:[{transcript:tokens.join(' '),words}]}]}}));
+  vi.stubGlobal('fetch',send);
+  const result=await provider.transcribe(file,2,preferences,new AbortController().signal);
+  expect(result.captions[0].text).toBe('Delhi, Jaipur 100 rupaye do sau');
+  expect(result.captions[0].words?.map(word=>[word.start,word.end])).toEqual(words.map(word=>[word.start,word.end]));
+  expect(new URL(send.mock.calls[0][0]).searchParams.getAll('keyterm')).toEqual(['Delhi','Jaipur','दिल्ली','जयपुर']);
+});
+
 it('reports provider throttle status without exposing the provider body',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('provider payload',{status:429})));
   await expect(provider.transcribe(file,2,preferences,new AbortController().signal))

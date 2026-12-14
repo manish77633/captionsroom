@@ -5,10 +5,46 @@ import { expect, it } from 'vitest';
 import { defaultStyle, templates, type Caption } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import { copyCaptionFonts } from './caption-fonts.js';
-import { renderArguments, runMedia, videoInputOptions } from './media.js';
+import { renderArguments, runMedia, videoInputOptions, writeCaptionRenderFiles } from './media.js';
 
 const ffmpeg=process.env.TEST_FFMPEG_PATH;
 const ffprobe=process.env.TEST_FFPROBE_PATH;
+
+it.skipIf(!ffmpeg)('keeps a long uppercase Liquid Glass caption inside its exported pill',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'captionroom-glass-width-'));
+  const controller=new AbortController();
+  const ff=(args:string[])=>runMedia(ffmpeg!,['-nostdin','-v','error','-y',...args],dir,controller.signal);
+  const width=360,height=640;
+  const preset=templates['Liquid Glass'];
+  try{
+    await copyCaptionFonts(dir);
+    await ff(['-f','lavfi','-i',`color=black:s=${width}x${height}:r=25`,'-t','2.5','-c:v','libx264','source.mp4']);
+    for(const {fontWeight,size} of [{fontWeight:500,size:5.2},{fontWeight:700,size:5.2},{fontWeight:700,size:14}] as const){
+      const blur=await writeCaptionRenderFiles(dir,{style:{...preset,size,fontWeight,bold:fontWeight===700,textCase:'uppercase',
+        glass:{...preset.glass,color:'#b00000',opacity:1,sheen:false,shadow:false,edge:0}},
+        captions:[{id:'glass',start:0,end:2.5,text:'age jo batane vala hoon woh'}]},width,height);
+      await ff(renderArguments('source.mp4',width,height,'high',true,false,false,undefined,1,blur));
+      await ff(['-ss','1.84','-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','frame.raw']);
+      const pixels=await readFile(join(dir,'frame.raw'));
+      const text:number[]=[],box:number[]=[];
+      for(let y=550;y<602;y++){
+        for(let x=0;x<width;x++){
+          const offset=(y*width+x)*3;
+          const [r,g,b]=pixels.subarray(offset,offset+3);
+          if(Math.min(r,g,b)>150) text.push(x);
+          if(r>110 && g<35 && b<35) box.push(x);
+        }
+      }
+      expect(text.length).toBeGreaterThan(30);
+      expect(box.length).toBeGreaterThan(300);
+      expect(Math.min(...text)-Math.min(...box)).toBeGreaterThanOrEqual(8);
+      expect(Math.max(...box)-Math.max(...text)).toBeGreaterThanOrEqual(8);
+    }
+  } finally {
+    controller.abort();
+    await rm(dir,{recursive:true,force:true});
+  }
+},30000);
 
 it.skipIf(!ffmpeg || !ffprobe)('burns visible captions into an MP4 and preserves an audio stream',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'captionroom-media-test-'));

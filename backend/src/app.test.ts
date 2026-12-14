@@ -29,9 +29,10 @@ describe('API boundaries',()=>{
     const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
     const deployment=createApp({...testEnv,RAZORPAY_KEY_ID:'rzp_test_key',RAZORPAY_KEY_SECRET:'unit-test-secret',RAZORPAY_WEBHOOK_SECRET:'test-webhook-secret'});
     const media={_id:project,source:'original.mp4',audio:true,duration:60,revision:0};
+    const account={_id:owner,storageLimit:0,role:'user'};
     let tier='free';
     const mocks=[vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
-      vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,storageLimit:0} as never),
+      vi.spyOn(User,'findOne').mockResolvedValue(account as never),
       vi.spyOn(Project,'findOne').mockImplementation(()=>Promise.resolve(media) as never),
       vi.spyOn(Project,'aggregate').mockResolvedValue([]),
       vi.spyOn(Processing,'aggregate').mockResolvedValue([]),
@@ -50,6 +51,12 @@ describe('API boundaries',()=>{
       media.duration=301;
       expect((await render('1080','high','60')).status).toBe(422);
       tier='web-studio';
+      media.duration=900;
+      expect((await render('4k','maximum','60')).body.error).toBe('Storage allowance exceeded');
+      media.duration=901;
+      expect((await render('4k','maximum','60')).status).toBe(422);
+      tier='free';
+      account.role='admin';
       media.duration=900;
       expect((await render('4k','maximum','60')).body.error).toBe('Storage allowance exceeded');
       media.duration=901;

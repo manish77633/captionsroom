@@ -7,6 +7,34 @@ const probe=process.env.TEST_FFPROBE_PATH;
 const ffmpeg=process.env.TEST_FFMPEG_PATH;
 const speechSample=fileURLToPath(new URL('../public/videos/finance-0.mp4',import.meta.url));
 
+test('a saved draft accepts a replacement video and retains its timed subtitles',async({page})=>{
+  const id='0123456789abcdef01234567';
+  const cue={id:'original',start:1,end:4,text:'Keep these draft subtitles'};
+  let draft={revision:2,localMediaKey:id+':v1:'+'a'.repeat(64),
+    editor:{style:{font:'Figtree',size:5,color:'#ffffff',outlineColor:'#111111',background:'#111111',backgroundOpacity:0,
+      opacity:1,x:.5,y:.9,outline:0,shadow:0,bold:false,italic:false,alignment:'center'},captions:[cue]}};
+  await page.route('**/api/tab/*/projects/'+id,route=>route.fulfill({json:{
+    id,name:'Saved draft',accountPreview:true,previewOwner:id,uploaded:false,video:null,...draft,
+  }}));
+  await page.route('**/api/tab/*/projects/'+id+'/local-editor',async route=>{
+    const payload=route.request().postDataJSON();
+    expect(payload.revision).toBe(2);
+    expect(payload.editor.captions).toEqual([cue]);
+    expect(payload.mediaKey).not.toBe(draft.localMediaKey);
+    draft={revision:3,localMediaKey:payload.mediaKey,editor:payload.editor};
+    await route.fulfill({json:{revision:3}});
+  });
+  await page.goto('/editor/'+id);
+  await expect(page.getByRole('button',{name:'Choose video and keep subtitles'})).toBeVisible();
+  const input=page.getByLabel('Choose local video');
+  await input.setInputFiles(fileURLToPath(new URL('../public/videos/template-portrait.mp4',import.meta.url)));
+  await expect(page.getByText(/Choose a video at least that long/)).toBeVisible();
+  await input.setInputFiles(speechSample);
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
+  await page.reload();
+  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
+});
+
 test('the landing page leads to signup and account recovery',async({page})=>{
   await page.goto('/');
   await expect(page.getByRole('heading',{level:1})).toBeVisible();

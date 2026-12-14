@@ -1,6 +1,26 @@
 # Progress
 
+## Replace a local draft video and keep subtitles (2026-12-14)
+
+- Account preview drafts can accept a different source video while keeping saved subtitle text, timings, and styles. Source-specific clip adjustments reset for the replacement. A video that ends before the final subtitle is rejected with the minimum required duration.
+- Playwright exercised a saved draft with an intercepted account API and real video files. It verified the short-file error, unchanged caption data in the account save, and subtitle restoration after reload. The existing anonymous local upload test, TypeScript, and ESLint passed.
+
+## Roman Hindi cleanup and faster MP4 rendering (2026-12-14)
+
+- Deepgram Nova-3 requests now include Delhi and Jaipur keyterms for Roman Hindi. Post-processing normalizes their known spellings and converts standalone `sau` to `100` while retaining cue and word timing. A provider fixture verified the mappings, punctuation and timings, including leaving `do sau` intact. Live transcription was not run for this change.
+- Standard and High use faster H.264 encoder presets. Liquid Glass runs the broad blur at half width and height and composites its mask at full resolution. One local six-second 1080 × 1920 Maximum comparison took 22.87 seconds with the old blur and 12.00 seconds with the new blur. No timing was measured for the user's full clip.
+- TypeScript, ESLint, and all 112 Vitest tests passed with FFmpeg and FFprobe enabled. The restarted renderer returned HTTP 200.
+
+## Liquid Glass export fit (2026-12-14)
+
+- Liquid Glass now reduces oversized text to fit the padded pill within the video. The MP4 text shares the pill's rounded boundary with the frost mask. Browser and real FFmpeg tests verified the reported line at the maximum font-size setting, including side padding in the exported frame. All 112 Vitest tests passed with FFmpeg enabled. TypeScript and ESLint passed.
+- MP4 export now sizes the Liquid Glass pill and blur mask using the bundled font face's Latin glyph widths, tracking, and configured padding. Browser preview continues to fit the pill to the rendered line.
+- Real FFmpeg frame checks verified at least eight pixels of padding on both sides of “AGE JO BATANE VALA HOON WOH” at 360 × 640 in Medium and Bold. All 110 Vitest tests passed with FFmpeg enabled.
+- The Text inspector's Aa button now capitalizes the first cased letter in the caption layout and ASS/MP4 output. Original case remains available, and saved caption wording stays intact.
+
 ## Plan-based clip lengths, resolution and FPS
+
+- Administrator accounts now receive Studio web limits through their role. The running preview API returned a 900-second clip limit and an 18,000-second monthly generation allowance for the admin. The API regression test covers Studio exports for an admin without a paid subscription, including rejection at 901 seconds.
 
 - Free supports one-minute clips, five generation minutes per UTC month, and 720p at up to 30 fps. Creator supports five-minute clips, 120 monthly minutes and 1080p at up to 60 fps. Studio supports 15-minute clips, 300 monthly minutes and 4K at up to 60 fps. Paid limits use Razorpay entitlement and the configured billing mode.
 - Verified Free rejects 4K/60 fps and a 61-second clip. Real FFmpeg renders from a 720p/30 fps source returned 720p/30 fps, 1080p/60 fps and 4K/60 fps for their respective plans. API regression coverage verifies the 60-, 300- and 900-second boundaries. The running account API returned the five-minute base allowance, and retained the admin's prior 318 seconds of usage.

@@ -101,8 +101,10 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
     </Section>
     <Section title="Format">
       <div className="text-control"><span>Styles</span><div className="text-segment" role="group" aria-label="Letter case">
-        {([['original','Original case',CaseSensitive],['uppercase','Uppercase',CaseUpper],['lowercase','Lowercase',CaseLower]] as const).map(([value,label,Icon])=>
+        {([['sentence','Capitalize first letter',CaseSensitive],['uppercase','Uppercase',CaseUpper],['lowercase','Lowercase',CaseLower]] as const).map(([value,label,Icon])=>
           <button key={value} type="button" aria-label={label} title={label} aria-pressed={(style.textCase??'original')===value} onClick={()=>onChange({textCase:value})}><Icon size={16}/></button>)}
+        <button type="button" aria-label="Original case" title="Original case" aria-pressed={(style.textCase??'original')==='original'}
+          onClick={()=>onChange({textCase:'original'})}><RotateCcw size={15}/></button>
         <button type="button" aria-label="Italic" title="Italic" aria-pressed={style.italic} onClick={()=>onChange({italic:!style.italic})}><Italic size={15}/></button>
         <button type="button" aria-label="Underline" title="Underline" aria-pressed={Boolean(style.underline)} onClick={()=>onChange({underline:!style.underline})}><Underline size={15}/></button>
       </div></div>

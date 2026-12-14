@@ -8,6 +8,8 @@ The editor defaults to Original resolution and Maximum quality. Cloud exports re
 
 Liquid Glass draws its pill and timed word colors in ASS. The MP4 pipeline uses additional rounded, time-faded masks to blend blurred and saturated video into the pill area before drawing the caption. Standalone ASS contains the pill and word animation. The localized background effect is rendered by the MP4 pipeline.
 
+The Liquid Glass pill and backdrop mask share bounds calculated from the selected bundled font's ASCII advance widths, letter spacing, and box padding. Non-ASCII glyphs use the existing width estimate.
+
 Local MP4 exports can optionally use the selected preview speed. ASS is burned against source timestamps before FFmpeg retimes the video frames, and an audio tempo filter applies the same rate. Standalone subtitle downloads keep source timestamps.
 
 The browser and ASS export use the same cue anchors, per-caption styles, grapheme-aware line breaks, font files and timed-word selection. FFmpeg stages the bundled TrueType files in its render directory. ASS font sizes account for libass's Windows ascender and descender metrics so Devanagari glyphs retain their browser size. Noto Sans Devanagari is the explicit fallback for Devanagari words in Latin-first styles.
