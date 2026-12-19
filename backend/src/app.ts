@@ -34,6 +34,7 @@ import { addProcessingJob, scheduleProjectCleanup, startMaintenance, type JobQue
 import { billingEnv, createBilling } from './billing.js';
 import { AuditEvent } from './audit-event.js';
 import { safeReturnPath } from '../../shared/auth-destination.js';
+import {localRenderAccessHeader,readLocalRenderAccess} from './local-render-access.js';
 const localMediaKeySchema=z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/);
 const localExportDirectory=resolve('storage/account-preview/exports');
 
@@ -155,7 +156,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const findProject = async (req:Request,res:Response) =>
     await Project.findOne({_id:id(req.params.id),owner:owner(res),deleted:false}) ?? fail(404,'Project unavailable');
   const mediaProject = async (project:Awaited<ReturnType<typeof findProject>>) => ({
-    id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,transcript:project.transcript,
+    id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,
     duration:project.duration,width:project.width,height:project.height,audio:project.audio,
     uploaded:Boolean(project.source), video:project.preview ? await signMedia(project.preview) : null,
     ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
@@ -278,7 +279,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     next();
   },routes);
   app.use(['/api/v1','/api'],routes);
-  routes.get('/dev/health',(_req,res)=>{
+  if(env.NODE_ENV!=='production') routes.get('/dev/health',auth,admin,(_req,res)=>{
     res.set('Cache-Control','no-store').json({adapters:{
       accounts:accountPreview?'MOCK':'REAL',database:accountPreview?'MOCK':'REAL',
       queue:queue?'REAL':'MOCK',google:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?'REAL':'MOCK',
@@ -463,9 +464,13 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!await withQuota(res,()=>billing.cancel(owner(res),id))) return fail(404,'Subscription unavailable');
     res.json({});
   });
+  async function publicAccountUsage(user:string){
+    const {bytes,sourceBytes,previewBytes,exportBytes,pendingBytes,activeJobs,jobs}=await usage(user);
+    return {bytes,sourceBytes,previewBytes,exportBytes,pendingBytes,activeJobs,jobs};
+  }
   routes.get('/account',async(_req,res)=>{
     const user=res.locals.user;
-    res.json({name:user.name,email:user.email,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await usage(owner(res)),
+    res.json({name:user.name,email:user.email,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await publicAccountUsage(owner(res)),
       storageLimit:user.storageLimit,jobLimit:user.jobLimit,maxUploadBytes:env.MAX_UPLOAD_SIZE_MB*1024**2,
       mediaLimits:await mediaLimits(owner(res),res.locals.user.role),
       ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user.role)});
@@ -495,7 +500,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }))};
   }
   routes.get('/account/activity',async(req,res)=>res.json(await accountActivity(owner(res),req.query)));
-  routes.get('/account/usage',async(_req,res)=>res.json({...await usage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user.role)}));
+  routes.get('/account/usage',async(_req,res)=>res.json({...await publicAccountUsage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user.role)}));
   routes.patch('/account',async(req,res)=>{
     const fields=z.object({name,profile:profileFields.optional()}).parse(req.body);
     const update={name:fields.name,...Object.fromEntries(Object.entries(fields.profile ?? {}).map(([key,value])=>['profile.'+key,value]))};
@@ -691,9 +696,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const {clipSeconds}=await mediaLimits(user,res.locals.user.role);
       const remaining=(await generationUsage(user,res.locals.user.generationCredits,res.locals.user.role)).remainingSeconds;
       if(remaining<1) return fail(429,'Monthly subtitle generation allowance exceeded');
+      const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local transcription service is unavailable'));
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
         body:Readable.toWeb(req) as ReadableStream,
-        headers:{'Content-Type':'application/octet-stream',Origin:req.get('Origin')!,
+        headers:{'Content-Type':'application/octet-stream',Origin:req.get('Origin')!,[localRenderAccessHeader]:renderAccess,
           'X-Generation-Allowance-Seconds':String(remaining),'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal:AbortSignal.timeout(150_000)};
       const response=await fetch('http://127.0.0.1:'+port+'/api/local-preview/transcribe?'+query,request)

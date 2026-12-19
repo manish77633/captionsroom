@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, createReadStream } from 'node:fs';
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
@@ -75,9 +76,15 @@ function glassGraph(input:string,blurLevels:number[],subtitles:string,width:numb
   return segments.join(';')+`;[glass${blurLevels.length-1}]${subtitles}[glassRendered]`;
 }
 
-export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number) {
+export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number,useNvenc=false) {
   const crf={standard:24,high:19,maximum:15}[quality];
-  const encodePreset={standard:'veryfast',high:'fast',maximum:'medium'}[quality];
+  const encodePreset={standard:'veryfast',high:'faster',maximum:'fast'}[quality];
+  const cpuCount=availableParallelism();
+  const encoderThreads=Math.max(1,Math.min(8,cpuCount-1));
+  const glassThreads=Math.max(1,Math.min(4,Math.floor(cpuCount/4)));
+  const encoder=useNvenc
+    ? ['-c:v','h264_nvenc','-preset','p5','-tune','hq','-rc','vbr','-cq',String(crf),'-b:v','0']
+    : ['-c:v','libx264','-threads',String(encoderThreads),'-preset',encodePreset,'-crf',String(crf)];
   const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'')+(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`)+
     (outputFps?`,fps=${outputFps}`:'');
   const audioOff=omitAudio || clip?.muted;
@@ -86,7 +93,7 @@ export function renderArguments(source:string,width:number,height:number,quality
     cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:'',
     speed===1?'':`aresample=async=1:first_pts=0,atempo=${speed}`].filter(Boolean);
   const transformed=clip && hasVideoTransform(clip);
-  const picture=blurLevels.length?['-filter_complex_threads','1','-filter_complex',
+  const picture=blurLevels.length?['-filter_complex_threads',String(glassThreads),'-filter_complex',
     (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
     transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
     ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
@@ -94,7 +101,7 @@ export function renderArguments(source:string,width:number,height:number,quality
     ...(audioOff?['-an']:['-map',replacement?'1:a:0':'0:a:0?','-c:a','aac','-b:a',quality==='maximum'?'320k':'192k']),
     ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),
     '-fps_mode','vfr','-enc_time_base','filter',
-    '-c:v','libx264','-threads','2','-preset',encodePreset,'-crf',String(crf),
+    ...encoder,
     '-pix_fmt','yuv420p','-movflags','+faststart',
     '-progress','pipe:1','render.mp4'];
 }

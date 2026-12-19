@@ -7,7 +7,8 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, exportSettings, language, splitCaption } from '../../shared/editor.js';
 import {clipDurationError,exportAllowed,exportPolicies,renderFrameRate} from '../../shared/export-policy.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,timingSafeEqual } from 'node:crypto';
+import {localRenderAccessHeader,startLocalRenderAccess} from './local-render-access.js';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
 import { outputDimensions } from '../../shared/subtitles.js';
@@ -22,6 +23,8 @@ const metadataSchema=exportSettings.extend({
   editor:editorSchema,
 });
 const ffmpeg=process.env.FFMPEG_PATH || 'ffmpeg';
+let renderAccess:Buffer|undefined;
+let nvencAvailable:Promise<boolean>|undefined;
 const ffprobe=process.env.FFPROBE_PATH || 'ffprobe';
 const alignmentPython=resolve(process.env.LOCAL_ALIGNMENT_PYTHON || (process.platform==='win32'?'.venv-whisperx/Scripts/python.exe':'.venv-whisperx/bin/python'));
 const alignmentScript=resolve('worker/align-local.py');
@@ -33,7 +36,6 @@ let rendering=false;
 let renderProgress:{id:string;stage:'preparing'|'rendering'|'finalizing';percent?:number}|undefined;
 const transcription=transcriptionEnv.parse(process.env);
 const useDeepgram=transcription.TRANSCRIPTION_PROVIDER==='deepgram';
-const providerName=useDeepgram?'Deepgram':'Gemini';
 const mockTranscription=process.env.CAPTIONROOM_ADAPTER_MODE==='mock';
 const transcriber=mockTranscription?undefined:createTranscriber(transcription,1);
 const geminiQuota=localGeminiQuota(useDeepgram?'.env.preview-deepgram-usage.json':'.env.preview-usage.json',
@@ -43,7 +45,7 @@ const geminiQuota=localGeminiQuota(useDeepgram?'.env.preview-deepgram-usage.json
 function sendQuotaLimit(res:express.Response,usage:ReturnType<typeof geminiQuota.usage>){
   if(usage.retryAfterSeconds) res.set('Retry-After',String(usage.retryAfterSeconds));
   res.status(429).json({error:usage.remaining===0?'Today’s local caption budget is used. It resets at midnight Pacific time.':
-    `${providerName} cooldown is active. Try again when Generate subtitles is available.`});
+    'Caption generation is cooling down. Try again when Generate subtitles is available.'});
 }
 
 function requireLocalOrigin(req:express.Request,res:express.Response,next:express.NextFunction) {
@@ -65,11 +67,15 @@ function allowLocalRequest(_req:express.Request,res:express.Response,next:expres
 }
 
 app.get('/api/local-preview/health',(_req,res)=>res.json({available:true,maxVideoBytes}));
-app.get('/api/local-preview/gemini-usage',(_req,res)=>{
-  res.set('Cache-Control','no-store').json({provider:transcription.TRANSCRIPTION_PROVIDER,configured:Boolean(transcriber)||mockTranscription,mode:mockTranscription?'MOCK':'REAL',...geminiQuota.usage()});
+app.get('/api/local-preview/generation-usage',(_req,res)=>{
+  res.set('Cache-Control','no-store').json({configured:Boolean(transcriber)||mockTranscription,...geminiQuota.usage()});
 });
-app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_req,res,next)=>{
-  if(!transcriber&&!mockTranscription){res.status(503).json({error:`Set ${useDeepgram?'DEEPGRAM':'GEMINI'}_API_KEY in .env.preview and restart the local renderer.`});return;}
+app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(req,res,next)=>{
+  const access=Buffer.from(req.get(localRenderAccessHeader)??'');
+  if(!renderAccess || access.length!==renderAccess.length || !timingSafeEqual(access,renderAccess)){
+    res.status(401).json({error:'Sign in to generate subtitles from your project.'});return;
+  }
+  if(!transcriber&&!mockTranscription){res.status(503).json({error:'Caption generation is currently unavailable.'});return;}
   const usage=geminiQuota.usage();
   if(!mockTranscription&&(usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
   next();
@@ -120,7 +126,7 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
     const result=await transcriber!.transcribe(join(directory,audio.name),duration,preferences.data,abort.signal);
     abort.signal.throwIfAborted();
     if(!result.captions.length){
-      res.status(422).json({error:`${providerName} found no clear speech to caption in this video.`});return;
+      res.status(422).json({error:'No clear speech was found in this video.'});return;
     }
     if(preferences.data.target && preferences.data.target!==preferences.data.spoken){
       geminiQuota.complete();
@@ -145,8 +151,7 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
     if(status===429){
       try {geminiQuota.pause(120);} catch {console.warn('Could not save the Gemini cooldown.');}
       if(!res.destroyed) res.set('Retry-After',String(geminiQuota.usage().retryAfterSeconds)).status(429).json({
-        error:useDeepgram?'Deepgram rate limit reached. Check your Deepgram project quota before retrying.':
-          'Gemini rate limit reached. Check your project’s limits in Google AI Studio before retrying.'});
+        error:'Caption generation is busy. Wait for the cooldown and try again.'});
       return;
     }
     if(error instanceof z.ZodError) console.warn('Invalid transcription response fields',error.issues.map(issue=>issue.path.join('.')));
@@ -154,11 +159,11 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(_
       typeof (error as {status?:unknown})?.status==='number'?(error as {status:number}).status:undefined);
     if(res.destroyed) return;
     if(abort.signal.aborted){res.status(504).json({error:'Subtitle generation timed out. Your local caption budget is unchanged.'});return;}
-    if(status===503){res.status(503).json({error:`${providerName} is temporarily unavailable (503). Your local caption budget is unchanged. Try again after the cooldown.`});return;}
-    if(status===401 || status===403){res.status(502).json({error:`${providerName} denied access. Check the API key and project permissions.`});return;}
+    if(status===503){res.status(503).json({error:'Caption generation is temporarily unavailable. Try again after the cooldown.'});return;}
+    if(status===401 || status===403){res.status(502).json({error:'Caption generation is currently unavailable.'});return;}
     res.status(audioReady?502:422).json({error:audioReady?
-      `${providerName} could not generate usable captions. Try again or select a shorter clip.`:
-      'FFmpeg could not read the video audio. Try an MP4 with an AAC audio track.'});
+      'Could not generate usable captions. Try again or select a shorter clip.':
+      'The editor could not read the video audio. Try an MP4 with an AAC audio track.'});
   } finally {
     clearTimeout(timer);
     if(directory) await rm(directory,{recursive:true,force:true}).catch(()=>console.error('Could not clean up temporary transcription media.'));
@@ -172,7 +177,7 @@ app.get('/api/local-preview/render-progress/:id',(req,res)=>{
 
 app.post('/api/local-preview/align',requireLocalOrigin,allowLocalRequest,async(_req,res,next)=>{
   if(!await access(alignmentPython).then(()=>true,()=>false)){
-    res.status(503).json({error:'Install the local WhisperX environment to use Fix sync with audio.'});return;
+    res.status(503).json({error:'Audio sync is currently unavailable.'});return;
   }
   next();
 },express.raw({type:'multipart/form-data',limit:maxVideoBytes+2*1024**2,inflate:false}),async(req,res)=>{
@@ -219,7 +224,7 @@ app.post('/api/local-preview/align',requireLocalOrigin,allowLocalRequest,async(_
     if(res.destroyed) return;
     console.warn('Local audio alignment failed',error instanceof Error?error.message:'Unknown error');
     res.status(abort.signal.aborted?504:422).json({error:abort.signal.aborted?'Audio alignment timed out. Try a shorter video.':
-      'Audio alignment could not complete. Check the local WhisperX installation and model download.'});
+      'Audio alignment could not complete. Try again with a video that has clear speech.'});
   }finally{
     clearTimeout(timer);
     if(directory) await rm(directory,{recursive:true,force:true}).catch(()=>console.warn('Could not clean up local alignment media.'));
@@ -293,7 +298,7 @@ app.post('/api/local-preview/clean-audio',requireLocalOrigin,allowLocalRequest,
     await pipeline(createReadStream(output),res);
   } catch {
     if(!res.headersSent && !res.destroyed) res.status(signal.aborted?504:422).json({error:signal.aborted?
-      'Audio cleanup timed out. Try a shorter video.':'FFmpeg could not clean this audio track.'});
+      'Audio cleanup timed out. Try a shorter video.':'The editor could not clean this audio track.'});
   } finally {
     clearTimeout(timer);
     if(directory) await rm(directory,{recursive:true,force:true}).catch(()=>console.warn('Could not clean up audio enhancement media.'));
@@ -407,9 +412,20 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
       const glassBlurLevels=await writeCaptionRenderFiles(directory,parsed.editor,width,height);
       await copyCaptionFonts(directory);
       report('rendering',0);
-      await runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps)],directory,abort.signal,
+      const renderDirectory=directory;
+      const render=(gpu:boolean)=>runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
+        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps,gpu)],renderDirectory,abort.signal,
         seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
+      const eligible=parsed.quality!=='maximum' && width>=256 && height>=256 && Math.max(width,height)<=4096;
+      if(eligible) nvencAvailable??=runMedia(ffmpeg,['-nostdin','-v','error','-f','lavfi','-i','color=s=256x256',
+        '-frames:v','1','-c:v','h264_nvenc','-f','null','-'],directory,AbortSignal.timeout(5000)).then(()=>true,()=>false);
+      const gpu=eligible && await nvencAvailable===true;
+      try {await render(gpu);}
+      catch(error){
+        if(!gpu || abort.signal.aborted || !(error instanceof Error) || !/nvenc|cuda/i.test(error.message)) throw error;
+        report('rendering',0);
+        await render(false);
+      }
       report('finalizing');
       const result=join(directory,'render.mp4');
       await access(result,constants.R_OK);
@@ -422,7 +438,7 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
         console.error('Preview render failed',error instanceof Error?error.message:'Unknown error');
         res.status(abort.signal.aborted?504:invalid?400:422).json({error:abort.signal.aborted?
           'Export exceeded five minutes. Try 720p at Standard quality or a shorter clip.':
-          invalid?'Caption settings are invalid.':'FFmpeg could not render this video. Try 720p at Standard quality or an H.264 MP4 source.'});
+          invalid?'Caption settings are invalid.':'The editor could not render this video. Try 720p at Standard quality or an H.264 MP4 source.'});
       }
     } finally {
       clearTimeout(timer);
@@ -436,4 +452,13 @@ app.use((error:unknown,_req:express.Request,res:express.Response,next:express.Ne
   const oversized=(error as {status?:number}).status===413;
   res.status(oversized?413:400).json({error:oversized?`Video exceeds the ${localPreviewMaxMiB} MiB local upload limit.`:'Invalid video upload.'});
 });
-app.listen(port,'127.0.0.1',()=>console.info('Local FFmpeg renderer listening on 127.0.0.1:'+port));
+const server=app.listen(port,'127.0.0.1',()=>{
+  void startLocalRenderAccess(port).then(token=>{
+    renderAccess=Buffer.from(token);
+    console.info('Local FFmpeg renderer listening on 127.0.0.1:'+port);
+  }).catch(()=>{
+    console.error('Could not initialize local renderer access.');
+    server.close();
+    process.exitCode=1;
+  });
+});

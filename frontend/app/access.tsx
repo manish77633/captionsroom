@@ -9,6 +9,7 @@ import { useEffect,useState } from 'react';
 import { Brand } from './brand';
 import { tabApiUrl } from './tab-session';
 import { ApiError,api,message } from './api';
+import {safeReturnPath} from '../../shared/auth-destination';
 
 const forms={
   login:{title:'Welcome back',button:'Log in',endpoint:'login'},
@@ -16,7 +17,7 @@ const forms={
   'forgot-password':{title:'Reset your password',button:'Send reset link',endpoint:'forgot'},
   'reset-password':{title:'Choose a new password',button:'Save password',endpoint:'reset'},
 };
-export function AccessForm({mode,token}:{mode:keyof typeof forms;token:string}){
+export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:string;returnTo?:string}){
   const {register,handleSubmit,formState:{isSubmitting}}=useForm<{name:string;email:string;password:string}>();
   const [status,setStatus]=useState('');
   const [error,setError]=useState('');
@@ -38,31 +39,36 @@ export function AccessForm({mode,token}:{mode:keyof typeof forms;token:string}){
       if(!options.google || controller.signal.aborted) return;
       const currentOrigin=window.location.origin;
       if(options.googleOrigin && options.googleOrigin!==currentOrigin){
-        setGoogle(new URL('/'+mode+'?continue=google',options.googleOrigin).href);
+        const destination=new URL('/'+mode+'?continue=google',options.googleOrigin);
+        if(returnTo) destination.searchParams.set('returnTo',returnTo);
+        setGoogle(destination.href);
         return;
       }
-      const url=(await tabApiUrl('/auth/google'))+'?'+new URLSearchParams({origin:currentOrigin});
+      const query=new URLSearchParams({origin:currentOrigin});
+      if(returnTo) query.set('returnTo',returnTo);
+      const url=(await tabApiUrl('/auth/google'))+'?'+query;
       if(controller.signal.aborted) return;
       if(params.get('continue')==='google' && !result) window.location.replace(url);
       else setGoogle(url);
     }).catch(()=>{});
     return ()=>controller.abort();
-  },[mode]);
+  },[mode,returnTo]);
   const router=useRouter(), form=forms[mode];
   const queryClient=useQueryClient();
   return <main className="access"><Brand/><motion.section initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="panel authcard">
     <h1>{form.title}</h1>
+    {returnTo==='/studio' && (mode==='login' || mode==='signup') && <p className="quiet">Log in or create an account to use your own video and generate subtitles.</p>}
     {googleError && <p role="alert" className="error">{googleError}</p>}
     {google && <a className="button" href={google}>Continue with Google</a>}
     <form onSubmit={handleSubmit(async values=>{
       setError('');setStatus('');
       try {
-        const result=await api<{role?:string}>('/auth/'+form.endpoint,'POST',{...values,token});
+        const result=await api<{role?:string;redirectTo?:string}>('/auth/'+form.endpoint,'POST',{...values,token,returnTo});
         if(mode==='forgot-password') setStatus('If an account exists, a reset link will arrive by email.');
         else {
           await queryClient.cancelQueries();
           queryClient.clear();
-          router.replace(mode==='reset-password'?'/login':result.role==='admin'?'/admin':'/dashboard');
+          router.replace(mode==='reset-password'?'/login':safeReturnPath(result.redirectTo,result.role)??(result.role==='admin'?'/admin':'/dashboard'));
         }
       } catch(e){
         if(e instanceof ApiError && (e.message==='Service unavailable' || e.status===502 || e.status===503 || e.status===504)) {
@@ -85,7 +91,7 @@ export function AccessForm({mode,token}:{mode:keyof typeof forms;token:string}){
       <button className="accent" disabled={isSubmitting}>{isSubmitting?'Working…':form.button}</button>
     </form>
     {mode==='login' && <Link href="/forgot-password">Forgot password?</Link>}
-    <Link href={mode==='login'?'/signup':'/login'}>{mode==='login'?'Create an account':'Back to log in'}</Link>
+    <Link href={(mode==='login'?'/signup':'/login')+(returnTo?'?returnTo='+encodeURIComponent(returnTo):'')}>{mode==='login'?'Create an account':'Back to log in'}</Link>
   </motion.section></main>;
 }
 

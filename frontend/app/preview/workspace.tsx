@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewExportProgress, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
 import { useQueryClient } from '@tanstack/react-query';
+import {useRouter} from 'next/navigation';
+import {loginLink} from '../../../shared/auth-destination';
 import { ApiError,accountRequest,api,hasSeenAccount,message } from '../api';
 import { notifyGenerationUsage } from '../generation-notify';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
@@ -74,9 +76,10 @@ function requestExport(url:string,data:FormData,report:(progress:PreviewExportPr
 type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
 export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits}){
   const client=useQueryClient();
+  const router=useRouter();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
   const [showSample,setShowSample]=useState(!scope);
-  const [restoring,setRestoring]=useState(true);
+  const [restoring,setRestoring]=useState(Boolean(scope));
   const [problem,setProblem]=useState('');
   const [loading,setLoading]=useState(false);
   const [rendering,setRendering]=useState(false);
@@ -109,6 +112,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   }
 
   useEffect(()=>{
+    if(!scope) return;
     let cancelled=false;
     void (async()=>{
       try{
@@ -144,6 +148,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   }
 
   async function useVideo(file:File){
+    if(!scope) return;
     if(opening.current || rendering || transcribing) return;
     setProblem('');
     if(file.size<=0 || file.size>localPreviewMaxBytes){
@@ -248,6 +253,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   };
 
   const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
+    if(!scope) throw new Error('Sign in to generate subtitles.');
     setTranscribing(true);
     const timeout=AbortSignal.timeout(150_000);
     signal=AbortSignal.any([signal,timeout]);
@@ -256,18 +262,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       const query=new URLSearchParams({spoken,script});
       if(target) query.set('target',target);
       const options={method:'POST',headers:{'Content-Type':'application/octet-stream'},body:video,signal};
-      if(scope){
-        const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>('/projects/'+scope+'/local-transcribe?'+query,options);
-        notifyGenerationUsage(client);
-        return result.captions;
-      }
-      // Standalone preview is unmetered by the account ledger. Signed-in projects must use the owner-scoped route.
-      await requireAnonymousPreview();
-      const response=await fetch('/api/local-preview/transcribe?'+query,options);
-      const result=await response.json().catch(()=>null);
-      if(!response.ok || !Array.isArray(result?.captions)){
-        throw new Error(result?.error || 'Start the local renderer with npm run preview:render and try again.');
-      }
+      const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>('/projects/'+scope+'/local-transcribe?'+query,options);
+      notifyGenerationUsage(client);
       return result.captions;
     } catch(error){
       if(timeout.aborted) throw new Error('Subtitle generation timed out. Try again when the connection is stable.');
@@ -334,16 +330,23 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   };
 
   const mediaBusy=loading || rendering || transcribing;
+  function openStudio(){
+    void api('/account').then(()=>router.push('/studio'),error=>{
+      if(error instanceof ApiError && error.status===401) router.push(loginLink('/studio'));
+      else setProblem(message(error));
+    });
+  }
   return <div className="preview-workspace">
-    {!restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
+    {scope && !restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
       <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
-        onTranscribe={localPreview?transcribeVideo:undefined} onAlign={localPreview?alignVideo:undefined}
+        onTranscribe={scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
+        onAlign={localPreview?alignVideo:undefined}
         onCleanAudio={localPreview?enhanceAudio:undefined}
-        onImportAudio={localPreview?importAudio:undefined} onChooseVideo={()=>fileInput.current?.click()}
+        onImportAudio={localPreview?importAudio:undefined} onChooseVideo={scope?()=>fileInput.current?.click():openStudio}
         onFinishProject={scope && (selection || snapshot?.mediaKey) ? finishAccountProject : undefined}
-        onRemoveVideo={()=>void removeVideo(true)}
+        onRemoveVideo={scope?()=>void removeVideo(true):undefined}
         onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}
         mediaBusy={mediaBusy} mediaProblem={problem}
         loadWaveform={localPreview?loadWaveform:undefined}

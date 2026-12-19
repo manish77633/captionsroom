@@ -1,5 +1,7 @@
 import { expect,test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {fixtureProjectId,openAccountPreview} from './account-preview-fixture';
 import { defaultStyle,estimateWordTimings,type Caption } from '../../shared/editor';
 
 const demoCaptions:Caption[]=JSON.parse(readFileSync(new URL('../app/preview/demo-captions.json',import.meta.url),'utf8'));
@@ -223,6 +225,33 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   expect(pill!.x+pill!.width).toBeLessThan(frame!.x+frame!.width);
 });
 
+test('preview repeats until paused and both timeline modes expose move and trim handles',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/preview');
+  const video=page.locator('.frame video');
+  await expect(video).toHaveJSProperty('loop',true);
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.paused)).toBe(false);
+  await video.evaluate((element:HTMLVideoElement)=>{element.currentTime=element.duration-.1;});
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeLessThan(3);
+  await video.click();
+  await expect(video).toHaveJSProperty('paused',true);
+  await expect(video).toHaveJSProperty('loop',false);
+  await video.click();
+  await expect(video).toHaveJSProperty('paused',false);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  const clips=page.locator('.timeline-caption-clip');
+  await expect(clips.first()).toHaveCSS('cursor','grab');
+  await expect(clips.first().locator('[data-trim="start"]')).toHaveCSS('cursor','ew-resize');
+  await expect(clips.first().locator('[data-trim="end"]')).toHaveCSS('cursor','ew-resize');
+  await expect(clips.first().locator('svg')).toHaveCount(0);
+  const width=await clips.first().evaluate(node=>parseFloat(node.style.width));
+  await clips.first().press('Alt+Shift+ArrowRight');
+  await expect.poll(()=>clips.first().evaluate(node=>parseFloat(node.style.width))).toBeLessThan(width);
+  await page.getByRole('button',{name:'Word',exact:true}).click();
+  await expect(clips.first().locator('[data-trim="end"]')).toHaveCSS('cursor','ew-resize');
+  await expect(clips.first().locator('svg')).toHaveCount(0);
+});
+
 test('the video fills the center pane and fullscreen keeps the captions visible while timeline scrubs',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');
@@ -321,26 +350,36 @@ test('editor panels scroll independently and fit narrow viewports',async({page})
 });
 
 test('generation opens from the Captions header and returns to the generated list',async({page})=>{
-  await page.route('**/api/local-preview/gemini-usage',route=>route.fulfill({json:{
+  await page.route('**/api/local-preview/generation-usage',route=>route.fulfill({json:{
     configured:true,day:'2026-12-06',used:0,remaining:10,dailyLimit:10,retryAfterSeconds:0,
   }}));
-  await page.route('**/api/local-preview/transcribe?*',route=>route.fulfill({json:{
+  await page.route('**/api/tab/*/projects/'+fixtureProjectId+'/local-transcribe?*',route=>route.fulfill({json:{
     captions:[{id:'generated',start:0,end:2,text:'Woh bol rahi hai'}],
   }}));
-  await page.goto('/preview');
+  await openAccountPreview(page,[...demoCaptions]);
+  await page.getByLabel('Choose local video').setInputFiles(fileURLToPath(new URL('../public/mr-finance-demo.mp4',import.meta.url)));
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   const toggle=page.getByRole('button',{name:'Generate',exact:true});
   await toggle.click();
   const generate=page.getByRole('button',{name:'Generate subtitles',exact:true});
   const confirmation=page.getByRole('dialog',{name:'Regenerate subtitles'});
   await page.getByLabel('Spoken language').selectOption('mixed Hindi-English');
-  await page.getByLabel('Output script').selectOption('Roman Hindi');
+  const subtitleLanguage=page.getByLabel('Subtitle language',{exact:true});
+  const hindiScript=page.getByLabel('How should Hindi be written?',{exact:true});
+  await expect(subtitleLanguage).toHaveValue('');
+  await subtitleLanguage.selectOption('English');
+  await expect(hindiScript).toHaveCount(0);
+  await expect(page.getByText('How are you?',{exact:true})).toBeVisible();
+  await subtitleLanguage.selectOption('');
+  await hindiScript.selectOption({label:'Hindi (English letters)'});
+  await expect(page.getByText('Aap kaise hain?',{exact:true})).toBeVisible();
   await generate.click();
   await confirmation.getByRole('button',{name:'Cancel'}).click();
   await expect(confirmation).toBeHidden();
   await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(demoCaptions[0].text);
   if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click();
   await generate.click();
-  const request=page.waitForRequest(request=>request.url().includes('/api/local-preview/transcribe?'));
+  const request=page.waitForRequest(request=>request.url().includes('/local-transcribe?'));
   await confirmation.getByRole('button',{name:'Regenerate',exact:true}).click();
   const params=new URL((await request).url()).searchParams;
   expect(params.get('spoken')).toBe('mixed Hindi-English');

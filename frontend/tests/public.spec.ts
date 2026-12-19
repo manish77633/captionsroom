@@ -2,6 +2,7 @@ import { expect,test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import {fixtureProjectId,openAccountPreview} from './account-preview-fixture';
 
 const probe=process.env.TEST_FFPROBE_PATH;
 const ffmpeg=process.env.TEST_FFMPEG_PATH;
@@ -33,6 +34,16 @@ test('a saved draft accepts a replacement video and retains its timed subtitles'
   await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
   await page.reload();
   await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
+  const dialog=page.getByRole('dialog',{name:'Replace video'});
+  for(const width of [1440,360]){
+    await page.setViewportSize({width,height:800});
+    await page.getByRole('button',{name:'Replace video',exact:true}).click();
+    for(const name of ['Replace and keep subtitles','Save draft and continue','Discard project','Cancel']){
+      await expect(dialog.getByRole('button',{name,exact:true})).toBeVisible();
+    }
+    expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth && node.scrollHeight<=node.clientHeight)).toBe(true);
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  }
 });
 
 test('the landing page leads to signup and account recovery',async({page})=>{
@@ -78,8 +89,8 @@ test('the public editor edits, styles, saves and exports sample captions',async(
   await expect(firstCaption).toHaveValue('Take the winding road.');
 });
 
-test('a real video opens in the local editor and accepts manual captions',async({page})=>{
-  await page.goto('/preview');
+test('a real video opens in an account project and accepts manual captions',async({page})=>{
+  await openAccountPreview(page);
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
   await expect(page.getByRole('button',{name:'Replace video'})).toBeEnabled();
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
@@ -101,14 +112,27 @@ test('a real video opens in the local editor and accepts manual captions',async(
   await page.locator('.preview-toolbar').getByRole('button',{name:'Remove video',exact:true}).click();
   await page.reload();
   await expect(page.locator('.frame video')).toHaveCount(0);
-  await page.getByRole('button',{name:'Load demo',exact:true}).click();
-  await expect(page.locator('.frame video')).toHaveAttribute('src','/mr-finance-demo.mp4');
 });
+
+for(const action of ['Replace video','Generate']){
+  test('demo '+action+' opens login without a file picker or generation',async({page})=>{
+    await page.goto('/preview');
+    await expect(page.getByLabel('Choose local video')).toHaveCount(0);
+    await page.getByRole('button',{name:action,exact:true}).click();
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fstudio$/);
+    await expect(page.getByText('Log in or create an account to use your own video and generate subtitles.')).toBeVisible();
+    await expect(page.getByRole('link',{name:'Create an account'})).toHaveAttribute('href','/signup?returnTo=%2Fstudio');
+  });
+}
 
 test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   test.setTimeout(60_000);
   test.skip(!process.env.PLAYWRIGHT_EXISTING_URL || !probe || !ffmpeg,'Requires the local FFmpeg renderer and FFprobe.');
-  await page.goto('/preview');
+  await page.route('**/api/tab/*/projects/'+fixtureProjectId+'/local-exports?*',async route=>{
+    const response=await route.fetch({url:new URL('/api/local-preview/render',route.request().url()).href});
+    await route.fulfill({response});
+  });
+  await openAccountPreview(page);
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await page.getByRole('button',{name:'Add',exact:true}).click();

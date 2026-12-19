@@ -207,7 +207,7 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
     }
     const message=error instanceof Error && error.message==='Storage allowance exceeded' ? error.message :
       kind==='metadata' ? 'Unable to process this video. Check its format and duration.' :
-      kind==='transcription' ? 'Transcription failed. Check provider quota or retry.' :
+      kind==='transcription' ? 'Could not generate subtitles. Try again shortly.' :
       kind==='render' ? 'Video rendering failed. Retry the export.' : 'Media cleanup failed';
     const retry=job.attemptsMade+1<(job.opts.attempts || 1);
     await Processing.updateOne({_id:jobId},{status:retry?'retrying':'failed',active:retry,error:message});

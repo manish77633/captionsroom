@@ -91,11 +91,11 @@ const WORKFLOW_STEPS = [
 
     title: 'Upload clip & extract clean audio',
 
-    summary: 'Drop MP4 or MOV up to 500 MiB locally or queue cloud media. FFprobe inspects streams and FFmpeg builds a 16 kHz mono track.',
+    summary: 'Add an MP4 or MOV to prepare its audio for caption editing.',
 
-    specs: ['H.264 / AAC', '16 kHz PCM/MP3', 'Browser waveform'],
+    specs: ['H.264 / AAC', 'Audio extraction', 'Browser waveform'],
 
-    readout: 'ffmpeg -map 0:a:0 -af aresample=async=1:first_pts=0 -ar 16000',
+    readout: 'Audio ready for caption generation',
 
   },
 
@@ -105,9 +105,9 @@ const WORKFLOW_STEPS = [
 
     title: 'Transcribe & lock acoustic word sync',
 
-    summary: 'Generate Hindi, English, or Hinglish captions, then run local WhisperX alignment to refine the estimated word timings.',
+    summary: 'Generate Hindi, English, or Hinglish captions, then run audio sync to refine the estimated word timings.',
 
-    specs: ['Hindi · English · Hinglish', 'WhisperX word sync', 'Editable timings'],
+    specs: ['Hindi · English · Hinglish', 'Word sync', 'Editable timings'],
 
     readout: 'Review aligned words against the source audio',
 
@@ -123,7 +123,7 @@ const WORKFLOW_STEPS = [
 
     specs: ['9+ bundled fonts', 'Word pill & bounce', 'Reels / Shorts guides'],
 
-    readout: 'Shared layout engine · captionPresentation(style, width, height)',
+    readout: 'Review caption styles and placement in the preview',
 
   },
 
@@ -133,9 +133,9 @@ const WORKFLOW_STEPS = [
 
     title: 'Burn frame-accurate MP4 or export timelines',
 
-    summary: 'Export 720p, 1080p, or original resolution with libass burning the exact preview typography, or grab SRT, VTT, and ASS files.',
+    summary: 'Export 720p, 1080p, or original resolution with captions embedded, or grab SRT, VTT, and ASS files.',
 
-    specs: ['libass burn-in', '1080p MP4 + audio', 'SRT · VTT · ASS · JSON'],
+    specs: ['Burned-in captions', '1080p MP4 + audio', 'SRT · VTT · ASS · JSON'],
 
     readout: 'Render complete · 1080x1920 H.264/AAC · preview parity verified',
 
@@ -155,11 +155,11 @@ const MARQUEE_ITEMS = [
 
   { label: 'Roman Hinglish', icon: WaveformMarkIcon },
 
-  { label: 'WhisperX Word Sync', icon: TimelineSyncIcon },
+  { label: 'Word Sync', icon: TimelineSyncIcon },
 
   { label: 'Animated Word Pills', icon: WordPillGlyphIcon },
 
-  { label: '1080p libass Burn-in', icon: SparkGlyphIcon },
+  { label: 'Captioned MP4', icon: SparkGlyphIcon },
 
   { label: 'SRT · VTT · ASS Export', icon: CheckNodeIcon },
 
@@ -567,7 +567,7 @@ export function LandingExperience() {
 
                       <span className="cr-dropdown-icon"><TimelineSyncIcon width={17} height={17} /></span>
 
-                      <span><strong>WhisperX Word Sync</strong><span>Lock words onto audio beats</span></span>
+                      <span><strong>Word Sync</strong><span>Lock words onto audio beats</span></span>
 
                     </Link>
 

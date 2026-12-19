@@ -5,11 +5,12 @@ import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Rows3, Save, Scissors, Search, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
+import {TimelineCaptionClip,type ClipMode} from './timeline-caption-clip';
 import { ExportProgressCard } from './export-progress';
 import { captionAppearances, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, type BuiltInTemplate,type Caption,type Editor,type Style } from '../../../shared/editor';
 import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subtitleFile, templateMotionAt } from '../../../shared/subtitles';
@@ -22,7 +23,7 @@ import { clearHandedOffVideo, getHandedOffVideo } from '../studio/video-handoff'
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
 import {CaptionMarks,CaptionPresentationControls} from './caption-presentation-controls';
-import { GeminiUsage, useGeminiUsage } from './gemini-usage';
+import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
 import { TextInspector } from './text-inspector';
 import { RisingWordsControls } from './rising-words-controls';
@@ -38,9 +39,8 @@ import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
 import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
 import {readVideoMetadata} from '../preview/video-metadata';
 
-type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;transcript?:{timing:string};accountPreview?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
+type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
-type ClipGesture={caption:Caption; initialX:number; pixelsPerSecond:number; mode:'move'|'start'|'end'; moved:boolean};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
 export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number};
@@ -181,8 +181,9 @@ function readLocalPresets():PersonalPreset[]{
     });
   }catch{return [];}
 }
-export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
+export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
+  onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
   onAlign?:PreviewAligner;
   onCleanAudio?:PreviewAudioCleaner;
@@ -200,14 +201,15 @@ export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onAlign,o
   const project:Project=media ? {...media,revision:0,uploaded:true,editor:initialEditor ?? {style:defaultStyle,captions:[]}} :
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
-    preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onAlign={onAlign}
+    preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
     loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef}/>;
 }
 
-function Workspace({project,reload,preview,previewExporter,previewTranscriber,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
+function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
+  onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
@@ -240,7 +242,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [safeVisible,setSafeVisible]=useState(false);
   const [captionSetupOpen,setCaptionSetupOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
-  const [monitorMuted,setMonitorMuted]=useState(false);
+  const [monitorMuted,setMonitorMuted]=useState(true);
+  const [repeatPlayback,setRepeatPlayback]=useState(true);
   const [monitorVolume,setMonitorVolume]=useState(100);
   const [guideOpacity,setGuideOpacity]=useState(80);
   const [timelineMode,setTimelineMode]=useState<'line'|'word'>('line');
@@ -263,7 +266,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [alignmentGuides,setAlignmentGuides]=useState<{x?:number;y?:number}>({});
   const [playbackRate,setPlaybackRate]=useState(1);
   const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
-  const [zoom,setZoom]=useState(1), [clipDraft,setClipDraft]=useState<Caption>();
+  const [zoom,setZoom]=useState(1);
   const [captionsWidth,setCaptionsWidth]=useState<number>();
   const [inspectorWidth,setInspectorWidth]=useState<number>();
   const [editorWidth,setEditorWidth]=useState(1200);
@@ -284,7 +287,6 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [timingOffset,setTimingOffset]=useState('0');
   const [styleScope,setStyleScope]=useState<'all'|'selected'>('all');
   const [maxWords,setMaxWords]=useState('6'), [maxCharacters,setMaxCharacters]=useState('38'), [maxDuration,setMaxDuration]=useState('3');
-  const gesture=useRef<ClipGesture|undefined>(undefined);
   const [searchOpen,setSearchOpen]=useState(false), [search,setSearch]=useState(''), [replacement,setReplacement]=useState('');
   const video=useRef<HTMLVideoElement>(null);
   const captionBackup=useRef<HTMLInputElement>(null);
@@ -308,6 +310,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
   const showHindiScript=target==='Hindi' || (!target && ['auto','Hindi','mixed Hindi-English'].includes(spoken));
+  const subtitleExample=(target || spoken)==='English'?'How are you?':
+    showHindiScript && script==='Roman Hindi'?'Aap kaise hain?':
+    showHindiScript && (script==='Devanagari' || (target || spoken)==='Hindi')?'आप कैसे हैं?':undefined;
   const policy=project.mediaLimits?exportPolicies[project.mediaLimits.tier]:undefined;
   const qualities=policy?.qualities??exportQualities;
   const resolutions=policy?.resolutions??exportResolutions;
@@ -326,7 +331,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
   const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'>('templates');
-  const {usage,refresh:refreshUsage}=useGeminiUsage(Boolean(previewTranscriber));
+  const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber));
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
   const currentJobs=jobs.data || [];
@@ -393,7 +398,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     return entries.filter(({caption})=>caption.text.toLowerCase().includes(query));
   },[editor.captions,search,searchOpen]);
   const timelineWords=useMemo(()=>timelineMode==='word'?editor.captions.flatMap(caption=>
-    (caption.words ?? estimateWordTimings(caption)).map((word,index)=>({word,captionId:caption.id,key:caption.id+'-'+index}))):[],[editor.captions,timelineMode]);
+    (caption.words ?? estimateWordTimings(caption)).map((word,index)=>({word,caption,index,key:caption.id+'-'+index}))):[],[editor.captions,timelineMode]);
   const jump=(seconds:number)=>{
     const target=Math.max(0,Math.min(duration,seconds));
     if(video.current) video.current.currentTime=target;
@@ -925,21 +930,22 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     }
     edit(valid.data);setProblem('');setTimingOffset('0');
   }
-  function adjustClip(caption:Caption,mode:ClipGesture['mode'],delta:number){
-    const index=editor.captions.findIndex(c=>c.id===caption.id);
-    const min=editor.captions[index-1]?.end ?? 0, max=editor.captions[index+1]?.start ?? duration;
-    const clamp=(value:number,low:number,high:number)=>Math.max(low,Math.min(high,value));
-    if(mode==='start') return {...caption,start:clamp(caption.start+delta,min,caption.end-.05)};
-    if(mode==='end') return {...caption,end:clamp(caption.end+delta,caption.start+.05,max)};
-    const length=caption.end-caption.start;
-    const start=clamp(caption.start+delta,min,max-length);
-    return {...caption,start,end:Math.min(max,start+length)};
+  function adjustInterval(range:{start:number;end:number},mode:ClipMode,delta:number,min:number,max:number,minimum:number){
+    if(mode==='start') return {...range,start:clamp(range.start+delta,min,range.end-minimum)};
+    if(mode==='end') return {...range,end:clamp(range.end+delta,range.start+minimum,max)};
+    const length=range.end-range.start;
+    const start=clamp(range.start+delta,min,max-length);
+    return {...range,start,end:Math.min(max,start+length)};
   }
-  function moveClip(clientX:number){
-    const drag=gesture.current;
-    if(!drag || Math.abs(clientX-drag.initialX)<3 && !drag.moved) return;
-    drag.moved=true;
-    return adjustClip(drag.caption,drag.mode,Math.round((clientX-drag.initialX)/drag.pixelsPerSecond*100)/100);
+  function togglePlayback(){
+    const player=video.current;
+    if(!player) return;
+    if(player.paused){
+      void player.play().catch(()=>{});
+    }else{
+      setRepeatPlayback(false);
+      player.pause();
+    }
   }
   const shortcuts=useRef<(event:KeyboardEvent)=>void>(()=>{});
   useEffect(()=>{
@@ -958,7 +964,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
         event.preventDefault();setSearchOpen(true);
       } else if(key===' ' && video.current){
         event.preventDefault();
-        if(video.current.paused) void video.current.play().catch(()=>{}); else video.current.pause();
+        togglePlayback();
       } else if(key==='arrowleft' || key==='arrowright'){
         if(!duration) return;
         event.preventDefault();jump(timecode+(key==='arrowleft'?-1:1)*(event.shiftKey?5:.25));
@@ -1054,8 +1060,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:expandedCaptionsWidth+'px'} as CSSProperties}>
       <div className="editing-rail">
       <aside className="panel captions" ref={captionPane}><div className="pane-title"><Captions size={18}/><h2>Captions</h2>
-        {(!preview || previewTranscriber) && <button type="button" className="caption-generate-toggle" aria-expanded={captionSetupOpen}
-          aria-controls="caption-generation-options" disabled={!duration} onClick={()=>setCaptionSetupOpen(!captionSetupOpen)}><Sparkles size={14}/> Generate</button>}
+        {(!preview || previewTranscriber || onRequestGeneration) && <button type="button" className="caption-generate-toggle"
+          aria-expanded={onRequestGeneration?undefined:captionSetupOpen}
+          aria-controls={onRequestGeneration?undefined:'caption-generation-options'}
+          disabled={!duration} onClick={onRequestGeneration??(()=>setCaptionSetupOpen(!captionSetupOpen))}><Sparkles size={14}/> Generate</button>}
         {onAlign && <button type="button" className="icon-button" aria-label="Fix sync with audio" title="Fix sync with audio"
           disabled={busy || mediaProcessing || !editor.captions.some(cue=>cue.text.trim())}
           onClick={()=>void action(fixAudioSync,false)}><AudioLines size={16}/> <span>Sync</span></button>}
@@ -1069,15 +1077,19 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
             </optgroup>
           </select></label>
-          <label>Output language<select value={target} onChange={e=>setTarget(e.target.value)}>
+          <label>Subtitle language<select aria-label="Subtitle language" aria-describedby="subtitle-language-help" value={target} onChange={e=>setTarget(e.target.value)}>
             <option value="">Same as spoken</option><option>Hindi</option><option>English</option>
             {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
           </select></label>
-          {showHindiScript && <label>Output script<select value={script} onChange={e=>setScript(e.target.value)}>
-            <option value="original">Original</option><option value="Devanagari">Hindi (देवनागरी)</option><option>Roman Hindi</option></select></label>}
-          {showHindiScript && script==='Roman Hindi' && <p className="hint">Hindi in Latin letters, such as “Woh bol rahi hai”.</p>}
-          {previewTranscriber && <GeminiUsage usage={usage}/>}
+          <p className="hint" id="subtitle-language-help">Keep the spoken language, or choose another language to translate the subtitles.</p>
+          {showHindiScript && <label>How should Hindi be written?<select aria-label="How should Hindi be written?" value={script} onChange={e=>setScript(e.target.value)}>
+            <option value="original">Use the detected script</option>
+            <option value="Devanagari">Hindi (देवनागरी)</option>
+            <option value="Roman Hindi">Hindi (English letters)</option>
+          </select></label>}
+          {previewTranscriber && <GenerationUsage usage={usage}/>}
           {clipError&&<p role="status">{clipError}</p>}
+          {subtitleExample && <p className="caption-language-example" aria-live="polite"><span>Example</span> <strong>{subtitleExample}</strong></p>}
           <button disabled={busy || mediaProcessing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
             Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
             onClick={()=>{
@@ -1087,7 +1099,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               }else generate();
             }}><Sparkles size={16}/> {transcribing?'Generating subtitles…':'Generate subtitles'}</button>
           {transcribing && <>
-            <p className="hint" role="status">Preparing audio and generating captions with {usage?.provider==='deepgram'?'Deepgram':'Gemini'}.</p>
+            <p className="hint" role="status">Preparing audio and generating captions…</p>
             <button onClick={()=>transcriptionController.current?.abort()}>Cancel transcription</button>
           </>}
           {generationSeconds!==undefined && <p className="hint">Generation time <span role="timer" aria-label="Generation time">
@@ -1100,10 +1112,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               if(backup) void action(()=>importCaptionBackup(backup),false);
             }}/>
           </>}
-          {previewTranscriber && <p className="hint">{usage?.provider==='deepgram'
-            ?'Deepgram supplies word timings. Review any flagged captions against the audio.'
-            :'If Gemini returns phrase timing only, words are spaced evenly within each phrase. You can edit any word timing.'}</p>}
-          {project.transcript && <p className="hint">Review the estimated timings against the audio.</p>}
+          {previewTranscriber && <p className="hint">Review flagged captions against the audio. You can adjust individual word timings.</p>}
+
           </div></section>}
           {generationNotice && <p className="hint row spaced" role="status">{generationNotice}<button aria-label="Dismiss generation result"
             onClick={()=>setGenerationNotice('')}><X size={14}/></button></p>}
@@ -1141,7 +1151,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           {!editor.captions.length && <p className="hint">Generate subtitles or add a caption at the playhead.</p>}
           {visibleCaptions.map(({caption:c,index})=><article key={c.id} className={'caption-item'+(selected===c.id?' selected':'')+(active?.id===c.id?' current-caption':'')}>
             <div className="caption-row">
-              <button aria-description={c.timingReview?'Timing needs review':undefined} title={c.timingReview?'Timing needs review':undefined}
+              <button aria-description={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
+                title={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
                 onClick={()=>{setSelected(c.id);jump(c.start);}}>{time(c.start)}{c.timingReview && <CircleAlert className="caption-review-icon" size={12} aria-hidden="true"/>}</button>
               <textarea aria-label="Caption text" rows={selected===c.id?2:1} maxLength={500} value={c.text}
                 onFocus={()=>setSelected(c.id)} onChange={e=>updateCaption(c.id,{text:e.target.value})}/>
@@ -1209,41 +1220,22 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             mediaKey={project.id} onSeek={jump} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
             onRemoveAudio={previewExporter && !busy && !mediaProcessing?()=>changeAudio({omitAudio:true}):undefined}
             onRemoveVideo={project.video && !busy && !mediaBusy && !mediaProcessing && !transcribing && !aligning?onRemoveVideo:undefined}>
-            {timelineMode==='word' ? timelineWords.map(({word,captionId,key})=><button
-              key={key} title={`${word.text} · ${time(word.start)}`} className={timecode>=word.start && timecode<word.end?'selected':''}
-              style={{left:word.start/duration*100+'%',width:(word.end-word.start)/duration*100+'%'}}
-              onClick={event=>{event.stopPropagation();setSelected(captionId);jump(word.start);}}>{word.text}</button>) : editor.captions.map(c=>{
-              const clip=clipDraft?.id===c.id?clipDraft:c;
-              return <button title={c.text+' · Drag to move or pull an edge to trim'} key={c.id} className={(c.id===selected?'selected':'')+(active?.id===c.id?' current-clip':'')}
-                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Alt+Control+ArrowLeft Alt+Control+ArrowRight"
-                style={{left:clip.start/duration*100+'%',width:(clip.end-clip.start)/duration*100+'%'}}
-                onKeyDown={e=>{
-                  if(!e.altKey || e.key!=='ArrowLeft' && e.key!=='ArrowRight') return;
-                  e.preventDefault();
-                  const mode=e.shiftKey?'start':e.ctrlKey?'end':'move';
-                  const next=adjustClip(c,mode,e.key==='ArrowLeft'?-.05:.05);
-                  updateCaption(c.id,{start:next.start,end:next.end});
-                  setSelected(c.id);jump(next.start);
-                }}
-                onPointerDown={e=>{
-                  if(e.button!==0) return;
-                  const bounds=e.currentTarget.getBoundingClientRect(), edge=Math.min(9,bounds.width/3);
-                  gesture.current={caption:c,initialX:e.clientX,pixelsPerSecond:e.currentTarget.parentElement!.getBoundingClientRect().width/duration,moved:false,
-                    mode:e.clientX-bounds.left<edge?'start':bounds.right-e.clientX<edge?'end':'move'};
-                  setSelected(c.id);e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)) setClipDraft(moveClip(e.clientX));}}
-                onPointerUp={e=>{
-                  const next=moveClip(e.clientX);setClipDraft(undefined);
-                  if(next){updateCaption(c.id,{start:next.start,end:next.end});jump(next.start);}
-                }}
-                onPointerCancel={()=>{gesture.current=undefined;setClipDraft(undefined);}}
-                onClick={e=>{
-                  e.stopPropagation();
-                  if(!gesture.current?.moved || e.detail===0){setSelected(c.id);jump(c.start);}
-                  gesture.current=undefined;
-                }}>{c.text}</button>;
-            })}
+            {timelineMode==='word' ? timelineWords.map(({word,caption,index,key})=>{
+              const words=caption.words??estimateWordTimings(caption);
+              return <TimelineCaptionClip key={key} text={word.text} range={word} duration={duration}
+                selected={timecode>=word.start && timecode<word.end}
+                onSelect={()=>{setSelected(caption.id);jump(word.start);}}
+                onAdjust={(mode,delta)=>adjustInterval(word,mode,delta,words[index-1]?.end??caption.start,words[index+1]?.start??caption.end,Math.min(.02,word.end-word.start))}
+                onCommit={range=>{
+                  const next=words.map((item,i)=>i===index?{...item,...range}:item);
+                  updateCaption(caption.id,{words:next,timingSource:'manual'});
+                  setSelected(caption.id);jump(range.start);
+                }}/>;
+            }) : editor.captions.map((cue,index)=><TimelineCaptionClip key={cue.id} text={cue.text} range={cue} duration={duration}
+              selected={selected===cue.id} current={active?.id===cue.id}
+              onSelect={()=>{setSelected(cue.id);jump(cue.start);}}
+              onAdjust={(mode,delta)=>adjustInterval(cue,mode,delta,editor.captions[index-1]?.end??0,editor.captions[index+1]?.start??duration,.05)}
+              onCommit={range=>{updateCaption(cue.id,range);setSelected(cue.id);jump(range.start);}}/>)}
           </MediaTimeline>
         </div>
       </div>
@@ -1265,7 +1257,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
         {project.video ? <div className="frame" ref={stage} style={{aspectRatio:project.width+'/'+project.height,
           width:'min(100%, calc(var(--frame-height-limit, 450px) * '+((project.width || 1)/(project.height || 1))+'))'}}>
           <div className="video-picture" style={pictureStyle}>
-          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??project.video} preload="metadata" playsInline
+          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??project.video} preload="metadata" playsInline autoPlay={repeatPlayback} loop={repeatPlayback}
+            onClick={togglePlayback} style={{cursor:'pointer'}}
             onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
             onLoadedMetadata={event=>{
               const player=event.currentTarget;
@@ -1345,7 +1338,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             step={.01} value={timecode} onChange={event=>jump(event.currentTarget.valueAsNumber)}/>
           <div className="preview-toolbar" role="group" aria-label="Playback">
             <button type="button" aria-label={playing?'Pause':'Play'} title={playing?'Pause':'Play'}
-              onClick={()=>{if(playing) video.current?.pause();else void video.current?.play().catch(()=>{});}}>{playing?<Pause size={16}/>:<Play size={16}/>}</button>
+              onClick={togglePlayback}>{playing?<Pause size={16}/>:<Play size={16}/>}</button>
+            <button type="button" aria-label="Repeat playback" title="Repeat playback" aria-pressed={repeatPlayback}
+              onClick={()=>{setRepeatPlayback(!repeatPlayback);if(repeatPlayback) video.current?.pause();else void video.current?.play().catch(()=>{});}}><Repeat2 size={15}/></button>
             <PreviewVolume volume={monitorVolume} muted={monitorMuted} disabled={omitAudio || clip.muted}
               onVolume={value=>{setMonitorVolume(value);setMonitorMuted(false);}} onToggleMute={()=>setMonitorMuted(!monitorMuted)}/>
             <output className="preview-clock" aria-label="Playback time">{time(timecode).split('.')[0]} / {time(duration).split('.')[0]}</output>
@@ -1546,12 +1541,15 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     <Dialog.Root open={editorDialog!==null} onOpenChange={open=>{if(!open) setEditorDialog(null);}}>
       <Dialog.Portal>
         <Dialog.Overlay className="overlay"/>
-        <Dialog.Content className="panel modal" onCloseAutoFocus={event=>{
+        <Dialog.Content className={editorDialog?.discard?'panel modal replace-video-modal':'panel modal'} onCloseAutoFocus={event=>{
           event.preventDefault();
           dialogFocus.current?.focus();
         }}>
           {editorDialog && <>
-            <Dialog.Title>{editorDialog.title}</Dialog.Title>
+            <Dialog.Title>
+              {editorDialog.discard && <span className="replace-video-mark" aria-hidden="true"><Film size={20}/></span>}
+              {editorDialog.title}
+            </Dialog.Title>
             <Dialog.Description>{editorDialog.description}</Dialog.Description>
             <form className="stack" onSubmit={event=>{
               event.preventDefault();
@@ -1564,12 +1562,23 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             }}>
               {'name' in editorDialog && <label>Preset name<input required maxLength={80} value={editorDialog.name}
                 onChange={event=>setEditorDialog({...editorDialog,name:event.target.value})}/></label>}
-              <div className="row">
+              {editorDialog.discard ? <div className="replace-video-actions">
+                {editorDialog.keepSubtitles && <button type="button" className="accent" onClick={()=>{editorDialog.keepSubtitles?.();setEditorDialog(null);}}>
+                  <RefreshCw size={17} aria-hidden="true"/>Replace and keep subtitles
+                </button>}
+                <button type="submit" className={editorDialog.keepSubtitles?undefined:'accent'}>
+                  <Save size={17} aria-hidden="true"/>{editorDialog.submit}
+                </button>
+                <div className="replace-video-footer">
+                  <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>
+                  <button type="button" className="replace-video-discard" onClick={()=>{editorDialog.discard?.();setEditorDialog(null);}}>
+                    <Trash2 size={16} aria-hidden="true"/>Discard project
+                  </button>
+                </div>
+              </div> : <div className="row">
                 <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>
-                {editorDialog.keepSubtitles && <button type="button" onClick={()=>{editorDialog.keepSubtitles?.();setEditorDialog(null);}}>Replace and keep subtitles</button>}
-                {editorDialog.discard && <button type="button" onClick={()=>{editorDialog.discard?.();setEditorDialog(null);}}>Discard project</button>}
                 <button type="submit" className="accent" disabled={'name' in editorDialog && !editorDialog.name.trim()}>{editorDialog.submit}</button>
-              </div>
+              </div>}
             </form>
           </>}
         </Dialog.Content>

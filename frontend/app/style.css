@@ -872,7 +872,7 @@ label.button:focus-within {
   border-color: #819587;
 }
 
-.gemini-usage {
+.generation-usage {
   gap: .35rem;
   min-width: 0;
   padding: .55rem;
@@ -881,12 +881,12 @@ label.button:focus-within {
   border-radius: .6rem;
 }
 
-.gemini-usage strong {
+.generation-usage strong {
   color: #e4efd9;
   font-size: .84rem;
 }
 
-.gemini-usage progress {
+.generation-usage progress {
   width: 100%;
   accent-color: #a9d88a;
 }

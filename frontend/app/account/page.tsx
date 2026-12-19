@@ -9,7 +9,7 @@ import type { Style } from '../../../shared/editor';
 type Account={
   name:string;email:string;googleAccount?:boolean;bytes:number;storageLimit:number;jobs:number;
   sourceBytes:number;previewBytes:number;exportBytes:number;pendingBytes:number;
-  activeJobs:number;jobLimit:number;transcriptionCalls:number;transcriptionTokens:number;
+  activeJobs:number;jobLimit:number;
   templates:{name:string;style:Style}[];
 };
 const megabytes=(bytes:number)=>(bytes/1048576).toFixed(1)+' MB';
@@ -48,7 +48,6 @@ function AccountSettings(){
             ['Original videos',megabytes(account.sourceBytes ?? 0)],['Previews and thumbnails',megabytes(account.previewBytes ?? 0)],
             ['Rendered exports',megabytes(account.exportBytes ?? 0)],['Reserved uploads',megabytes(account.pendingBytes ?? 0)],
             ['Active jobs',(account.activeJobs ?? 0)+' / '+(account.jobLimit ?? '—')],['Transcription and render jobs',account.jobs],
-            ['Gemini calls',account.transcriptionCalls ?? 0],['Gemini tokens',(account.transcriptionTokens ?? 0).toLocaleString()],
           ] as const).map(([label,value])=><div className="row spaced" key={label}><dt className="quiet">{label}</dt><dd>{value}</dd></div>)}
         </dl>
       </article>

@@ -2,6 +2,10 @@
 
 ## Deepgram trial and handoff
 
+Hindi subtitle cleanup combines recognized number words into digits using the Indian place-value system. It handles hundreds, thousands, lakhs, crores and larger named units, with exact integer arithmetic. A merged number retains the start of the first spoken word and the end of the last. Unrecognized number phrases remain editable as transcribed.
+
+Set `DEEPGRAM_KEYTERMS` to a comma-separated list of preferred person, brand, or place names in the renderer or worker environment. Deepgram receives these as spelling hints. The local cleanup also normalizes known place-name variants.
+
 Deepgram Nova-3 Multilingual is the selected first paid-provider trial for Hindi, English, Hinglish, and broader language coverage. Gemini remains the default until the trial passes. Sarvam Saaras v4 remains a candidate if native Roman Hindi is more important than broader global coverage. Keep the existing Captionroom editor, caption format, FFmpeg renderer, and signed-in job queue. [Deepgram language support](https://developers.deepgram.com/docs/nova-3-language-prompting) · [Sarvam word timestamps](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/word-level-timestamps)
 
 Set `TRANSCRIPTION_PROVIDER=deepgram` and `DEEPGRAM_API_KEY` in the ignored root `.env.preview` and restart the local renderer. The signed-in worker reads the same variables from its own private environment. Select `TRANSCRIPTION_PROVIDER=gemini` to return to the default. Each provider has a separate local generation ledger. Deepgram receives 16 kHz mono PCM WAV with language hints based on the editor selection. Roman Hindi converts display words locally while preserving their intervals. Original and Devanagari selections use Deepgram's native output.

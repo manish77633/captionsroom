@@ -1,6 +1,35 @@
 # Progress
 
+- Demo Replace video and Generate lead to login or Studio, with Studio retained as the destination through signup and login. The public sample has no local video picker. The local transcription renderer also requires an internal credential supplied by the authenticated account API. Browser checks covered both guest redirects, the signed-in project fixtures, and the Workbench entry. Direct anonymous calls to both transcription routes returned HTTP 401. TypeScript and ESLint passed.
+
+- Removed transcription vendor names and implementation details from customer-facing copy, generation errors, and API payloads. Generation usage exposes availability and quota fields. Development diagnostics require an admin account and are disabled in production. Verified the new usage endpoint, the retired endpoint's HTTP 404, unauthenticated diagnostics rejection, and the browser generation flow. TypeScript and lint passed.
+
+- Simplified Generate subtitles language and Hindi writing labels. Playwright verified the default, English and Roman Hindi examples, conditional script visibility, and the Roman Hindi request parameter.
+
+## GPU export, repeat playback and timeline handles
+
+- Clicking the video toggles playback with the same behavior as the transport button and Space shortcut. Playwright verified click-to-pause and click-to-resume.
+
+- Timeline clips display caption text with a grab cursor in the middle and resize cursors at both edges. Playwright verified the cursor zones, absence of inline icons and keyboard trimming.
+
+- Repeat playback uses the loop icon and Replace video uses the circular arrows. The repeat and pause browser test passed.
+
+- Local Standard and High MP4 exports probe for NVENC and use it on eligible resolutions. Hardware failures retry on CPU. Maximum and hosted worker exports use the CPU encoder. A four-second 1080 × 1920 High test on RTX 3050 measured Classic at 2.60 seconds on CPU and 0.93 seconds on GPU. Liquid Glass took 3.43 seconds on CPU and 2.92 seconds on GPU. GPU test files were about twice as large and visual quality was not scored.
+- The editor starts muted and repeats playback. Pause stops playback and clears repeat. Line and Word timeline modes expose move and trim handles with keyboard equivalents. Word edits stay within their source cue and adjacent word boundaries.
+- TypeScript, ESLint, and 122 Vitest tests passed. Playwright verified automatic looping, pause and the timeline handles. Hosted GPU workers remain pending.
+
+- Deepgram cleanup now parses compound Hindi numbers with exact integer arithmetic. Fixtures cover 300, 400, 500, lakhs, numbers beyond JavaScript's safe integer range, decimals, negatives and a phone number with a leading zero. Merged values span the source word timings. Known place spellings and configurable name hints are supported. The local renderer restarted, and all 122 tests passed with FFmpeg enabled. Live recognition remains unverified.
+
+## Hindi number cleanup and export parallelism
+
+- The shared MP4 encoder now uses faster libx264 presets for High and Maximum across all templates. Standard retains its existing veryfast preset. In a four-second 1080 × 1920 30 fps comparison averaged over two runs per setting, Classic High went from 2.30 to 1.55 seconds and Maximum from 2.88 to 2.44. Liquid Glass High went from 3.77 to 3.32 seconds and Maximum from 4.53 to 4.04. The benchmark measures rendering, excluding upload and download. All 122 Vitest tests passed with FFmpeg enabled.
+
+- Deepgram now applies known place-name cleanup and converts clear standalone hundred amounts in Roman Hindi and Devanagari while preserving word intervals. Regression fixtures cover a year phrase and both scripts.
+- FFmpeg uses bounded CPU-based thread counts for H.264 and the Liquid Glass filter graph. A six-second 1080 × 1920 Maximum-quality Liquid Glass comparison took 11.95 seconds with two encoder threads and one filter thread, and 6.43 seconds with eight encoder threads and four filter threads. Resolution, frame rate and quality settings were identical. Live Deepgram accuracy and full-length export time remain unverified.
+
 ## Replace a local draft video and keep subtitles (2026-12-14)
+
+- The Replace video dialog uses a wider Figtree card with stacked primary actions and a wrapping footer. Playwright verified all four action labels and no overflow at viewport widths of 360 and 1440 pixels.
 
 - Account preview drafts can accept a different source video while keeping saved subtitle text, timings, and styles. Source-specific clip adjustments reset for the replacement. A video that ends before the final subtitle is rejected with the minimum required duration.
 - Playwright exercised a saved draft with an intercepted account API and real video files. It verified the short-file error, unchanged caption data in the account save, and subtitle restoration after reload. The existing anonymous local upload test, TypeScript, and ESLint passed.

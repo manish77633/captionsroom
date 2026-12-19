@@ -68,14 +68,40 @@ it.each([
 });
 
 it('cleans known Roman Hindi names and standalone hundreds without changing word onsets',async()=>{
-  const tokens=['दिल्ली,','jayapur','सौ','rupaye','do','sau'];
+  const tokens=['दिल्ली,','jayapur','सौ','rupaye','unnis','sau','atthanave'];
   const words=tokens.map((word,index)=>({word,start:index*.25,end:(index+1)*.25,language:'hi'}));
   const send=vi.fn().mockResolvedValue(Response.json({results:{channels:[{alternatives:[{transcript:tokens.join(' '),words}]}]}}));
   vi.stubGlobal('fetch',send);
   const result=await provider.transcribe(file,2,preferences,new AbortController().signal);
-  expect(result.captions[0].text).toBe('Delhi, Jaipur 100 rupaye do sau');
-  expect(result.captions[0].words?.map(word=>[word.start,word.end])).toEqual(words.map(word=>[word.start,word.end]));
+  expect(result.captions[0].text).toBe('Delhi, Jaipur 100 rupaye 1998');
+  expect(result.captions[0].words?.at(-1)).toEqual({text:'1998',start:1,end:1.75});
   expect(new URL(send.mock.calls[0][0]).searchParams.getAll('keyterm')).toEqual(['Delhi','Jaipur','दिल्ली','जयपुर']);
+});
+
+it.each([
+  ['teen sau rupaye','300 rupaye'],
+  ['चार सौ','400'],
+  ['चार सौ पचास रुपये','450 रुपये'],
+  ['paanch sau,','500,'],
+  ['दो लाख पैंतीस हजार चार सौ छप्पन','235456'],
+  ['नौ शंख पाँच करोड़ तीन हजार','900000000050003000'],
+  ['तीन दशमलव शून्य पाँच','3.05'],
+  ['minus teen sau','-300'],
+  ['शून्य नौ आठ सात छह पाँच चार तीन दो एक','0987654321'],
+])('formats the timed amount %s',async(input,expected)=>{
+  const words=input.split(' ').map((token,index)=>({word:token.replace(/,$/,''),punctuated_word:token,start:index*.2,end:(index+1)*.2,language:'hi'}));
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(Response.json({results:{channels:[{alternatives:[{transcript:input,words}]}]}})));
+  const result=await provider.transcribe(file,3,{spoken:'Hindi',script:'Devanagari'},new AbortController().signal);
+  expect(result.captions[0].text).toBe(expected);
+  expect(result.captions[0].words?.[0].start).toBe(0);
+  expect(result.captions[0].end).toBe(words.at(-1)!.end);
+});
+
+it('formats clear amounts in Devanagari and retains native spellings',async()=>{
+  const words=['दिल्ली','में','सौ','रुपये।'].map((word,index)=>({word,start:index*.25,end:(index+1)*.25}));
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(Response.json({results:{channels:[{alternatives:[{transcript:'दिल्ली में सौ रुपये।',words}]}]}})));
+  const result=await provider.transcribe(file,2,{spoken:'Hindi',script:'Devanagari'},new AbortController().signal);
+  expect(result.captions[0].text).toBe('दिल्ली में 100 रुपये।');
 });
 
 it('reports provider throttle status without exposing the provider body',async()=>{
@@ -90,5 +116,5 @@ it('uses the explicitly selected provider and requires that provider key',async(
   const deepgram=createTranscriber(transcriptionEnv.parse({TRANSCRIPTION_PROVIDER:'deepgram',DEEPGRAM_API_KEY:'key'}));
   expect(deepgram).toBeDefined();
   await expect(deepgram!.transcribe(file,2,{...preferences,target:'English'},new AbortController().signal))
-    .rejects.toThrow('Set GEMINI_API_KEY');
+    .rejects.toThrow('Subtitle translation is currently unavailable');
 });
