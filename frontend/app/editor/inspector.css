@@ -57,6 +57,15 @@
 
 .inspector .inspector-body { display: block; padding: .6rem; }
 .inspector-body > * + * { margin-top: .65rem; }
+@media (min-width: 761px) and (min-height: 560px) {
+  .caption-style-scope[data-panel="templates"] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-bottom: .35rem;
+    background: var(--layer);
+  }
+}
 .text-inspector { container-type: inline-size; }
 .text-section { border-top: 1px solid var(--border); }
 .text-section summary {

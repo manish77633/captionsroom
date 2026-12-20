@@ -5,14 +5,16 @@ import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
 import {TimelineCaptionClip,type ClipMode} from './timeline-caption-clip';
 import { ExportProgressCard } from './export-progress';
-import { captionAppearances, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, type BuiltInTemplate,type Caption,type Editor,type Style } from '../../../shared/editor';
+import { captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
+import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
+import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
 import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subtitleFile, templateMotionAt } from '../../../shared/subtitles';
 import { transcriptionLanguageOptions } from '../../../shared/transcription-languages';
 import {notifyGenerationUsage} from '../generation-notify';
@@ -23,6 +25,10 @@ import { clearHandedOffVideo, getHandedOffVideo } from '../studio/video-handoff'
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
 import {CaptionMarks,CaptionPresentationControls} from './caption-presentation-controls';
+import { CaptionRowStyle } from './caption-row-style';
+import { loadAllCustomFonts, removeCustomFont, saveCustomFont } from './custom-fonts';
+import { SubjectMaskCanvas } from './subject-mask-canvas';
+import { WordPopover } from './word-popover';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
 import { TextInspector } from './text-inspector';
@@ -44,13 +50,32 @@ type Job={id:string;kind:string;status:string;progress:number;error?:string};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
 export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number};
-export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File)=>Promise<void>;
+export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
+export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
+export type PreviewMaskGenerator=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewTranscriber=(preferences:{spoken:string;script:string;target?:string},signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAligner=(editor:Editor,spoken:string,signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAudioCleaner=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewAudioImporter=(file:File,signal:AbortSignal)=>Promise<Blob>;
 type PreviewWaveform=(signal:AbortSignal,source?:Blob)=>Promise<number[]>;
 type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:string;blob:Blob;file:File};useCleanAudio:boolean};
+
+type PresetSelection={name:BuiltInTemplate|null;overrides:'keep-placement'|'reset'|'clear-motion'};
+
+function inheritProjectPreset(caption:Caption,preset:PresetSelection,motionTemplate:Style['templateId']):Caption {
+  if(preset.overrides==='clear-motion'){
+    if(caption.style?.templateId===undefined && !caption.style?.motionOverrides) return caption;
+    const style={...caption.style};
+    delete style.templateId;
+    delete style.motionOverrides;
+    return {...caption,style};
+  }
+  const placement=preset.overrides==='keep-placement'
+    ? Object.entries(caption.style??{}).filter(([key])=>['size','x','y','alignment'].includes(key))
+    : [];
+  return {...caption,style:placement.length?Object.fromEntries(placement):undefined,builtInTemplate:undefined,
+    groupingMode:motionTemplate?undefined:caption.groupingMode};
+}
 
 function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:{
   video:RefObject<HTMLVideoElement|null>;playing:boolean;pausedTime:number;captions:Caption[];
@@ -181,11 +206,31 @@ function readLocalPresets():PersonalPreset[]{
     });
   }catch{return [];}
 }
-export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
+function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:string;playing:boolean;timecode:number}){
+  const ref=useRef<HTMLVideoElement>(null);
+  useEffect(()=>{
+    const el=ref.current;
+    if(!el) return;
+    const offset=Math.max(0,timecode-broll.start);
+    if(Math.abs(el.currentTime-offset)>.18) el.currentTime=offset;
+    if(playing && el.paused) void el.play().catch(()=>{});
+    else if(!playing && !el.paused) el.pause();
+  },[playing,timecode,broll.start,url]);
+  const w=Math.max(.1,Math.min(1,broll.scale??.38));
+  const cx=broll.x??.76,cy=broll.y??.24;
+  const style:CSSProperties=broll.mode==='cutaway'
+    ? {}
+    : {left:`${Math.max(0,Math.min(1-w,cx-w/2))*100}%`,top:`${Math.max(0,Math.min(1-w,cy-w/2))*100}%`,width:`${w*100}%`,height:`${w*100}%`};
+  const cls=`broll-preview-overlay is-${broll.mode}`;
+  if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
+  return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
+}
+export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
   onAlign?:PreviewAligner;
+  onGenerateMask?:PreviewMaskGenerator;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
   onChooseVideo?:()=>void;
@@ -202,15 +247,16 @@ export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequest
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
     preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
-    onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
+    onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
     loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef}/>;
 }
 
-function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
+function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
+  onGenerateMask?:PreviewMaskGenerator;
   onCleanAudio?:PreviewAudioCleaner;
   onImportAudio?:PreviewAudioImporter;
   onChooseVideo?:()=>void;
@@ -262,7 +308,18 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [templateSource,setTemplateSource]=useState<'built-in'|'saved'>('built-in');
   const [frameSelected,setFrameSelected]=useState(false);
   const [frameText,setFrameText]=useState<{id:string;text:string}>();
-  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number}|undefined>(undefined);
+  const [wordPopover,setWordPopover]=useState<{captionId:string;wordIndex:number;anchor:{x:number;y:number}}>();
+  const [copiedLineStyle,setCopiedLineStyle]=useState<{style?:Partial<Style>;builtInTemplate?:BuiltInTemplate|null}>();
+  const [customFonts,setCustomFonts]=useState<CustomFontMeta[]>([]);
+  const customFontFilesRef=useRef(new Map<string,File>());
+  const [brollUrls,setBrollUrls]=useState<Record<string,string>>({});
+  const brollFilesRef=useRef(new Map<string,File>());
+  const brollUrlsRef=useRef<Record<string,string>>({});
+  const [maskState,setMaskState]=useState<{url?:string;blob?:Blob;busy:boolean}>({busy:false});
+  const maskUrlRef=useRef<string|undefined>(undefined);
+  const maskController=useRef<AbortController|undefined>(undefined);
+  const [emojiNotice,setEmojiNotice]=useState('');
+  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number;rect:DOMRect}}|undefined>(undefined);
   const [alignmentGuides,setAlignmentGuides]=useState<{x?:number;y?:number}>({});
   const [playbackRate,setPlaybackRate]=useState(1);
   const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
@@ -286,6 +343,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [theater,setTheater]=useState(false);
   const [timingOffset,setTimingOffset]=useState('0');
   const [styleScope,setStyleScope]=useState<'all'|'selected'>('all');
+  const [rowStyleOpen,setRowStyleOpen]=useState('');
   const [maxWords,setMaxWords]=useState('6'), [maxCharacters,setMaxCharacters]=useState('38'), [maxDuration,setMaxDuration]=useState('3');
   const [searchOpen,setSearchOpen]=useState(false), [search,setSearch]=useState(''), [replacement,setReplacement]=useState('');
   const video=useRef<HTMLVideoElement>(null);
@@ -389,7 +447,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:Object.entries(templates).map(([name,style])=>({name,style})))
     .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateSearch.trim().toLowerCase()));
   const selectedPreset=visiblePresets.find(preset=>templateSource==='built-in'
-    ? (scopedCaption?scopedCaption.builtInTemplate:editor.builtInTemplate)===preset.name
+    ? (scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate)===preset.name
     : activePreset?.name===preset.name && activePreset.source==='saved' && activePreset.cue===scopedCaption?.id);
   const visibleCaptions=useMemo(()=>{
     const entries=editor.captions.map((caption,index)=>({caption,index}));
@@ -416,7 +474,28 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       }
     } catch { setSaveStatus('Session only'); }
   },[duration,persistPreview,store]);
-  useEffect(()=>()=>{exportController.current?.abort();uploadController.current?.abort();transcriptionController.current?.abort();},[]);
+  useEffect(()=>()=>{
+    exportController.current?.abort();
+    uploadController.current?.abort();
+    transcriptionController.current?.abort();
+    maskController.current?.abort();
+    if(maskUrlRef.current) URL.revokeObjectURL(maskUrlRef.current);
+    for(const url of Object.values(brollUrlsRef.current)) URL.revokeObjectURL(url);
+  },[]);
+  useEffect(()=>{
+    let cancelled=false;
+    void loadAllCustomFonts().then(records=>{
+      if(cancelled) return;
+      const metas:CustomFontMeta[]=[];
+      for(const rec of records){
+        const {bytes,...meta}=rec;
+        metas.push(meta);
+        customFontFilesRef.current.set(meta.id,new File([bytes],`${meta.family}.${meta.ext}`,{type:meta.ext==='otf'?'font/otf':'font/ttf'}));
+      }
+      setCustomFonts(metas);
+    }).catch(()=>{});
+    return ()=>{cancelled=true;};
+  },[]);
   useEffect(()=>{
     if(!file) return;
     const url=URL.createObjectURL(file);
@@ -632,15 +711,18 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     else {await api('/account/templates','PUT',next);await account.refetch();}
     setTemplateSearch('');setTemplateSource('saved');
   }
-  function applyPreset(name:string,presetStyle:Style){
-    setActivePreset({name,source:templateSource,cue:scopedCaption?.id});
-    writeStyle({templateId:null,risingWords:null,glass:null,appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
+  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'}){
+    const source=target?.source??templateSource;
+    const baseStyle=target?captionPresentation(editor.style,target.caption,videoWidth,videoHeight).style:style;
+    setActivePreset({name,source,cue:target?.caption.id??scopedCaption?.id});
+    const keepPlacement=presetStyle.appearance!=='editorialRise' && presetStyle.appearance!=='liquidGlass';
+    writeStyle({templateId:null,risingWords:null,glass:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
       emphasisWeight:null,letterSpacing:0,lineSpacing:1.08,fontWeight:null,transitionIn:'none',transitionOut:'none',
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
       transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,...presetStyle,
-      ...(presetStyle.appearance==='editorialRise' || presetStyle.appearance==='liquidGlass'?{}:{size:style.size,x:style.x,y:style.y,alignment:style.alignment})},true,undefined,
-      {name:templateSource==='built-in'?name as BuiltInTemplate:null});
+      ...(keepPlacement?{size:baseStyle.size,x:baseStyle.x,y:baseStyle.y,alignment:baseStyle.alignment}:{})},true,target?.caption.id,
+      {name:source==='built-in'?name as BuiltInTemplate:null,overrides:keepPlacement?'keep-placement':'reset'},target?'selected':styleScope);
   }
   async function importPreset(file:File){
     if(file.size>64*1024) throw new Error('Choose a Captionroom preset JSON under 64 KiB.');
@@ -801,9 +883,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   }
   const writeCaptions=(captions:Caption[])=>edit({...editor,captions:[...captions].sort((a,b)=>a.start-b.start)});
   const updateCaption=(id:string,patch:Partial<Caption>)=>writeCaptions(editor.captions.map(c=>c.id===id?changeCaption(c,patch):c));
-  const writeStyle=(patch:Partial<Style>,remember=true,dragCaption?:string,preset?:{name:BuiltInTemplate|null})=>{
+  const writeStyle=(patch:Partial<Style>,remember=true,dragCaption?:string,preset?:PresetSelection,scope=styleScope)=>{
     const snapshot=store.getState().editor;
-    const target=styleScope==='selected'?(dragCaption ?? scopedCaption?.id):undefined;
+    const target=scope==='selected'?(dragCaption ?? scopedCaption?.id):undefined;
     const targetCaption=snapshot.captions.find(c=>c.id===target);
     const existing=targetCaption?.style ?? (target?undefined:snapshot.style);
     const motion=targetCaption?resolveCaptionStyle(snapshot.style,targetCaption).templateId:snapshot.style.templateId;
@@ -815,9 +897,216 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     const addWords=(c:Caption)=>!preset && patch.highlightColor && !c.words ? withEstimatedWords(c) : c;
     if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:{...c.style,...patch},
       ...(preset?{builtInTemplate:preset.name}:{})}):c)},remember);
-    else edit({...snapshot,style:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),
-      captions:!preset&&patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions},remember);
+    else {
+      const captions=preset?snapshot.captions.map(c=>inheritProjectPreset(c,preset,patch.templateId))
+        :patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions;
+      edit({...snapshot,style:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),captions},remember);
+    }
   };
+  const mergedCustomFonts=useCallback((base:Editor):CustomFontMeta[]=>{
+    const byFamily=new Map<string,CustomFontMeta>();
+    for(const meta of base.customFonts??[]) byFamily.set(meta.family,meta);
+    for(const meta of customFonts) if(!byFamily.has(meta.family)) byFamily.set(meta.family,meta);
+    return [...byFamily.values()].slice(0,12);
+  },[customFonts]);
+  const anyEmoji=useMemo(()=>editor.captions.some(cue=>
+    cue.words?.some(word=>Boolean(word.style?.emoji)) || cue.untimedWordStyles?.some(mark=>Boolean(mark.style.emoji))),[editor.captions]);
+  function flashEmoji(text:string){
+    setEmojiNotice(text);
+    window.setTimeout(()=>setEmojiNotice(current=>current===text?'':current),2400);
+  }
+  function updateWordStyleAt(captionId:string,wordIndex:number,patch:NonNullable<CaptionWord['style']>|undefined){
+    const snapshot=store.getState().editor;
+    const cue=snapshot.captions.find(c=>c.id===captionId);
+    if(!cue) return;
+    const words=cue.words??estimateWordTimings(cue);
+    if(!words[wordIndex]) return;
+    const next=words.map((entry,index)=>{
+      if(index!==wordIndex) return entry;
+      if(!patch) return {...entry,style:undefined};
+      const cleaned=Object.fromEntries(Object.entries({...entry.style,...patch}).filter(([,v])=>v!==undefined)) as NonNullable<CaptionWord['style']>;
+      return {...entry,style:Object.keys(cleaned).length?cleaned:undefined};
+    });
+    const updated=cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next)};
+    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?changeCaption(c,updated):c)});
+  }
+  function renameWordAt(captionId:string,wordIndex:number,nextWord:string){
+    const cleaned=nextWord.trim().replace(/\s+/g,'');
+    if(!cleaned) return;
+    const snapshot=store.getState().editor;
+    const cue=snapshot.captions.find(c=>c.id===captionId);
+    if(!cue) return;
+    const tokens=tokenizeCaption(cue.text);
+    if(!tokens[wordIndex]) return;
+    tokens[wordIndex]=cleaned;
+    const nextText=tokens.join(' ');
+    const patch:Partial<Caption>={text:nextText};
+    if(cue.words && cue.words[wordIndex]) patch.words=cue.words.map((w,i)=>i===wordIndex?{...w,text:cleaned}:w);
+    if(cue.untimedWordStyles) patch.untimedWordStyles=cue.untimedWordStyles.map(m=>m.index===wordIndex?{...m,text:cleaned}:m);
+    if(cue.untimedEmphasis) patch.untimedEmphasis=cue.untimedEmphasis.map(m=>m.index===wordIndex?{...m,text:cleaned}:m);
+    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?{...c,...patch}:c)});
+  }
+  function setWordEmphasisAt(captionId:string,wordIndex:number,level:WordEmphasis){
+    const snapshot=store.getState().editor;
+    const cue=snapshot.captions.find(c=>c.id===captionId);
+    if(!cue) return;
+    const tokens=tokenizeCaption(cue.text);
+    if(!tokens[wordIndex]) return;
+    const marks=tokens.map((t,i)=>i===wordIndex?level:captionEmphasisAt(cue,i,t));
+    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?{...c,...writeCaptionEmphasis(c,marks)}:c)});
+  }
+  function resetWordAt(captionId:string,wordIndex:number){
+    const snapshot=store.getState().editor;
+    const cue=snapshot.captions.find(c=>c.id===captionId);
+    if(!cue) return;
+    const words=cue.words??estimateWordTimings(cue);
+    if(!words[wordIndex]) return;
+    const next=words.map((entry,index)=>index===wordIndex?{...entry,style:undefined,emphasis:undefined}:entry);
+    const tokens=tokenizeCaption(cue.text);
+    const marks=tokens.map((t,i)=>i===wordIndex?'none':captionEmphasisAt(cue,i,t));
+    const patch=cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next),...writeCaptionEmphasis(cue,marks)};
+    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?changeCaption(c,patch):c)});
+  }
+  function removeEmojiAt(captionId:string,wordIndex:number){
+    updateWordStyleAt(captionId,wordIndex,{emoji:undefined});
+    flashEmoji('Emoji removed');
+  }
+  function addAllEmojis(){
+    const snapshot=store.getState().editor;
+    const {captions,added}=autoApplyEmojis(snapshot.captions);
+    if(!added){flashEmoji('No keyword emoji matches found');return;}
+    edit({...snapshot,captions});
+    flashEmoji(`Added ${added} emoji${added===1?'':'s'}`);
+  }
+  function removeAllEmojis(){
+    const snapshot=store.getState().editor;
+    const {captions,removed}=clearAllEmojis(snapshot.captions);
+    edit({...snapshot,captions});
+    flashEmoji(removed?`Removed ${removed} emoji${removed===1?'':'s'}`:'Removed all emojis');
+  }
+  function copyLineStyle(caption:Caption){
+    setCopiedLineStyle({style:caption.style?{...caption.style}:undefined,builtInTemplate:caption.builtInTemplate});
+  }
+  function applyCopiedStyle(captionId:string,copied:{style?:Partial<Style>;builtInTemplate?:BuiltInTemplate|null}){
+    updateCaption(captionId,{style:copied.style?{...copied.style}:undefined,builtInTemplate:copied.builtInTemplate});
+  }
+  function applyLineStyleToNext(caption:Caption){
+    const snapshot=store.getState().editor;
+    const idx=snapshot.captions.findIndex(c=>c.id===caption.id);
+    const nextCue=snapshot.captions[idx+1];
+    if(!nextCue) return;
+    const copied={style:caption.style?{...caption.style}:undefined,builtInTemplate:caption.builtInTemplate};
+    setCopiedLineStyle(copied);
+    updateCaption(nextCue.id,copied);
+  }
+  function applyLineStyleToAll(caption:Caption){
+    const snapshot=store.getState().editor;
+    const copied={style:caption.style?{...caption.style}:undefined,builtInTemplate:caption.builtInTemplate};
+    setCopiedLineStyle(copied);
+    edit({...snapshot,captions:snapshot.captions.map(c=>({...c,style:copied.style?{...copied.style}:undefined,builtInTemplate:copied.builtInTemplate}))});
+  }
+  async function uploadCustomFont(file:File){
+    if(!file.size || file.size>MAX_CUSTOM_FONT_BYTES){setProblem('Choose a .ttf or .otf font up to 5 MiB.');return;}
+    try{
+      const buffer=await file.arrayBuffer();
+      const parsed=parseCustomFont(new Uint8Array(buffer),file.name);
+      const existing=customFonts.find(f=>f.family.toLowerCase()===parsed.family.toLowerCase());
+      const meta:CustomFontMeta={id:existing?.id??`cf-${crypto.randomUUID().slice(0,12).toLowerCase()}`,family:parsed.family,ext:parsed.ext,assScale:parsed.assScale};
+      await saveCustomFont(meta,buffer);
+      customFontFilesRef.current.set(meta.id,new File([buffer],`${meta.family}.${meta.ext}`,{type:meta.ext==='otf'?'font/otf':'font/ttf'}));
+      const nextFonts=[...customFonts.filter(f=>f.id!==meta.id),meta].slice(0,12);
+      setCustomFonts(nextFonts);
+      const snapshot=store.getState().editor;
+      const target=scopedCaption?.id;
+      const stylePatch:Partial<Style>={font:meta.family,fontWeight:400,bold:false};
+      if(target){
+        edit({...snapshot,customFonts:nextFonts,captions:snapshot.captions.map(c=>c.id===target?{...c,style:{...c.style,...stylePatch}}:c)});
+      } else {
+        edit({...snapshot,customFonts:nextFonts,style:{...snapshot.style,...stylePatch}});
+      }
+      setProblem('');
+    }catch(error){
+      setProblem(error instanceof Error?error.message:'Could not load that font file.');
+    }
+  }
+  async function removeCustomFontById(id:string){
+    const target=customFonts.find(f=>f.id===id);
+    if(!target) return;
+    await removeCustomFont(id).catch(()=>{});
+    customFontFilesRef.current.delete(id);
+    const nextFonts=customFonts.filter(f=>f.id!==id);
+    setCustomFonts(nextFonts);
+    const snapshot=store.getState().editor;
+    const swap=(font?:string)=>font===target.family?defaultStyle.font:font;
+    edit({
+      ...snapshot,
+      customFonts:nextFonts.length?nextFonts:undefined,
+      style:{...snapshot.style,font:swap(snapshot.style.font)??defaultStyle.font,emphasisFont:snapshot.style.emphasisFont===target.family?null:snapshot.style.emphasisFont},
+      captions:snapshot.captions.map(c=>({
+        ...c,
+        style:c.style?{...c.style,font:swap(c.style.font),emphasisFont:c.style.emphasisFont===target.family?null:c.style.emphasisFont}:undefined,
+        words:c.words?.map(w=>w.style?.font===target.family?{...w,style:{...w.style,font:defaultStyle.font}}:w),
+      })),
+    });
+  }
+  function attachBroll(caption:Caption,file:File,keyword?:string){
+    if(!file.size || file.size>60*1024**2){setProblem('Choose an image or video B-Roll file up to 60 MiB.');return;}
+    const isVideo=file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name);
+    const prevId=caption.broll?.id;
+    if(prevId){
+      const oldUrl=brollUrlsRef.current[prevId];
+      if(oldUrl) URL.revokeObjectURL(oldUrl);
+      brollFilesRef.current.delete(prevId);
+    }
+    const id=crypto.randomUUID().slice(0,12);
+    const url=URL.createObjectURL(file);
+    brollFilesRef.current.set(id,file);
+    const nextUrls={...brollUrlsRef.current,[id]:url};
+    if(prevId) delete nextUrls[prevId];
+    brollUrlsRef.current=nextUrls;
+    setBrollUrls(nextUrls);
+    const overlay:BrollOverlay={id,name:file.name,kind:isVideo?'video':'image',mode:'pip',start:caption.start,end:caption.end,x:.76,y:.24,scale:.38,keyword};
+    updateCaption(caption.id,{broll:overlay});
+    setProblem('');
+  }
+  function updateBroll(caption:Caption,patch:Partial<BrollOverlay>){
+    if(!caption.broll) return;
+    updateCaption(caption.id,{broll:{...caption.broll,...patch}});
+  }
+  function removeBroll(caption:Caption){
+    const id=caption.broll?.id;
+    if(id){
+      const oldUrl=brollUrlsRef.current[id];
+      if(oldUrl) URL.revokeObjectURL(oldUrl);
+      brollFilesRef.current.delete(id);
+      const nextUrls={...brollUrlsRef.current};
+      delete nextUrls[id];
+      brollUrlsRef.current=nextUrls;
+      setBrollUrls(nextUrls);
+    }
+    updateCaption(caption.id,{broll:undefined});
+  }
+  async function generateSubjectMask(){
+    if(!onGenerateMask){setProblem('Open the local preview editor to generate a subject mask.');return;}
+    if(maskController.current) return;
+    const ctrl=new AbortController();
+    maskController.current=ctrl;
+    setMaskState(prev=>({...prev,busy:true}));
+    setProblem('');
+    try{
+      const blob=await onGenerateMask(ctrl.signal);
+      ctrl.signal.throwIfAborted();
+      if(maskUrlRef.current) URL.revokeObjectURL(maskUrlRef.current);
+      const url=URL.createObjectURL(blob);
+      maskUrlRef.current=url;
+      setMaskState({url,blob,busy:false});
+    }catch(error){
+      if(!ctrl.signal.aborted) setProblem(message(error));
+      setMaskState(prev=>({...prev,busy:false}));
+    }finally{
+      maskController.current=undefined;
+    }
+  }
   function beginFrameEdit(event:PointerEvent<HTMLElement>,caption:Caption,resize=false){
     if(event.button!==0) return;
     event.stopPropagation();
@@ -825,15 +1114,22 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     video.current?.pause();
     setFrameSelected(true);
     setSelected(caption.id);
+    const wordEl=!resize?(event.target as HTMLElement|null)?.closest('.caption-preview-word') as HTMLElement|null:null;
+    const rawIndex=wordEl?.dataset.wordIndex;
+    const wordIndex=rawIndex!==undefined?Number(rawIndex):-1;
+    const wordTarget=wordEl && Number.isInteger(wordIndex) && wordIndex>=0
+      ? {captionId:caption.id,wordIndex,rect:wordEl.getBoundingClientRect()}
+      : undefined;
     const bounds=event.currentTarget.getBoundingClientRect();
     frameGesture.current={initialX:event.clientX,initialY:event.clientY,caption:caption.id,
-      style:captionPresentation(editor.style,caption,videoWidth,videoHeight).style,resize,changed:false,width:bounds.width,height:bounds.height};
+      style:captionPresentation(editor.style,caption,videoWidth,videoHeight).style,resize,changed:false,width:bounds.width,height:bounds.height,wordTarget};
   }
   function moveFrameEdit(event:PointerEvent<HTMLElement>){
     const drag=frameGesture.current,frame=stage.current;
     if(!drag || !frame || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const dx=event.clientX-drag.initialX,dy=event.clientY-drag.initialY;
     if(!drag.changed && Math.hypot(dx,dy)<3) return;
+    if(wordPopover) setWordPopover(undefined);
     if(!frame.clientWidth || !frame.clientHeight) return;
     let patch:Partial<Style>;
     if(drag.resize) patch={size:clamp(drag.style.size+dx/frame.clientWidth*30,2,14)};
@@ -856,8 +1152,19 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     drag.changed=true;
   }
   function endFrameEdit(){
+    const drag=frameGesture.current;
+    const frame=stage.current;
     frameGesture.current=undefined;
     setAlignmentGuides({});
+    if(drag && !drag.changed && drag.wordTarget && frame){
+      const stageRect=frame.getBoundingClientRect();
+      const {captionId,wordIndex,rect}=drag.wordTarget;
+      setWordPopover({
+        captionId,
+        wordIndex,
+        anchor:{x:rect.left+rect.width/2-stageRect.left,y:rect.top-stageRect.top},
+      });
+    }
   }
   function clearStyle(){
     const snapshot=store.getState().editor;
@@ -941,6 +1248,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     const player=video.current;
     if(!player) return;
     if(player.paused){
+      setWordPopover(undefined);
       void player.play().catch(()=>{});
     }else{
       setRepeatPlayback(false);
@@ -984,7 +1292,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       await openAccountDownload(path+'/subtitles/'+format);
       return;
     }
-    const next=store.getState().editor;
+    const raw=store.getState().editor;
+    const fontsMeta=mergedCustomFonts(raw);
+    const next=fontsMeta.length?{...raw,customFonts:fontsMeta}:raw;
     const content=format==='json' ? JSON.stringify(next,null,2) : subtitleFile(format,next,preview.width,preview.height);
     const url=URL.createObjectURL(new Blob([content],{type:format==='json'?'application/json':'text/plain'}));
     const anchor=document.createElement('a');
@@ -1000,9 +1310,27 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     void action(async()=>{
       try {
         await persist();
-        await previewExporter(store.getState().editor,preview,
+        const raw=store.getState().editor;
+        const fontsMeta=mergedCustomFonts(raw);
+        const exportEditor=fontsMeta.length?{...raw,customFonts:fontsMeta}:raw;
+        const customFontFiles=fontsMeta.flatMap(meta=>{
+          const found=customFontFilesRef.current.get(meta.id);
+          return found?[found]:[];
+        });
+        const activeBrollIds=new Set(exportEditor.captions.flatMap(c=>c.broll?[c.broll.id]:[]));
+        const brollFiles=new Map<string,File>();
+        for(const id of activeBrollIds){
+          const fileItem=brollFilesRef.current.get(id);
+          if(fileItem) brollFiles.set(id,fileItem);
+        }
+        const extras:PreviewExportExtras={
+          ...(customFontFiles.length?{customFontFiles}:{}),
+          ...(maskState.blob?{subjectMask:maskState.blob}:{}),
+          ...(brollFiles.size?{brollFiles}:{}),
+        };
+        await previewExporter(exportEditor,preview,
           {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined},
-          setLocalExportProgress,controller.signal,audioReplacement?.file);
+          setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
         setLocalExported(true);
       } catch(error) {
         if(!controller.signal.aborted) throw error;
@@ -1124,6 +1452,11 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             {Math.floor(alignmentSeconds/60)}:{String(alignmentSeconds%60).padStart(2,'0')}
           </span></p>}
           {!editor.captions.length && <button disabled={!duration} onClick={add}><Plus size={16}/> Add</button>}
+          {!!editor.captions.length && <div className="caption-emoji-bar" role="group" aria-label="Caption emojis">
+            <button type="button" onClick={addAllEmojis}><Smile size={14}/> Add emojis</button>
+            {anyEmoji && <button type="button" onClick={removeAllEmojis}><X size={14}/> Remove emojis</button>}
+            {emojiNotice && <span className="hint" role="status">{emojiNotice}</span>}
+          </div>}
           {!!editor.captions.length && <details className="caption-setup caption-command-group"><summary><Scissors size={15}/> Timing tools</summary><div className="stack">
           <div className="row wrap-row"><button disabled={!duration} onClick={add}><Plus size={16}/> Add</button><button disabled={!picked} onClick={split}><Scissors size={15}/> Split</button><button disabled={!picked} onClick={merge}>Merge</button></div>
           <details className="caption-tools">
@@ -1149,7 +1482,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <button disabled={!search.trim() || !visibleCaptions.length} onClick={replaceMatches}>Replace all</button>
             {search && <p className="hint">{visibleCaptions.length} matching captions</p>}</div>}
           {!editor.captions.length && <p className="hint">Generate subtitles or add a caption at the playhead.</p>}
-          {visibleCaptions.map(({caption:c,index})=><article key={c.id} className={'caption-item'+(selected===c.id?' selected':'')+(active?.id===c.id?' current-caption':'')}>
+          {visibleCaptions.map(({caption:c,index})=>{
+            const hasLineOverride=Boolean((c.style && Object.keys(c.style).length) || c.builtInTemplate || c.words?.some(word=>word.style) || c.untimedWordStyles?.length);
+            const editingRowStyle=selected===c.id && rowStyleOpen===c.id;
+            return <article key={c.id} className={'caption-item'+(selected===c.id?' selected':'')+(active?.id===c.id?' current-caption':'')}>
             <div className="caption-row">
               <button aria-description={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
                 title={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
@@ -1157,8 +1493,15 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               <textarea aria-label="Caption text" rows={selected===c.id?2:1} maxLength={500} value={c.text}
                 onFocus={()=>setSelected(c.id)} onChange={e=>updateCaption(c.id,{text:e.target.value})}/>
               <div className="caption-row-actions">
+                <button type="button" className={'caption-row-edit'+(hasLineOverride?' has-override':'')}
+                  aria-label="Edit line or word style" aria-pressed={editingRowStyle}
+                  title={editingRowStyle?'Close line or word style':'Edit line or word style'}
+                  onClick={()=>{
+                    if(editingRowStyle){setRowStyleOpen('');return;}
+                    setSelected(c.id);setRowStyleOpen(c.id);jump(c.start);
+                  }}><Pencil size={14}/></button>
                 {selected===c.id && <button type="button" aria-label="Collapse caption controls" title="Collapse caption controls"
-                  onClick={()=>setSelected('')}><ChevronUp size={15}/></button>}
+                  onClick={()=>{setSelected('');setRowStyleOpen('');}}><ChevronUp size={15}/></button>}
                 <button type="button" aria-label="Delete caption" title="Delete caption" onClick={()=>writeCaptions(editor.captions.filter(i=>i.id!==c.id))}><X size={15}/></button>
               </div>
             </div>
@@ -1169,9 +1512,28 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 onChange={end=>updateCaption(c.id,{end})}/></label>
             </div>}
             <CaptionMarks caption={c}/>
+            {selected===c.id && <CaptionRowStyle caption={c} style={captionPresentation(editor.style,c,videoWidth,videoHeight).style}
+              sizeBasis={['editorialRise','liquidGlass'].includes(resolveCaptionStyle(editor.style,c).appearance??'')?videoWidth:videoHeight}
+              open={editingRowStyle} savedPresets={personalPresets} customFonts={customFonts}
+              hasCopiedStyle={Boolean(copiedLineStyle)} hasMask={Boolean(maskState.url)} maskBusy={maskState.busy}
+              onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}
+              onToggle={isOpen=>setRowStyleOpen(isOpen?c.id:'')}
+              onResetLine={()=>updateCaption(c.id,{style:undefined,builtInTemplate:undefined})}
+              onApplyBuiltIn={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'built-in'})}
+              onApplySaved={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'saved'})}
+              onApplyMotion={templateId=>writeStyle({templateId},true,c.id,{name:null,overrides:'reset'},'selected')}
+              onBrowseTemplates={()=>{setSelected(c.id);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}
+              onCopyStyle={()=>copyLineStyle(c)}
+              onPasteStyle={copiedLineStyle?()=>applyCopiedStyle(c.id,copiedLineStyle):undefined}
+              onApplyNext={index<editor.captions.length-1?()=>applyLineStyleToNext(c):undefined}
+              onApplyAll={editor.captions.length>1?()=>applyLineStyleToAll(c):undefined}
+              onAttachBroll={(file,keyword)=>attachBroll(c,file,keyword)}
+              onUpdateBroll={patch=>updateBroll(c,patch)}
+              onRemoveBroll={()=>removeBroll(c)}
+              onLine={patch=>writeStyle(patch,true,c.id,undefined,'selected')} onChange={patch=>updateCaption(c.id,patch)} onSeek={jump}/>}
             {selected===c.id && <CaptionPresentationControls key={c.id} caption={c} onChange={patch=>updateCaption(c.id,patch)}/>}
             {selected===c.id && <WordTimingEditor caption={c} timecode={timecode} onSeek={jump} onChange={patch=>updateCaption(c.id,patch)}/>}
-          </article>)}
+          </article>;})}
         </div>
       </aside>
         <PaneDivider label={timelineExpanded?'Resize expanded timeline':'Resize caption list'} axis="y"
@@ -1279,39 +1641,64 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             const block=captionBlocks.find(c=>c.start<=captionTime && captionTime<c.end);
             const current=editor.captions.find(c=>c.start<=captionTime && captionTime<c.end)
               ?? editor.captions.find(c=>c.id===block?.id);
+            const brollCue=editor.captions.find(c=>c.broll && brollUrls[c.broll.id] && captionTime>=c.broll.start && captionTime<c.broll.end);
             const stageCaption=frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current;
             const stageStyle=stageCaption && resolveCaptionStyle(editor.style,stageCaption);
+            const behindSubject=stageStyle?.layer==='behind' && Boolean(maskState.url);
             const grouped=Boolean(stageStyle?.risingWords || stageStyle?.glass);
-            return stageCaption && (block || !grouped || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
-            width={stageSize.width} height={stageSize.height} liveMotion={playing}
-            editing={frameSelected && selected===stageCaption.id && video.current?.paused===true}
-            className={frameSelected && selected===stageCaption.id?'caption-frame-selected':undefined}
-            tabIndex={0} title="Drag to position. Hold Alt to disable snapping."
-            aria-label="On-video caption. Use arrow keys to move or Enter to edit."
-            onFocus={()=>{setSelected(stageCaption.id);setFrameSelected(true);}}
-            onDoubleClick={()=>setFrameText({id:stageCaption.id,text:stageCaption.text})}
-            onKeyDown={e=>{
-              if(e.target!==e.currentTarget) return;
-              if(e.key==='Enter'){e.preventDefault();video.current?.pause();setFrameText({id:stageCaption.id,text:stageCaption.text});return;}
-              if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
-              e.preventDefault();video.current?.pause();
-              const current=captionPresentation(editor.style,stageCaption,videoWidth,videoHeight).style,step=e.shiftKey?.05:.01;
-              const x=clamp(current.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),.05,.95);
-              const y=clamp(current.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0),.05,.95);
-              writeStyle({x,y},true,stageCaption.id);
-            }}
-            onPointerDown={e=>beginFrameEdit(e,stageCaption)} onPointerMove={moveFrameEdit}
-            onPointerUp={endFrameEdit} onPointerCancel={endFrameEdit} onLostPointerCapture={endFrameEdit}>
-            {frameSelected && selected===stageCaption.id && <button type="button" className="caption-resize-handle"
-              aria-label="Resize caption" title="Drag to resize. Use left or right arrow keys."
-              onPointerDown={e=>beginFrameEdit(e,stageCaption,true)} onPointerMove={e=>{e.stopPropagation();moveFrameEdit(e);}}
+            return <>
+              {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
+              {stageCaption && (block || !grouped || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
+              width={stageSize.width} height={stageSize.height} liveMotion={playing}
+              editing={frameSelected && selected===stageCaption.id && video.current?.paused===true}
+              className={[behindSubject?'caption-layer-behind':'caption-layer-front',frameSelected && selected===stageCaption.id?'caption-frame-selected':''].filter(Boolean).join(' ')}
+              onWordClick={()=>{}}
+              onRemoveEmoji={removeEmojiAt}
+              tabIndex={0} title="Drag to position. Click a word to quick-edit. Hold Alt to disable snapping."
+              aria-label="On-video caption. Use arrow keys to move or Enter to edit."
+              onFocus={e=>{if(e.target!==e.currentTarget) return;setSelected(stageCaption.id);setFrameSelected(true);}}
+              onDoubleClick={()=>setFrameText({id:stageCaption.id,text:stageCaption.text})}
               onKeyDown={e=>{
-                if(e.key!=='ArrowLeft' && e.key!=='ArrowRight') return;
-                e.preventDefault();const current=captionPresentation(editor.style,stageCaption,videoWidth,videoHeight).style;
-                writeStyle({size:clamp(current.size+(e.key==='ArrowLeft'?-.5:.5),2,14)},true,stageCaption.id);
-              }} />}
-          </CaptionOverlay>;
+                if(e.target!==e.currentTarget) return;
+                if(e.key==='Enter'){e.preventDefault();video.current?.pause();setFrameText({id:stageCaption.id,text:stageCaption.text});return;}
+                if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+                e.preventDefault();video.current?.pause();
+                const current=captionPresentation(editor.style,stageCaption,videoWidth,videoHeight).style,step=e.shiftKey?.05:.01;
+                const x=clamp(current.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),.05,.95);
+                const y=clamp(current.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0),.05,.95);
+                writeStyle({x,y},true,stageCaption.id);
+              }}
+              onPointerDown={e=>beginFrameEdit(e,stageCaption)} onPointerMove={moveFrameEdit}
+              onPointerUp={endFrameEdit} onPointerCancel={endFrameEdit} onLostPointerCapture={endFrameEdit}>
+              {frameSelected && selected===stageCaption.id && <button type="button" className="caption-resize-handle"
+                aria-label="Resize caption" title="Drag to resize. Use left or right arrow keys."
+                onPointerDown={e=>beginFrameEdit(e,stageCaption,true)} onPointerMove={e=>{e.stopPropagation();moveFrameEdit(e);}}
+                onKeyDown={e=>{
+                  if(e.key!=='ArrowLeft' && e.key!=='ArrowRight') return;
+                  e.preventDefault();const current=captionPresentation(editor.style,stageCaption,videoWidth,videoHeight).style;
+                  writeStyle({size:clamp(current.size+(e.key==='ArrowLeft'?-.5:.5),2,14)},true,stageCaption.id);
+                }} />}
+            </CaptionOverlay>}
+              {behindSubject && maskState.url && <SubjectMaskCanvas sourceVideo={video} maskUrl={maskState.url} playing={playing} timecode={captionTime}/>}
+            </>;
           }}</PreviewCaptionClock>}
+          {wordPopover && (()=>{
+            const cue=editor.captions.find(c=>c.id===wordPopover.captionId);
+            if(!cue) return null;
+            const tokens=tokenizeCaption(cue.text);
+            const wordText=tokens[wordPopover.wordIndex];
+            if(!wordText) return null;
+            const wordStyle=(cue.words?.[wordPopover.wordIndex]?.style)??cue.untimedWordStyles?.find(m=>m.index===wordPopover.wordIndex&&m.text===wordText)?.style;
+            const emphasis=captionEmphasisAt(cue,wordPopover.wordIndex,wordText);
+            return <WordPopover caption={cue} wordIndex={wordPopover.wordIndex} wordText={wordText}
+              wordStyle={wordStyle} emphasis={emphasis} anchor={wordPopover.anchor}
+              stageWidth={stageSize.width||360} stageHeight={stageSize.height||640}
+              onRenameWord={next=>renameWordAt(cue.id,wordPopover.wordIndex,next)}
+              onEmphasis={level=>setWordEmphasisAt(cue.id,wordPopover.wordIndex,level)}
+              onUpdateStyle={patch=>updateWordStyleAt(cue.id,wordPopover.wordIndex,patch)}
+              onResetWord={()=>resetWordAt(cue.id,wordPopover.wordIndex)}
+              onClose={()=>setWordPopover(undefined)}/>;
+          })()}
           {frameText && <form className="frame-caption-editor" onSubmit={event=>{
             event.preventDefault();updateCaption(frameText.id,{text:frameText.text});setFrameText(undefined);
           }}>
@@ -1379,7 +1766,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           </div>}
         </div>
         <div className="stack pane-body inspector-body">
-          {(panel==='style' || panel==='templates' || panel==='transitions') && <div className="caption-style-scope">
+          {(panel==='style' || panel==='templates' || panel==='transitions') && <div className="caption-style-scope" data-panel={panel}>
             <label>Apply styles to<select value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
@@ -1396,7 +1783,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               : <><p className="hint">Add a caption to edit its text. Text already inside the video stays in the source footage.</p>
                 <button type="button" disabled={!duration} onClick={add}><Plus size={14}/> Add caption</button></>}
           </section>}
-          {panel==='style' && <TextInspector style={inspectorStyle} fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight} onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}/>}
+          {panel==='style' && <TextInspector style={inspectorStyle} fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
+            onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
+            customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
+            hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>}
           {panel==='transitions' && <TransitionInspector style={inspectorStyle} onChange={writeStyle}
             canPreview={Boolean(project.video && (picked || active || editor.captions.length))}
             onPreview={()=>{
@@ -1476,7 +1866,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 onSelect={()=>applyPreset(preset.name,preset.style)}/>)}
             </div> : <p className="hint" role="status">{templateSearch?'No matching templates.':'No saved presets yet.'}</p>}
             {templateSource==='built-in'&&<TemplateGallery style={style}
-              active={style.templateId} onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null})}/>}
+              active={style.templateId} onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null,overrides:templateId?'reset':'clear-motion'})}/>}
           </>}
           {panel==='jobs' && <>
             {!currentJobs.length && <p className="hint">Uploads, transcripts and exports appear here.</p>}

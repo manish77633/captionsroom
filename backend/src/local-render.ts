@@ -11,8 +11,9 @@ import { randomUUID,timingSafeEqual } from 'node:crypto';
 import {localRenderAccessHeader,startLocalRenderAccess} from './local-render-access.js';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
-import { outputDimensions } from '../../shared/subtitles.js';
-import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles } from '../../worker/src/media.js';
+import { emojiOverlays, hasBehindSubjectCaptions, outputDimensions } from '../../shared/subtitles.js';
+import { parseCustomFont } from '../../shared/custom-font.js';
+import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles, type ExtraOverlay } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
 
@@ -28,6 +29,8 @@ let nvencAvailable:Promise<boolean>|undefined;
 const ffprobe=process.env.FFPROBE_PATH || 'ffprobe';
 const alignmentPython=resolve(process.env.LOCAL_ALIGNMENT_PYTHON || (process.platform==='win32'?'.venv-whisperx/Scripts/python.exe':'.venv-whisperx/bin/python'));
 const alignmentScript=resolve('worker/align-local.py');
+const emojiScript=resolve('worker/render-emojis.py');
+const maskScript=resolve('worker/mask-subject.py');
 const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT || 5001);
 const origins=new Set((process.env.LOCAL_PREVIEW_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000').split(',').map(v=>v.trim()));
 const app=express();
@@ -351,8 +354,49 @@ app.post('/api/local-preview/replace-audio',requireLocalOrigin,allowLocalRequest
   }
 });
 
+app.post('/api/local-preview/subject-mask',requireLocalOrigin,allowLocalRequest,async(_req,res,next)=>{
+  if(!await access(alignmentPython).then(()=>true,()=>false)){
+    res.status(503).json({error:'Install the local Python runtime (.venv-whisperx) to generate subject masks.'});return;
+  }
+  next();
+},express.raw({type:'application/octet-stream',limit:maxVideoBytes,inflate:false}),async(req,res)=>{
+  if(!Buffer.isBuffer(req.body) || !req.body.length){
+    res.status(400).json({error:'Send a video file to generate its subject mask.'});return;
+  }
+  const abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),10*60_000);
+  res.once('close',()=>abort.abort());
+  let directory:string|undefined;
+  try {
+    directory=await mkdtemp(join(tmpdir(),'captionroom-mask-'));
+    await writeFile(join(directory,'source.media'),req.body,{signal:abort.signal});
+    const info=JSON.parse(await runMedia(ffprobe,['-v','error',...videoInputOptions,
+      '-show_entries','stream=codec_type:format=duration','-of','json','source.media'],directory,abort.signal));
+    const duration=Number(info.format?.duration);
+    if(!Number.isFinite(duration) || duration<=0 || duration>900 ||
+      !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='video')){
+      res.status(422).json({error:'Choose a valid video up to 15 minutes for subject masking.'});return;
+    }
+    const output=join(directory,'mask.mp4');
+    await runMedia(alignmentPython,[maskScript,ffmpeg,ffprobe,'source.media',output,resolve('storage/mask-models')],
+      directory,abort.signal,undefined,{killWindowsTree:true});
+    await access(output,constants.R_OK);
+    const {size}=await stat(output);
+    res.type('video/mp4').set('Cache-Control','no-store').set('Content-Length',String(size));
+    await pipeline(createReadStream(output),res);
+  } catch(error) {
+    if(res.destroyed || res.headersSent) return;
+    console.warn('Subject mask generation failed',error instanceof Error?error.message:'Unknown error');
+    res.status(abort.signal.aborted?504:422).json({error:abort.signal.aborted?
+      'Subject mask generation timed out. Try a shorter clip.':'Could not generate subject mask for this video.'});
+  } finally {
+    clearTimeout(timer);
+    if(directory) await rm(directory,{recursive:true,force:true}).catch(()=>console.warn('Could not clean up mask directory.'));
+  }
+});
+
 app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
-  express.raw({type:'multipart/form-data',limit:maxVideoBytes+2*1024**2,inflate:false}),async(req,res)=>{
+  express.raw({type:'multipart/form-data',limit:maxVideoBytes+64*1024**2,inflate:false}),async(req,res)=>{
     const abort=new AbortController();
     const id=req.get('X-Render-Id');
     const report=(stage:'preparing'|'rendering'|'finalizing',percent?:number)=>{
@@ -411,10 +455,63 @@ app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
         await writeFile(join(directory,replacementAudio.file),new Uint8Array(await audio.arrayBuffer()),{signal:abort.signal});
       const glassBlurLevels=await writeCaptionRenderFiles(directory,parsed.editor,width,height);
       await copyCaptionFonts(directory);
+      const workDir=directory;
+      const customFonts=form.getAll('customFont');
+      for(const fontFile of customFonts){
+        if(!(fontFile instanceof File) || !fontFile.size || fontFile.size>5*1024**2) continue;
+        const bytes=new Uint8Array(await fontFile.arrayBuffer());
+        let meta;
+        try {meta=parseCustomFont(bytes,fontFile.name);}
+        catch(err){res.status(400).json({error:err instanceof Error?err.message:'Invalid custom font file.'});return;}
+        const safeName=`custom-${randomUUID().slice(0,8)}.${meta.ext}`;
+        await writeFile(join(workDir,'caption-fonts',safeName),bytes,{signal:abort.signal});
+      }
+      let subjectMask:string|undefined;
+      const maskUpload=form.get('subjectMask');
+      const hasBehind=hasBehindSubjectCaptions(parsed.editor);
+      if(maskUpload instanceof File && maskUpload.size>0 && maskUpload.size<=maxVideoBytes && hasBehind){
+        subjectMask='subject-mask.mp4';
+        await writeFile(join(workDir,subjectMask),new Uint8Array(await maskUpload.arrayBuffer()),{signal:abort.signal});
+      }
+      const overlays:ExtraOverlay[]=[];
+      const emojis=emojiOverlays(parsed.editor,width,height);
+      if(emojis.length && await access(alignmentPython).then(()=>true,()=>false)){
+        const manifest=emojis.map((item,idx)=>({emoji:item.emoji,size:item.size,file:join(workDir,`emoji-${idx}.png`)}));
+        await writeFile(join(workDir,'emojis.json'),JSON.stringify(manifest),'utf8');
+        await runMedia(alignmentPython,[emojiScript,'emojis.json'],workDir,abort.signal,undefined,{killWindowsTree:true});
+        emojis.forEach((item,idx)=>overlays.push({
+          file:`emoji-${idx}.png`,start:item.start,end:item.end,
+          x:item.x-item.size/2,y:item.y-item.size/2,width:item.size,height:item.size,kind:'emoji',
+        }));
+      }
+      for(const cue of parsed.editor.captions){
+        if(!cue.broll) continue;
+        const asset=form.get(`broll:${cue.broll.id}`);
+        if(!(asset instanceof File) || !asset.size || asset.size>60*1024**2) continue;
+        const rawExt=asset.name.split('.').pop()?.toLowerCase()??'';
+        const allowedExt=cue.broll.kind==='video'
+          ? (['mp4','mov','webm','m4v','mkv'].includes(rawExt)?rawExt:'mp4')
+          : (['png','jpg','jpeg','webp','gif'].includes(rawExt)?rawExt:'png');
+        const fileName=`broll-${cue.broll.id.replace(/[^A-Za-z0-9_-]/g,'')}.${allowedExt}`;
+        await writeFile(join(workDir,fileName),new Uint8Array(await asset.arrayBuffer()),{signal:abort.signal});
+        if(cue.broll.mode==='cutaway'){
+          overlays.push({file:fileName,start:cue.broll.start,end:cue.broll.end,x:0,y:0,width,height,kind:cue.broll.kind});
+        } else {
+          const w=Math.max(48,Math.round(width*(cue.broll.scale??.38)));
+          const h=Math.max(48,Math.round(height*(cue.broll.scale??.38)));
+          const cx=width*(cue.broll.x??.5),cy=height*(cue.broll.y??.3);
+          overlays.push({
+            file:fileName,start:cue.broll.start,end:cue.broll.end,
+            x:Math.max(0,Math.min(width-w,cx-w/2)),y:Math.max(0,Math.min(height-h,cy-h/2)),
+            width:w,height:h,kind:cue.broll.kind,
+          });
+        }
+      }
       report('rendering',0);
       const renderDirectory=directory;
+      const extras=subjectMask || overlays.length ? {subjectMask,hasBehind,overlays} : undefined;
       const render=(gpu:boolean)=>runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps,gpu)],renderDirectory,abort.signal,
+        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps,gpu,extras)],renderDirectory,abort.signal,
         seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
       const eligible=parsed.quality!=='maximum' && width>=256 && height>=256 && Math.max(width,height)<=4096;
       if(eligible) nvencAvailable??=runMedia(ffmpeg,['-nostdin','-v','error','-f','lavfi','-i','color=s=256x256',

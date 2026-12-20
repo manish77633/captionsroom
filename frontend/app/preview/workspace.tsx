@@ -215,7 +215,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     if(signedIn) throw new Error('Open a project from Studio to save generations and MP4 exports to your account.');
   }
 
-  const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,replacementAudio)=>{
+  const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,replacementAudio,extras)=>{
     setRendering(true);
     try {
       if(!scope) await requireAnonymousPreview();
@@ -227,6 +227,13 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       const data=new FormData();
       data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
       if(replacementAudio && !settings.omitAudio && !editor.video?.muted) data.set('audio',replacementAudio);
+      if(extras?.customFontFiles?.length){
+        for(const fontFile of extras.customFontFiles) data.append('customFont',fontFile,fontFile.name);
+      }
+      if(extras?.subjectMask) data.set('subjectMask',extras.subjectMask,'subject-mask.mp4');
+      if(extras?.brollFiles?.size){
+        for(const [id,brollFile] of extras.brollFiles) data.set(`broll:${id}`,brollFile,brollFile.name);
+      }
       data.set('settings',JSON.stringify({editor,...settings}));
       const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
       let target='/api/local-preview/render';
@@ -329,6 +336,22 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     }finally{setTranscribing(false);}
   };
 
+  const generateSubjectMask=async(signal:AbortSignal,source?:Blob)=>{
+    setRendering(true);
+    try {
+      const merged=AbortSignal.any([signal,AbortSignal.timeout(10*60_000)]);
+      const body=source ?? selection?.file ?? await readSampleVideo(merged);
+      const response=await fetch('/api/local-preview/subject-mask',{
+        method:'POST',signal:merged,body,headers:{'Content-Type':'application/octet-stream'},
+      });
+      if(!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')){
+        const result=await response.json().catch(()=>null);
+        throw new Error(result?.error || 'Could not generate subject mask. Ensure the local renderer is running.');
+      }
+      return await response.blob();
+    } finally {setRendering(false);}
+  };
+
   const mediaBusy=loading || rendering || transcribing;
   function openStudio(){
     void api('/account').then(()=>router.push('/studio'),error=>{
@@ -343,6 +366,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
         onTranscribe={scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
         onAlign={localPreview?alignVideo:undefined}
+        onGenerateMask={localPreview?generateSubjectMask:undefined}
         onCleanAudio={localPreview?enhanceAudio:undefined}
         onImportAudio={localPreview?importAudio:undefined} onChooseVideo={scope?()=>fileInput.current?.click():openStudio}
         onFinishProject={scope && (selection || snapshot?.mediaKey) ? finishAccountProject : undefined}

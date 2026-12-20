@@ -2,7 +2,8 @@ import { expect,test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {fixtureProjectId,openAccountPreview} from './account-preview-fixture';
-import { defaultStyle,estimateWordTimings,type Caption } from '../../shared/editor';
+import { defaultStyle,estimateWordTimings,templates,type Caption,type Editor } from '../../shared/editor';
+import { subtitleFile } from '../../shared/subtitles';
 
 const demoCaptions:Caption[]=JSON.parse(readFileSync(new URL('../app/preview/demo-captions.json',import.meta.url),'utf8'));
 
@@ -11,6 +12,75 @@ const fixtureCaptions:Caption[]=[
   {id:'hi',start:2.5,end:5.1,text:'यह नज़ारा याद रहेगा।'},
   {id:'roman',start:5.1,end:8,text:'Yeh view yaad rahega.'},
 ].map(caption=>({...caption,words:estimateWordTimings(caption),timingSource:'estimated'}));
+
+test('caption row edit icon opens per-line style controls, tracks overrides, and resets cleanly',async({page})=>{
+  const key='captionroom-editor-mr-finance-demo-v2';
+  const original:Editor={style:defaultStyle,captions:fixtureCaptions};
+  await page.addInitScript(({key,original})=>{
+    if(!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(original));
+  },{key,original});
+  await page.goto('/preview');
+  const second=page.locator('.caption-item').nth(1);
+  const editButton=second.getByRole('button',{name:'Edit line or word style',exact:true});
+  await expect(editButton).toBeVisible();
+  await expect(editButton).toHaveAttribute('aria-pressed','false');
+  await editButton.click();
+  await expect(editButton).toHaveAttribute('aria-pressed','true');
+  await expect(second.locator('details.caption-row-style')).toHaveAttribute('open','');
+  await second.getByRole('button',{name:'Italic',exact:true}).click();
+  await expect(editButton).toHaveClass(/has-override/);
+  await second.getByLabel('Line template').selectOption('builtin:Crimson kinetic');
+  await expect(second.getByLabel('Line template')).toHaveValue('builtin:Crimson kinetic');
+  const readSaved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!) as Editor,key);
+  await expect.poll(async()=>(await readSaved()).captions[1].builtInTemplate).toBe('Crimson kinetic');
+  expect((await readSaved()).captions[0].builtInTemplate).toBeUndefined();
+  expect((await readSaved()).captions[2].builtInTemplate).toBeUndefined();
+  await expect(page.getByLabel('Apply styles to')).toHaveValue('all');
+  await expect(second.getByRole('button',{name:'Reset line style',exact:true})).toBeVisible();
+  await second.getByRole('button',{name:'Reset line style',exact:true}).click();
+  await expect(editButton).not.toHaveClass(/has-override/);
+  await second.getByRole('button',{name:'Collapse caption controls',exact:true}).click();
+  await expect(editButton).toHaveAttribute('aria-pressed','false');
+  await expect(second.locator('details.caption-row-style')).toHaveCount(0);
+});
+
+test('whole-project template replaces older line templates in preview and subtitle export',async({page})=>{
+  const key='captionroom-editor-mr-finance-demo-v2';
+  const original:Editor={style:defaultStyle,captions:fixtureCaptions.map((cue,index)=>index===1
+    ? {...cue,style:{...templates['Crimson kinetic'],x:.6},builtInTemplate:'Crimson kinetic'}:cue)};
+  await page.addInitScript(({key,original})=>{
+    if(!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(original));
+  },{key,original});
+  await page.goto('/preview');
+  await page.locator('.caption-item').nth(1).getByLabel('Caption text').focus();
+  await expect(page.getByLabel('Apply styles to')).toHaveValue('all');
+  await page.getByRole('button',{name:'Shadow plate',exact:true}).click();
+  await expect(page.getByLabel('Apply styles to')).toBeInViewport({ratio:1});
+  const readSaved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!) as Editor,key);
+  await expect.poll(async()=>(await readSaved()).builtInTemplate).toBe('Shadow plate');
+  const saved=await readSaved();
+  const expected=fixtureCaptions.map((cue,index)=>index===1?{...cue,style:{
+    size:templates['Crimson kinetic'].size,x:.6,y:templates['Crimson kinetic'].y,alignment:templates['Crimson kinetic'].alignment,
+  }}:cue);
+  expect(saved.captions).toEqual(expected);
+  const ass=subtitleFile('ass',saved,1080,1920);
+  const styleRows=ass.split('\n').filter(line=>line.startsWith('Style: '));
+  expect(styleRows.length).toBeGreaterThan(0);
+  for(const row of styleRows) expect(row.split(',')[1]).toBe('Poppins SemiBold');
+  expect(ass).not.toContain('Barlow Condensed');
+  await page.getByRole('button',{name:'Undo',exact:true}).click();
+  await expect.poll(async()=>(await readSaved()).captions).toEqual(original.captions);
+  await page.getByRole('button',{name:'Redo',exact:true}).click();
+  await expect.poll(async()=>(await readSaved()).captions).toEqual(expected);
+  await page.reload();
+  for(const cue of fixtureCaptions){
+    await page.locator('.frame video').evaluate((video:HTMLVideoElement,time)=>{video.pause();video.currentTime=time;},cue.end-.1);
+    const overlay=page.locator('.frame .video-caption');
+    await expect(overlay).toContainText(cue.text.split(' ').at(-1)!);
+    await expect(overlay).toHaveCSS('font-family',/^Poppins,/);
+    await expect(overlay).toHaveCSS('color','rgb(245, 246, 240)');
+  }
+});
 
 test('caption tools edit word timing, scope styles, and split on word boundaries',async({page})=>{
   await page.addInitScript(value=>localStorage.setItem('captionroom-editor-mr-finance-demo-v2',JSON.stringify(value)),

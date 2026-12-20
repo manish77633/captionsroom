@@ -99,6 +99,26 @@ export function templateDisplayCueAt(groups:Caption[],time:number) {
   return groups.find(cue=>cue.start<=time&&time<cue.end) ?? groups[0];
 }
 
+/** Position individual words in the same video coordinate system as the caption. */
+export function positionedCaptionLayers(cue:Caption):Caption[] {
+  if(!cue.words && cue.untimedWordStyles?.length) cue={...cue,words:estimateWordTimings(cue)};
+  if(!cue.words?.some(word=>word.style?.position)) return [cue];
+  const inline=cue.words.filter(word=>!word.style?.position);
+  const layers:Caption[]=[];
+  if(inline.length){
+    let index=0;
+    const text=cue.text.replace(/\S+/gu,token=>cue.words![index++]?.style?.position?'':token)
+      .split('\n').map(line=>line.trim().replace(/[^\S\n]+/gu,' ')).filter(Boolean).join('\n');
+    layers.push({...cue,text,words:inline});
+  }
+  for(const word of cue.words){
+    if(!word.style?.position) continue;
+    layers.push({...cue,text:word.text,words:[word],style:{...cue.style,...word.style.position,
+      motionOverrides:[...new Set([...(cue.style?.motionOverrides??[]),'x' as const,'y' as const])]}});
+  }
+  return layers;
+}
+
 export function templateWordEffect(style:Style,caption:Caption,index:number,active:boolean) {
   const spec=getTemplate(style.templateId);
   const text=caption.words?.[index]?.text ?? tokenizeCaption(caption.text)[index] ?? '';
@@ -216,10 +236,12 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     for(const {0:token} of display.matchAll(/\S+/gu)){
       const word=style.textCase==='uppercase'?token.toUpperCase():style.textCase==='lowercase'?token.toLowerCase():token;
       const graphemes=Array.from(segmenter.segment(word),part=>part.segment);
-      const font=captionRunFont(word,style);
-      const emphasisFont=captionRunFont(word,style,true);
+      const wordStyle=wordTypography(style,caption.words?.[index]);
+      const font=captionRunFont(word,wordStyle);
+      const emphasisFont=captionRunFont(word,wordStyle,true);
       const emphasisScale=Math.max(style.highlightColor?style.emphasisScale??1:1,templateWordEffect(style,caption,index,false)?.scale??1);
-      const widthOf=(value:string)=>Math.max(.05,Math.max(widthInEm(value,font),widthInEm(value,emphasisFont)*emphasisScale)*(style.bold?1.08:1)+letterSpacing/fontSize);
+      const wordScale=caption.words?.[index]?.style?.scale??1;
+      const widthOf=(value:string)=>Math.max(.05,wordScale*Math.max(widthInEm(value,font),widthInEm(value,emphasisFont)*emphasisScale)*(wordStyle.bold?1.08:1)+letterSpacing/fontSize);
       const wordWidth=graphemes.reduce((sum,value)=>sum+widthOf(value),0);
       if((style.appearance==='editorialRise' && style.risingWords) || style.appearance==='liquidGlass'){
         line.push({text:word,index:index++});
@@ -246,7 +268,7 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     }
     lines.push(line);
   }
-  const layout={style,fontSize,letterSpacing,lineHeight:fontSize*(style.lineSpacing??1.08),stroke:style.outline*height/720,shadow:style.shadow*height/720,x,y,maxWidth,lines};
+  const layout={style,words:caption.words,fontSize,letterSpacing,lineHeight:fontSize*(style.lineSpacing??1.08)*Math.max(1,...(caption.words??[]).map(word=>word.style?.scale??1)),stroke:style.outline*height/720,shadow:style.shadow*height/720,x,y,maxWidth,lines};
   if(style.appearance!=='liquidGlass' || !style.glass) return layout;
   const glass=style.glass;
   const {w,h}=glassDimensions(layout,glass);
@@ -325,11 +347,15 @@ function glassAdvance(style:Style,font:Style['font'],text:string){
   }).reduce((sum,value)=>sum+value,0);
 }
 
-function glassDimensions(layout:{style:Style;lines:GlyphRun[][];fontSize:number;lineHeight:number;letterSpacing:number},glass:NonNullable<Style['glass']>){
+function glassDimensions(layout:{style:Style;words?:CaptionWord[];lines:GlyphRun[][];fontSize:number;lineHeight:number;letterSpacing:number},glass:NonNullable<Style['glass']>){
   const {style,lines,fontSize,lineHeight,letterSpacing}=layout;
   const words=lines.flat();
   const text=words.map(word=>word.text).join(' ');
-  const textAdvance=words.reduce((sum,word)=>sum+glassAdvance(style,captionRunFont(word.text,style),word.text),0)
+  const textAdvance=words.reduce((sum,word)=>{
+    const stored=layout.words?.[word.index];
+    const typography=wordTypography(style,stored);
+    return sum+glassAdvance(typography,captionRunFont(word.text,typography),word.text)*(stored?.style?.scale??1);
+  },0)
     +Math.max(0,words.length-1)*glassAdvance(style,style.font,' ');
   // Keep a little clearance for libass hinting and italic glyph overhang.
   const gutter=Math.max(2,fontSize*(style.italic ? .16 : .08));
@@ -357,7 +383,7 @@ function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullabl
 
 export function glassBackdropMasks(editor:Editor,width:number,height:number){
   const masks=new Map<number,string[]>();
-  for(const cue of captionRenderBlocks(editor.style,editor.captions)){
+  for(const cue of captionRenderBlocks(editor.style,editor.captions).flatMap(positionedCaptionLayers)){
     if(!cue.text.trim()) continue;
     const layout=captionPresentation(editor.style,cue,width,height);
     const glass=layout.style.appearance==='liquidGlass'?layout.style.glass:undefined;
@@ -471,6 +497,66 @@ export function captionRunFont(text:string,style:Style,active=false) {
   return captionWordFont(text,active && style.highlightColor && style.emphasisFont?style.emphasisFont:style.font);
 }
 
+export function wordTypography(style:Style,word?:CaptionWord):Style {
+  const override=word?.style;
+  if(!override) return style;
+  return {...style,font:override.font??style.font,emphasisFont:override.font??style.emphasisFont,
+    fontWeight:override.fontWeight??style.fontWeight,emphasisWeight:override.fontWeight??style.emphasisWeight,
+    bold:override.fontWeight?override.fontWeight>=700:style.bold,italic:override.italic??style.italic,
+    color:override.color??style.color,highlightColor:override.highlightColor??style.highlightColor};
+}
+
+export type EmojiOverlay={emoji:string;start:number;end:number;x:number;y:number;size:number};
+
+export function hasBehindSubjectCaptions(editor:Editor):boolean {
+  return editor.captions.some(cue=>cue.text.trim() && (resolveCaptionStyle(editor.style,cue).layer??'front')==='behind');
+}
+
+export function subtitleLayerFile(layer:'front'|'behind',editor:Editor,width:number,height:number):string {
+  const captions=editor.captions.filter(cue=>(resolveCaptionStyle(editor.style,cue).layer??'front')===layer);
+  return subtitleFile('ass',{...editor,captions},width,height);
+}
+
+/** Computes exact pixel positions and intervals for animated emoji pop overlays shared by preview and MP4 export. */
+export function emojiOverlays(editor:Editor,width:number,height:number):EmojiOverlay[] {
+  const items:EmojiOverlay[]=[];
+  for(const caption of captionRenderBlocks(editor.style,editor.captions).filter(c=>c.text.trim()).flatMap(cue=>templateDisplayCues(editor.style,cue)).flatMap(positionedCaptionLayers)){
+    const words=caption.words ?? (caption.untimedWordStyles?.length?estimateWordTimings(caption):undefined);
+    if(!words?.some(word=>word.style?.emoji)) continue;
+    const layout=captionPresentation(editor.style,caption,width,height);
+    const {style,fontSize,lineHeight,x,y,lines}=layout;
+    const emojiSize=Math.max(20,Math.round(fontSize*1.05));
+    lines.forEach((line,rowIndex)=>{
+      if(!line.length) return;
+      const widths=line.map(run=>{
+        const wordStyle=wordTypography(style,words[run.index]);
+        const scale=words[run.index]?.style?.scale??1;
+        return Array.from(segmenter.segment(run.text),part=>widthInEm(part.segment,wordStyle.font)).reduce((a,b)=>a+b,0)*fontSize*scale;
+      });
+      const space=fontSize*.32;
+      const totalWidth=widths.reduce((a,b)=>a+b,0)+Math.max(0,widths.length-1)*space;
+      const lineLeft=style.alignment==='left'?x:style.alignment==='right'?x-totalWidth:x-totalWidth/2;
+      const lineY=y+(rowIndex-(lines.length-1)/2)*lineHeight;
+      let cursor=lineLeft;
+      line.forEach((run,colIndex)=>{
+        const word=words[run.index];
+        const w=widths[colIndex];
+        const emoji=word?.style?.emoji;
+        if(emoji && word.end-word.start>=.05){
+          items.push({
+            emoji,start:word.start,end:word.end,
+            x:Math.max(emojiSize*.5,Math.min(width-emojiSize*.5,cursor+w/2)),
+            y:Math.max(emojiSize*.5,Math.min(height-emojiSize*.5,lineY-fontSize*.92-emojiSize*.28)),
+            size:emojiSize,
+          });
+        }
+        cursor+=w+space;
+      });
+    });
+  }
+  return items;
+}
+
 function clock(seconds: number, units: number, separator: string) {
   let ticks = Math.round(seconds * units);
   const fraction = ticks % units;
@@ -489,14 +575,14 @@ const fontAssScale:Partial<Record<Style['font'],number>>={
   'Noto Sans Devanagari':1.906,Poppins:1.762,Barlow:1.361,'Barlow Condensed':1.349,
   'Bebas Neue':1.3,'Archivo Black':1.347,Bangers:1.757,Anton:1.7334,'Instrument Serif':1.3,Figtree:1.2,
 };
-const assFontSize=(font:Style['font'],cssSize:number)=>(cssSize*(fontAssScale[font]??2384/2048)).toFixed(2);
+const assFontSize=(font:Style['font'],cssSize:number,customScales?:ReadonlyMap<string,number>)=>(cssSize*(customScales?.get(font)??fontAssScale[font]??2384/2048)).toFixed(2);
 function assFace(style:Style,font=style.font,emphasis=false){
   const weight=captionFontWeight(style,font,emphasis);
   const suffix={500:'Medium',600:'SemiBold',800:'ExtraBold'} as const;
   if(weight===500 || weight===600 || weight===800) return {name:`${font} ${suffix[weight]}`,bold:false};
   return {name:font,bold:weight===700 || Boolean(style.risingWords && style.bold)};
 }
-function writeAssStyle(name:string,s:Style,width:number,height:number) {
+function writeAssStyle(name:string,s:Style,width:number,height:number,customScales?:ReadonlyMap<string,number>) {
   const size=captionFontSize(s,width,height);
   const stroke=s.outline*height/720, shadow=s.shadow*height/720;
   const lineBox=s.backgroundOpacity>0 && !wordPill(s);
@@ -506,7 +592,7 @@ function writeAssStyle(name:string,s:Style,width:number,height:number) {
   const align={left:4,center:5,right:6}[s.alignment];
   const face=assFace(s);
   const shadowColor=assColor(s.shadowColor??'#000000',s.shadowOpacity??.5);
-  return 'Style: '+[name,face.name,assFontSize(s.font,size),fg,fg,edge,lineBox?bg:shadowColor,
+  return 'Style: '+[name,face.name,assFontSize(s.font,size,customScales),fg,fg,edge,lineBox?bg:shadowColor,
     face.bold?-1:0,s.italic?-1:0,0,0,100,100,captionLetterSpacing(s,size,height),0,lineBox?3:1,
     lineBox?Math.max(stroke,size*.14):stroke,lineBox?0:shadow,align,0,0,0,1].join(',');
 }
@@ -549,7 +635,8 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
   }
   const styles=new Map<string,string>();
   const events:string[]=[];
-  for(const caption of captionRenderBlocks(editor.style,editor.captions).filter(c=>c.text.trim()).flatMap(cue=>templateDisplayCues(editor.style,cue))){
+  const customScales=new Map((editor.customFonts??[]).map(font=>[font.family,font.assScale]));
+  for(const caption of captionRenderBlocks(editor.style,editor.captions).filter(c=>c.text.trim()).flatMap(cue=>templateDisplayCues(editor.style,cue)).flatMap(positionedCaptionLayers)){
     const layout=captionPresentation(editor.style,caption,width,height);
     const {style,fontSize,lineHeight,stroke,x,y,lines,maxWidth}=layout;
     const key=JSON.stringify(style);
@@ -572,20 +659,24 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
     const shadowTag=style.shadow>0 && style.backgroundOpacity===0 && style.shadowAngle!==undefined?
       `{\\xshad${shadow.x.toFixed(2)}\\yshad${shadow.y.toFixed(2)}}`:'';
     const glyphs=new Map(lines.flat().map(run=>{
+      const wordOverride=caption.words?.[run.index]?.style;
+      const typography=wordTypography(style,caption.words?.[run.index]);
       const withFont=(font:Style['font'],emphasis=false)=>{
         const clean=assText(emphasis?emphasizedText(run.text,style):run.text);
         const underline=emphasis?(style.emphasisUnderline??style.underline):style.underline;
-        const styled=underline?`{\\u1}${clean}{\\u0}`:clean;
-        const size=emphasis?fontSize*(style.emphasisScale??1):fontSize;
-        const runFace=assFace(style,font,emphasis);
+        let styled=underline?`{\\u1}${clean}{\\u0}`:clean;
+        if(typography.italic!==style.italic) styled=`{\\i${Number(typography.italic)}}${styled}{\\i${Number(style.italic)}}`;
+        const size=fontSize*(wordOverride?.scale??1)*(emphasis?style.emphasisScale??1:1);
+        const runFace=assFace(typography,font,emphasis);
         if(size===fontSize && font===style.font && runFace.name===face.name && runFace.bold===face.bold) return styled;
         const setWeight=runFace.bold===face.bold?'':`\\b${Number(runFace.bold)}`;
         const resetWeight=runFace.bold===face.bold?'':`\\b${Number(face.bold)}`;
-        return `{\\fn${runFace.name}\\fs${assFontSize(font,size)}${setWeight}}${styled}{\\fn${face.name}\\fs${assFontSize(style.font,fontSize)}${resetWeight}}`;
+        return `{\\fn${runFace.name}\\fs${assFontSize(font,size,customScales)}${setWeight}}${styled}{\\fn${face.name}\\fs${assFontSize(style.font,fontSize,customScales)}${resetWeight}}`;
       };
       const tint=gradient.get(run.index);
-      const base=withFont(captionRunFont(run.text,style));
-      return [run,{base:tint?'{\\1c'+toBgr(tint.color)+'}'+base+colorReset:base,plain:base,active:withFont(captionRunFont(run.text,style,true),true)}];
+      const baseColor=wordOverride?.color??tint?.color;
+      const base=withFont(captionRunFont(run.text,typography));
+      return [run,{base:baseColor?'{\\1c'+toBgr(baseColor)+'}'+base+colorReset:base,plain:base,active:withFont(captionRunFont(run.text,typography,true),true)}];
     }));
     if(glass){
       const box=glassBox(layout,glass);
@@ -741,7 +832,8 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
             }
             if(run.index===playback.current && wordPill(style)) return pillTag+active+colorReset+pillReset;
             if(dimWord(run)<1) return assRevealReset(style,dimWord(run))+base+revealReset;
-            return run.index===playback.current && style.highlightColor?'{\\1c'+toBgr(style.highlightColor)+'}'+active+colorReset:dim+base+dimReset;
+            const activeColor=caption.words?.[run.index]?.style?.highlightColor??style.highlightColor;
+            return run.index===playback.current && activeColor?'{\\1c'+toBgr(activeColor)+'}'+active+colorReset:dim+base+dimReset;
           }).join(' ');
           for(const effect of effects){
             const effectPosition=assPosition(x+playback.offsetX+effect.x,lineY+playback.offset+effect.y,
@@ -802,8 +894,8 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     ...Array.from(styles,([key,name])=>{
       const style:Style=JSON.parse(key);
-      const base=writeAssStyle(name,style,width,height);
-      return style.glow || style.depth?[base,writeAssStyle(name+'FX',{...style,backgroundOpacity:0},width,height)]:[base];
+      const base=writeAssStyle(name,style,width,height,customScales);
+      return style.glow || style.depth?[base,writeAssStyle(name+'FX',{...style,backgroundOpacity:0},width,height,customScales)]:[base];
     }).flat(),
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];

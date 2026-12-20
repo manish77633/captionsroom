@@ -8,7 +8,7 @@ import type { Readable } from 'node:stream';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { clipMask, hasVideoTransform, type VideoClip } from '../../shared/video-clip.js';
-import { glassBackdropMasks, subtitleFile } from '../../shared/subtitles.js';
+import { glassBackdropMasks, hasBehindSubjectCaptions, subtitleFile, subtitleLayerFile } from '../../shared/subtitles.js';
 import type { Editor } from '../../shared/editor.js';
 
 export const videoInputOptions=[
@@ -53,10 +53,24 @@ function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
     `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
 }
 
+export type ExtraOverlay={
+  file:string;start:number;end:number;x:number;y:number;width:number;height:number;kind:'emoji'|'image'|'video';
+};
+export type RenderExtras={
+  subjectMask?:string;
+  hasBehind?:boolean;
+  overlays?:ExtraOverlay[];
+};
+
 export async function writeCaptionRenderFiles(directory:string,editor:Editor,width:number,height:number){
   const masks=glassBackdropMasks(editor,width,height);
+  const behind=hasBehindSubjectCaptions(editor);
   await Promise.all([
     writeFile(join(directory,'captions.ass'),subtitleFile('ass',editor,width,height),'utf8'),
+    ...(behind?[
+      writeFile(join(directory,'captions-behind.ass'),subtitleLayerFile('behind',editor,width,height),'utf8'),
+      writeFile(join(directory,'captions-front.ass'),subtitleLayerFile('front',editor,width,height),'utf8'),
+    ]:[]),
     ...masks.map(({blur,ass})=>writeFile(join(directory,`glass-${blur}.ass`),ass,'utf8')),
   ]);
   return masks.map(mask=>mask.blur);
@@ -76,7 +90,7 @@ function glassGraph(input:string,blurLevels:number[],subtitles:string,width:numb
   return segments.join(';')+`;[glass${blurLevels.length-1}]${subtitles}[glassRendered]`;
 }
 
-export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number,useNvenc=false) {
+export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number,useNvenc=false,extras?:RenderExtras) {
   const crf={standard:24,high:19,maximum:15}[quality];
   const encodePreset={standard:'veryfast',high:'faster',maximum:'fast'}[quality];
   const cpuCount=availableParallelism();
@@ -85,19 +99,87 @@ export function renderArguments(source:string,width:number,height:number,quality
   const encoder=useNvenc
     ? ['-c:v','h264_nvenc','-preset','p5','-tune','hq','-rc','vbr','-cq',String(crf),'-b:v','0']
     : ['-c:v','libx264','-threads',String(encoderThreads),'-preset',encodePreset,'-crf',String(crf)];
-  const subtitles='ass=captions.ass'+(bundledFonts?':fontsdir=caption-fonts':'')+(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`)+
-    (outputFps?`,fps=${outputFps}`:'');
+  const fontsSuffix=bundledFonts?':fontsdir=caption-fonts':'';
+  const tailFilters=(speed===1?'':`,settb=AVTB,setpts=PTS/${speed}`)+(outputFps?`,fps=${outputFps}`:'');
+  const subtitles='ass=captions.ass'+fontsSuffix+tailFilters;
   const audioOff=omitAudio || clip?.muted;
   const replacement=audioOff?undefined:replacementAudio;
   const audioFilters=[replacement?`aresample=async=1:first_pts=0,apad,atrim=duration=${replacement.duration}`:'',
     cleanAudio?speechCleanupFilter:'',clip && clip.volume!==100?`volume=${clip.volume/100}`:'',
     speed===1?'':`aresample=async=1:first_pts=0,atempo=${speed}`].filter(Boolean);
   const transformed=clip && hasVideoTransform(clip);
-  const picture=blurLevels.length?['-filter_complex_threads',String(glassThreads),'-filter_complex',
-    (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
-    transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
-    ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
-  return ['-i',source,...(replacement?[...audioInputOptions,'-i',replacement.file]:[]),...picture,
+  const extraOverlays=extras?.overlays??[];
+  const useMask=Boolean(extras?.subjectMask && extras?.hasBehind);
+  let inputIndex=1;
+  const extraInputs:string[]=[];
+  if(replacement){extraInputs.push(...audioInputOptions,'-i',replacement.file);inputIndex++;}
+  let maskIndex=-1;
+  if(useMask && extras?.subjectMask){
+    maskIndex=inputIndex++;
+    extraInputs.push(...videoInputOptions,'-i',extras.subjectMask);
+  }
+  const overlayInputs=extraOverlays.map(item=>{
+    const idx=inputIndex++;
+    if(item.kind==='video') extraInputs.push(...videoInputOptions,'-itsoffset',Math.max(0,item.start).toFixed(3),'-i',item.file);
+    else extraInputs.push('-loop','1','-t',Math.max(.1,item.end+.1).toFixed(3),'-i',item.file);
+    return {item,idx};
+  });
+  let picture:string[];
+  if(useMask || overlayInputs.length){
+    const parts:string[]=[];
+    let current='[basePic]';
+    if(transformed && clip){
+      parts.push(videoGraph(clip,width,height,'null').replace('[rendered]','[basePic]'));
+    } else {
+      parts.push(`[0:V:0]scale=${width}:${height},setsar=1[basePic]`);
+    }
+    if(blurLevels.length){
+      parts.push(glassGraph(current,blurLevels,'null',width,height).replace('[glassRendered]','[glassed]'));
+      current='[glassed]';
+    }
+    const brollOverlays=overlayInputs.filter(({item})=>item.kind!=='emoji');
+    const emojiInputs=overlayInputs.filter(({item})=>item.kind==='emoji');
+    const applyOverlays=(items:typeof overlayInputs,prefix:string)=>{
+      items.forEach(({item,idx},n)=>{
+        const scaled=`[${prefix}${n}]`,next=`[${prefix}Out${n}]`;
+        const w=Math.max(2,Math.round(item.width/2)*2),h=Math.max(2,Math.round(item.height/2)*2);
+        const scaleExpr=item.kind==='emoji'
+          ? `scale=${Math.max(2,Math.round(item.width))}:${Math.max(2,Math.round(item.height))}`
+          : `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`;
+        parts.push(`[${idx}:V:0]${scaleExpr},format=rgba${scaled}`);
+        const x=Math.round(item.x),y=Math.round(item.y);
+        const start=Math.max(0,item.start).toFixed(3),end=Math.max(item.start+.05,item.end).toFixed(3);
+        parts.push(`${current}${scaled}overlay=x=${x}:y=${y}:eof_action=pass:shortest=0:enable='between(t,${start},${end})'${next}`);
+        current=next;
+      });
+    };
+    applyOverlays(brollOverlays,'br');
+    if(useMask){
+      parts.push(`${current}split[bgIn][fgSrc]`);
+      parts.push(`[bgIn]ass=captions-behind.ass${fontsSuffix}[bgCaps]`);
+      parts.push(`[${maskIndex}:V:0]scale=${width}:${height},format=gray[fgMask]`);
+      parts.push(`[fgSrc]format=rgba[fgRgba]`);
+      parts.push(`[fgRgba][fgMask]alphamerge[fgCut]`);
+      parts.push(`[bgCaps][fgCut]overlay=0:0:format=auto,ass=captions-front.ass${fontsSuffix}[captioned]`);
+      current='[captioned]';
+    } else {
+      parts.push(`${current}ass=captions.ass${fontsSuffix}[captioned]`);
+      current='[captioned]';
+    }
+    applyOverlays(emojiInputs,'em');
+    if(tailFilters){
+      parts.push(`${current}${tailFilters.slice(1)}[finalOut]`);
+      current='[finalOut]';
+    }
+    picture=['-filter_complex_threads',String(blurLevels.length?glassThreads:Math.min(2,encoderThreads)),
+      '-filter_complex',parts.join(';'),'-map',current];
+  } else {
+    picture=blurLevels.length?['-filter_complex_threads',String(glassThreads),'-filter_complex',
+      (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
+      transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
+      ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
+  }
+  return ['-i',source,...extraInputs,...picture,
     ...(audioOff?['-an']:['-map',replacement?'1:a:0':'0:a:0?','-c:a','aac','-b:a',quality==='maximum'?'320k':'192k']),
     ...(!audioOff && audioFilters.length?['-af',audioFilters.join(',')]:[]),
     '-fps_mode','vfr','-enc_time_base','filter',

@@ -219,4 +219,13 @@ describe('subtitle serialization', ()=>{
     expect(backdropAss).toContain('&H8CFFFFFF');
     expect(backdropAss).toContain('{\\pos(360,458)}');
   });
+  it('clears stale untimedWordStyles when splitting a caption while preserving word styles',()=>{
+    const styled:Caption={id:'split-style',start:0,end:4,text:'One two three four',
+      untimedWordStyles:[{index:2,text:'three',style:{scale:1.4}}]};
+    const parts=splitCaption(styled,{maxWords:2},()=>'split-2');
+    expect(parts).toHaveLength(2);
+    expect(parts[0].untimedWordStyles).toBeUndefined();
+    expect(parts[1].untimedWordStyles).toBeUndefined();
+    expect(parts[1].words?.[0].style).toEqual({scale:1.4});
+  });
 });

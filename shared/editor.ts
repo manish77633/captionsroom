@@ -17,6 +17,27 @@ export const captionTransitions={
   none:'None',fade:'Fade',zoom:'Zoom',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
 } as const;
 const color = z.string().regex(/^#[\da-f]{6}$/i);
+const fontNameSchema = z.string().min(1).max(80).regex(/^[A-Za-z0-9 _-]+$/);
+export const customFontSchema = z.object({
+  id: z.string().regex(/^cf-[a-z0-9-]{4,40}$/),
+  family: fontNameSchema,
+  ext: z.enum(['ttf','otf']),
+  assScale: z.number().min(.5).max(3),
+});
+export type CustomFontMeta = z.infer<typeof customFontSchema>;
+export const brollOverlaySchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  kind: z.enum(['image','video']),
+  mode: z.enum(['pip','cutaway']),
+  keyword: z.string().max(60).optional(),
+  start: z.number().nonnegative(),
+  end: z.number().positive(),
+  x: z.number().min(.05).max(.95).optional(),
+  y: z.number().min(.05).max(.95).optional(),
+  scale: z.number().min(.15).max(1).optional(),
+});
+export type BrollOverlay = z.infer<typeof brollOverlaySchema>;
 const glassSchema=z.object({
   color,opacity:z.number().min(0).max(1),blur:z.number().min(0).max(40),
   radius:z.number().min(0).max(2),paddingY:z.number().min(0).max(1),paddingX:z.number().min(0).max(2),
@@ -34,7 +55,8 @@ const styleFields = z.object({
   glass:glassSchema.nullable().optional(),
   risingWords:risingWordsSchema.nullable().optional(),
   templateId: z.enum(templateIds).nullable().optional(),
-  font: z.enum(fonts), size: z.number().min(2).max(14), color, outlineColor: color,
+  layer: z.enum(['front','behind']).optional(),
+  font: fontNameSchema, size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
   opacity: z.number().min(0).max(1), x: z.number().min(0.05).max(0.95),
   y: z.number().min(0.05).max(0.95), outline: z.number().min(0).max(8),
@@ -46,7 +68,7 @@ const styleFields = z.object({
   decoration:z.literal('inkLoop').nullable().optional(),
   textCase: z.enum(['original','sentence','uppercase','lowercase']).optional(),
   underline: z.boolean().optional(),
-  emphasisFont: z.enum(fonts).nullable().optional(),
+  emphasisFont: fontNameSchema.nullable().optional(),
   emphasisWeight: z.literal(fontWeights).nullable().optional(),
   emphasisScale: z.number().min(.5).max(3.2).optional(),
   emphasisCase: z.enum(['inherit','uppercase','lowercase','title']).optional(),
@@ -74,8 +96,8 @@ export const styleSchema = styleFields.extend({
 });
 export type Style = z.infer<typeof styleSchema>;
 export function captionFontFaces(font:Style['font']):readonly (keyof typeof fontFaces)[]{
-  if(multiFaceFonts.some(family=>family===font)) return fontWeights;
-  if(displayFonts.some(family=>family===font)) return [400];
+  if((multiFaceFonts as readonly string[]).includes(font)) return fontWeights;
+  if((displayFonts as readonly string[]).includes(font)) return [400];
   return [400,700];
 }
 export function captionFontWeight(style:Style,font=style.font,emphasis=false){
@@ -90,6 +112,9 @@ export const defaultStyle: Style = {
   x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
 };
 export const templates = {
+  'Behind Subject': { ...defaultStyle, font:'Anton', fontWeight:400, bold:false, italic:false,
+    appearance:'wordPop', layer:'behind', size:12.5, x:.5, y:.36, color:'#ffffff', highlightColor:'#dcfa7b',
+    outline:0, shadow:2, textCase:'uppercase', transitionOut:'fade', transitionDuration:.18 },
   'Editorial Word Rise': { ...defaultStyle,font:'Instrument Serif',fontWeight:400,bold:false,italic:true,
     appearance:'editorialRise',size:7.4,x:.5,y:.62,color:'#fff6e8',outline:0,shadow:0,
     transitionOut:'fade',transitionDuration:.38 },
@@ -145,10 +170,18 @@ const untimedEmphasisSchema=z.object({
   text:z.string().regex(/^\S+$/u).max(500),
   emphasis:z.enum(['soft','strong']),
 });
+const wordStyleSchema=styleFields.pick({font:true,fontWeight:true,italic:true}).partial().extend({
+  scale:z.number().min(.5).max(2).optional(),
+  color:color.optional(),
+  highlightColor:color.optional(),
+  emoji:z.string().min(1).max(16).optional(),
+  position:styleFields.pick({x:true,y:true}).optional(),
+});
 export const captionWordSchema = z.object({
   text: z.string().regex(/^\S+$/u).max(500),
   start: z.number().nonnegative(), end:z.number().positive(),
   emphasis:z.enum(wordEmphasis).optional(),
+  style:wordStyleSchema.optional(),
 });
 export type CaptionWord = z.infer<typeof captionWordSchema>;
 export const tokenizeCaption = (value:string) => value.match(/\S+/gu) || [];
@@ -158,6 +191,7 @@ export const captionSchema = z.object({
   text: z.string().max(500),
   words: z.array(captionWordSchema).min(1).max(250).optional(),
   untimedEmphasis: z.array(untimedEmphasisSchema).max(250).optional(),
+  untimedWordStyles:z.array(untimedEmphasisSchema.omit({emphasis:true}).extend({style:wordStyleSchema})).max(250).optional(),
   tag:z.enum(cueTags).optional(),
   groupingMode:z.enum(cueGroupingModes).optional(),
   timingSource: z.enum(['estimated','manual','aligned']).optional(),
@@ -165,6 +199,7 @@ export const captionSchema = z.object({
   translated:z.literal(true).optional(),
   style: styleSchema.partial().optional(),
   builtInTemplate:builtInTemplateSchema.nullable().optional(),
+  broll:brollOverlaySchema.optional(),
 }).refine(c => c.end - c.start >= .0499, { message: 'Captions must span at least 50 ms' }).superRefine((caption, ctx)=>{
   const {words,timingSource,start,end,text}=caption;
   if(!words && !timingSource) return;
@@ -175,7 +210,7 @@ export const captionSchema = z.object({
   }
 });
 export type Caption = z.infer<typeof captionSchema>;
-export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional() }).superRefine(({ captions }, ctx) => {
+export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional(),customFonts:z.array(customFontSchema).max(12).optional() }).superRefine(({ captions }, ctx) => {
   const ids = new Set<string>();
   captions.forEach((caption, index) => {
     if (ids.has(caption.id) || (index > 0 && caption.start < captions[index - 1].end)) {
@@ -207,13 +242,18 @@ export function writeCaptionEmphasis(caption:Caption,emphasis:readonly WordEmpha
   });
   return {untimedEmphasis:untimedEmphasis.length?untimedEmphasis:undefined};
 }
-export function estimateWordTimings(caption:Pick<Caption,'start'|'end'|'text'>&CaptionEmphasisSource):CaptionWord[] {
+export function untimedWordStyles(words:CaptionWord[]){
+  const marks=words.flatMap(({text,style},index)=>style?[{text,index,style}]:[]);
+  return marks.length?marks:undefined;
+}
+export function estimateWordTimings(caption:Pick<Caption,'start'|'end'|'text'|'untimedWordStyles'>&CaptionEmphasisSource):CaptionWord[] {
   const tokens=tokenizeCaption(caption.text);
   const step=(caption.end-caption.start)/tokens.length;
   return tokens.map((text,i)=>{
     const emphasis=captionEmphasisAt(caption,i,text);
+    const style=caption.words?.[i]?.text===text?caption.words[i].style:caption.untimedWordStyles?.find(mark=>mark.index===i && mark.text===text)?.style;
     return {text,start:caption.start+i*step,end:i===tokens.length-1?caption.end:caption.start+(i+1)*step,
-      ...(emphasis!=='none'?{emphasis}:{})};
+      ...(emphasis!=='none'?{emphasis}:{}),...(style?{style}:{})};
   });
 }
 
@@ -228,7 +268,7 @@ function splitParts(caption:Caption, words:CaptionWord[], breakAt:number[], crea
     const next=words.slice(offset,index);
     const start=offset===0?caption.start:words[offset].start;
     const end=index===words.length ? caption.end : Math.min(words[index].start,Math.max(next.at(-1)!.end,start+.05));
-    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,
+    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,untimedWordStyles:undefined,
       timingSource:caption.timingSource ?? 'estimated'});
     offset=index;
   }

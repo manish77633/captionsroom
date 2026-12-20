@@ -160,3 +160,61 @@ it.skipIf(!ffmpeg)('renders word and entrance animations at the expected media t
   }
 },30000);
 
+it.skipIf(!ffmpeg)('composites behind-subject captions with alphamerge and overlays emoji + b-roll media',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'captionroom-mask-test-'));
+  const controller=new AbortController();
+  const ff=(args:string[])=>runMedia(ffmpeg!,['-nostdin','-v','error','-y',...args],dir,controller.signal);
+  const width=360,height=640;
+  try{
+    await copyCaptionFonts(dir);
+    // Source: solid dark green/teal background so white behind-subject text clearly stands out
+    await ff(['-f','lavfi','-i',`color=c=#082028:s=${width}x${height}:r=25`,'-t','2','-c:v','libx264','-pix_fmt','yuv420p','source.mp4']);
+    // Mask: solid white bar in center (subject) and black on left/right (background)
+    await ff(['-f','lavfi','-i',`color=c=black:s=${width}x${height}:r=25`,'-vf',`drawbox=x=120:y=0:w=120:h=${height}:color=white:t=fill`,'-t','2','-c:v','libx264','-pix_fmt','yuv420p','mask.mp4']);
+    // Tiny solid red B-Roll image overlay placed in top-right corner
+    await ff(['-f','lavfi','-i','color=c=#e01010:s=120x120','-frames:v','1','broll.png']);
+    // Tiny solid yellow emoji stand-in PNG placed near top-center
+    await ff(['-f','lavfi','-i','color=c=#ffaa00:s=64x64','-frames:v','1','emoji.png']);
+    const editor={
+      style:{...templates['Behind Subject'],size:13,y:.5},
+      captions:[{id:'m1',start:0,end:2,text:'HELLO WORLD',style:{color:'#ffffff',highlightColor:'#ffffff'}}],
+    };
+    await writeCaptionRenderFiles(dir,editor,width,height);
+    const args=renderArguments('source.mp4',width,height,'high',true,true,false,undefined,1,[],undefined,undefined,false,{
+      subjectMask:'mask.mp4',
+      hasBehind:true,
+      overlays:[
+        {file:'broll.png',start:0,end:2,x:220,y:20,width:100,height:100,kind:'image'},
+        {file:'emoji.png',start:0.5,end:1.5,x:148,y:200,width:64,height:64,kind:'emoji'},
+      ],
+    });
+    await ff(args);
+    await ff(['-ss','1.0','-i','render.mp4','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','frame.raw']);
+    const pixels=await readFile(join(dir,'frame.raw'));
+    const px=(x:number,y:number)=>{const o=(y*width+x)*3;return [pixels[o],pixels[o+1],pixels[o+2]];};
+    // Center band (x in 135..225, y in 270..370) is masked as foreground -> NO bright white caption pixels
+    let centerWhite=0,sideWhite=0;
+    for(let y=270;y<370;y++){
+      for(let x=135;x<225;x++){const [r,g,b]=px(x,y);if(r>180&&g>180&&b>180) centerWhite++;}
+      for(let x=20;x<115;x++){const [r,g,b]=px(x,y);if(r>180&&g>180&&b>180) sideWhite++;}
+      for(let x=245;x<340;x++){const [r,g,b]=px(x,y);if(r>180&&g>180&&b>180) sideWhite++;}
+    }
+    expect(centerWhite).toBe(0);
+    expect(sideWhite).toBeGreaterThan(20);
+    // B-roll red square visible at (270, 70)
+    const [br,bg,bb]=px(270,70);
+    expect(br).toBeGreaterThan(180);
+    expect(bg).toBeLessThan(60);
+    expect(bb).toBeLessThan(60);
+    // Emoji yellow square visible at (180, 232)
+    const [er,eg,eb]=px(180,232);
+    expect(er).toBeGreaterThan(180);
+    expect(eg).toBeGreaterThan(120);
+    expect(eb).toBeLessThan(60);
+  } finally {
+    controller.abort();
+    await rm(dir,{recursive:true,force:true});
+  }
+},30000);
+
+

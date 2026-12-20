@@ -29,7 +29,12 @@ Match source respects the plan ceiling. Selecting an explicit higher resolution 
 - [x] Show adjustable title-safe guides for standard video, Instagram Reels, Story and Feed, TikTok, and YouTube Shorts. The profiles are editing guides and platform overlays can vary by device.
 - [x] Offer searchable built-in presets and saved presets. The appearance modes include full phrase, word reveal, one word at a time, fade, rise, drop, and fade with rise. Browser preview and MP4 export use shared timing and layout logic.
 - [x] Apply letter case, underline, and a separate font to the highlighted word using bundled fonts.
-- [ ] Subject masking, custom font uploads with matching export, community preset publishing, and AI audio tools.
+- [x] Quick on-word click popover on the video canvas (edit word, emphasize/strong, spotlight, italic, size, color, emoji add/remove, reset).
+- [x] Per-line text color, highlight color, and copy/paste style (`Copy`, `Paste`, `To next`, `To all`).
+- [x] Bilingual EN/HI/Hinglish suggested and manual emoji overlays with 1-click add and 1-click remove (per-word, per-line, and global), rendered via Pillow PNG overlays in MP4 export.
+- [x] Custom `.ttf`/`.otf` font upload stored in IndexedDB with `FontFace` preview and matching `caption-fonts/` + `assScale` FFmpeg export.
+- [x] Behind-subject person masking (`Behind Subject` template, local DeepLabV3 segmentation, live `<SubjectMaskCanvas>`, and FFmpeg `alphamerge` two-layer compositing) plus local image/video B-Roll overlays (`pip` / `cutaway`) with keyword topic ideas.
+- [ ] Stock B-Roll API auto-fetching (requires a Pexels/Pixabay API key), community preset publishing, and GPU-accelerated (CUDA) PyTorch subject masking in `.venv-whisperx`.
 
 ## Create a reusable caption template
 

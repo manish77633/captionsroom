@@ -1,6 +1,6 @@
-import { useId, useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, RotateCcw, Type, Underline } from 'lucide-react';
-import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type Style } from '../../../shared/editor';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, RotateCcw, Trash2, Type, Underline, Upload } from 'lucide-react';
+import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type CustomFontMeta, type Style } from '../../../shared/editor';
 
 export function Section({title,children,onReset}:{title:string;children:ReactNode;onReset?:()=>void}){
   return <details className="text-section" open>
@@ -63,11 +63,16 @@ function ColorField({label,value,onChange,onReset}:{label:string;value:string;on
   </div>;
 }
 
-export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
+export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,customFonts=[],onUploadFont,onRemoveFont,hasMask=false,maskBusy=false,onGenerateMask}:{
   style:Style;fontSizeBasis:number;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
+  customFonts?:CustomFontMeta[];onUploadFont?:(file:File)=>void;onRemoveFont?:(id:string)=>void;
+  hasMask?:boolean;maskBusy?:boolean;onGenerateMask?:()=>void;
 }){
   const [fontSearch,setFontSearch]=useState('');
-  const matching=fonts.filter(font=>font.toLowerCase().includes(fontSearch.trim().toLowerCase()));
+  const fontInput=useRef<HTMLInputElement>(null);
+  const query=fontSearch.trim().toLowerCase();
+  const matching=fonts.filter(font=>font.toLowerCase().includes(query));
+  const matchingCustom=customFonts.filter(font=>font.family.toLowerCase().includes(query));
   type Effect=NonNullable<Style['effectControls']>[number];
   const effectEnabled=(effect:Effect)=>Boolean(style[effect]) || Boolean(style.effectControls?.includes(effect));
   const toggleEffect=(effect:Effect,enabled:boolean,initial:number)=>{
@@ -85,10 +90,30 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
         <label className="text-control">Font family<select value={style.font} style={{fontFamily:style.font}} onChange={event=>{
           const font=event.target.value as Style['font'];
           onChange({font,fontWeight:captionFontWeight(style,font)});
-        }}>{[...new Set([style.font,...matching])].map(font=><option key={font}>{font}</option>)}</select></label>
+        }}>
+          <optgroup label="Built-in fonts">
+            {[...new Set([...matching,...(fonts.some(f=>f===style.font)?[style.font]:[])])].map(font=><option key={font}>{font}</option>)}
+          </optgroup>
+          {(matchingCustom.length>0 || customFonts.some(f=>f.family===style.font)) && <optgroup label="My fonts">
+            {[...new Set([...matchingCustom.map(f=>f.family),...(customFonts.some(f=>f.family===style.font)?[style.font]:[])])].map(family=><option key={family} value={family}>{family}</option>)}
+          </optgroup>}
+        </select></label>
         <Reset label="Font family" onClick={()=>{setFontSearch('');onChange({font:defaultStyle.font,fontWeight:null});}}/>
       </div>
-      {!matching.length && <p className="hint" role="status">No matching fonts.</p>}
+      {!matching.length && !matchingCustom.length && <p className="hint" role="status">No matching fonts.</p>}
+      {onUploadFont && <div className="custom-font-controls">
+        <button type="button" onClick={()=>fontInput.current?.click()}><Upload size={14}/> Upload font (.ttf / .otf)</button>
+        <input ref={fontInput} type="file" accept=".ttf,.otf,font/ttf,font/otf" hidden onChange={event=>{
+          const file=event.currentTarget.files?.[0];event.currentTarget.value='';
+          if(file) onUploadFont(file);
+        }}/>
+        {customFonts.length>0 && <div className="custom-font-list">
+          {customFonts.map(font=><span key={font.id} className="custom-font-item">
+            <span style={{fontFamily:font.family}}>{font.family}</span>
+            {onRemoveFont && <button type="button" aria-label={`Remove font ${font.family}`} onClick={()=>onRemoveFont(font.id)}><Trash2 size={12}/></button>}
+          </span>)}
+        </div>}
+      </div>}
       <div className="text-with-reset">
         <label className="text-control">Font face<select value={captionFontWeight(style)} onChange={event=>{
           const fontWeight=Number(event.target.value) as keyof typeof fontFaces;
@@ -116,6 +141,13 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
     <Section title="Position">
       <Measurement label="X position" unit="%" slider={false} value={style.x*100} min={5} max={95} onChange={value=>onChange({x:value/100})} onReset={()=>onChange({x:defaultStyle.x})}/>
       <Measurement label="Y position" unit="%" slider={false} value={style.y*100} min={5} max={95} onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:defaultStyle.y})}/>
+      <label className="text-control">Caption layer<select value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as 'front'|'behind'})}>
+        <option value="front">In front of subject</option>
+        <option value="behind">Behind subject (masked)</option>
+      </select></label>
+      {style.layer==='behind' && onGenerateMask && <button type="button" disabled={maskBusy} onClick={onGenerateMask}>
+        {maskBusy?'Generating mask…':hasMask?'Regenerate subject mask':'Generate subject mask'}
+      </button>}
     </Section>
     <Section title="Color">
       <ColorField label="Text color" value={style.color} onChange={color=>onChange({color})} onReset={()=>onChange({color:defaultStyle.color})}/>
@@ -132,7 +164,9 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped}:{
         <Measurement label="Emphasis size" unit="×" value={style.emphasisScale??1} min={.5} max={3.2} onChange={emphasisScale=>onChange({emphasisScale})} onReset={()=>onChange({emphasisScale:1})}/>
         <div className="text-with-reset">
           <label className="text-control">Emphasis family<select style={{fontFamily:emphasisFont}} value={style.emphasisFont??''} onChange={event=>onChange({emphasisFont:event.target.value as Style['font'] || null,emphasisWeight:null})}>
-            <option value="">Same as caption</option>{fonts.map(font=><option key={font}>{font}</option>)}
+            <option value="">Same as caption</option>
+            {fonts.map(font=><option key={font}>{font}</option>)}
+            {customFonts.map(font=><option key={font.id} value={font.family}>{font.family}</option>)}
           </select></label>
           <Reset label="Emphasis family" onClick={()=>onChange({emphasisFont:null,emphasisWeight:null})}/>
         </div>
