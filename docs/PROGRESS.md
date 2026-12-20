@@ -1,5 +1,21 @@
 # Progress
 
+- Rebuilt the local Turbopack dev cache after an old browser tab referenced the removed ChevronUp chunk. A fresh Edge session opened the preview and word inspector without runtime errors.
+
+- Replaced expanding caption controls and the video word popup with a compact leaf-green caption list, persistent row icons and a docked inspector. Word actions include masking, emphasis, track navigation and split or move operations that retain word timing. Motion is organized by entrance, hold and exit. The preview template gallery now rounds Ribbon Trace polygon coordinates consistently across server and browser rendering.
+- Ten targeted Edge checks passed across the editor and follow-up runs. A 390 px preview showed no horizontal overflow, floating word inspector or hydration warnings. TypeScript, ESLint and 32 subtitle and FFmpeg tests passed. Local export returned MP4 for a word with slide-in, slide-out, pulse and highlighting.
+
+- Added a leaf-green slide-out rail for caption tools, scoped line template selection, word effects in the right inspector and grouped word buttons in the caption row. Full phrase, single word, two-row and four-row modes use the shared subtitle layout. Spotlight starts a separate group and subsequent words restart the stack. The editor preserves source caption timings.
+- TypeScript, ESLint and 32 subtitle and FFmpeg tests passed. Six targeted Edge checks covered the action rail, word inspector, line styles, template switching and masking. A real local MP4 rendered with stack, Spotlight, Fade, Pulse, Tilt and Arc. Pixel-level comparison across fonts, every preset and mobile playback performance remain unverified.
+
+- Added caption row controls for a manually masked word or whole line. The row shows the masked text separately, and clicking its preview pauses playback and focuses the mask settings. Each mask can keep its own wording, static template appearance, position, size, colors, box and shadow alongside the project template.
+- TypeScript, ESLint, 31 subtitle and FFmpeg tests, and three Edge masking checks passed. The browser interaction check used a fixture mask. The local renderer also returned an MP4 for a whole-line mask with custom colors and box shadow using a real two-second sample and its generated subject mask.
+
+- Added Head Accent with separate subtitle and masked word layers. Automatic placement scores words from the transcript and samples the subject mask at candidate timings. Typed commands and browser speech recognition share a parser for a word, position and size. Preview masks the accent pixels without redrawing the source video. Export uses the same saved timing and placement in the existing FFmpeg layers.
+- TypeScript, ESLint, 30 subtitle and real FFmpeg tests, and two Edge checks passed. Edge verified preset selection and a typed command. Microphone capture, placement quality on the user's footage, and a full-site performance profile remain unverified.
+
+- Subject masking now uses frames at the size prepared by FFmpeg, avoiding a second upscale before inference. The editor reports a clear error if masking reaches the time limit. The localhost endpoint returned a 67,232-byte MP4 mask for a two-second sample in 8.1 seconds. The user's full clip and mask edge quality remain unverified.
+
 ## Five creator editing features (2026-12-19)
 
 - **Quick on-word click menu:** Clicking any word on the video canvas pauses playback and opens `frontend/app/editor/word-popover.tsx` anchored to that word (`Edit word`, `Normal`/`Emphasize`/`Strong`, `Spotlight`, `Italic`, size `-/+`, text color, 1-click suggested emoji add/remove, emoji grid picker, `Reset word`, `Escape` to close). Pointer drag (`>= 3px`) closes the popover and moves/snaps the caption normally.

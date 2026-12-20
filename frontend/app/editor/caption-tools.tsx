@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAt
 import { captionEmphasisAt, captionFontWeight, estimateWordTimings, tokenizeCaption, writeCaptionEmphasis, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
 import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
 import {useReducedMotion} from 'motion/react';
-import {positionedCaptionLayers,wordTypography} from '../../../shared/subtitles';
+import {positionedCaptionLayers,wordPose,wordPresentation,wordTypography} from '../../../shared/subtitles';
 import {untimedWordStyles} from '../../../shared/editor';
 import { time } from '../api';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../shared/caption-ink';
@@ -16,6 +16,15 @@ export function withEstimatedWords(caption:Caption):Caption {
 
 export function changeCaption(caption:Caption,patch:Partial<Caption>):Caption {
   const next={...caption,...patch};
+  if(patch.text!==undefined && next.subjectAccent && next.subjectAccent.word!==null){
+    const before=tokenizeCaption(caption.text);
+    const after:readonly string[]=tokenizeCaption(next.text);
+    if(before.length!==after.length){
+      const editedWord=before[next.subjectAccent.word];
+      const word=after.indexOf(editedWord);
+      next.subjectAccent=word>=0 && word<250 && word===after.lastIndexOf(editedWord)?{...next.subjectAccent,word}:undefined;
+    }
+  }
   if(patch.text!==undefined && next.untimedWordStyles){
     const tokens=tokenizeCaption(patch.text);
     next.untimedWordStyles=next.untimedWordStyles.filter(mark=>tokens[mark.index]===mark.text);
@@ -46,7 +55,12 @@ export function changeCaption(caption:Caption,patch:Partial<Caption>):Caption {
 }
 
 export function mergeCaptionPair(left:Caption,right:Caption):Caption {
-  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim(),untimedEmphasis:undefined};
+  const rightAccent=right.subjectAccent;
+  const rightWord=rightAccent?.word;
+  const moved=rightWord==null?rightWord:rightWord+tokenizeCaption(left.text).length;
+  const subjectAccent=left.subjectAccent??(rightAccent && (moved===null || (moved!==undefined && moved<250))
+    ? {...rightAccent,word:moved}:undefined);
+  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim(),untimedEmphasis:undefined,subjectAccent};
   const marks=[left,right].flatMap(caption=>tokenizeCaption(caption.text).map((text,index)=>captionEmphasisAt(caption,index,text)));
   const marksWithoutTiming=()=>writeCaptionEmphasis({...merged,words:undefined},marks);
   if(!left.words && !right.words) return {...merged,...marksWithoutTiming(),
@@ -144,6 +158,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
   const reduced=useReducedMotion();
   const data=useMemo(()=>width&&height ? captionPresentation(style,shown,width,height) : undefined,[style,shown,width,height]);
   const words=useMemo(()=>data?captionPlaybackWords(shown,data.style):[],[shown,data]);
+  const storedWords=useMemo(()=>caption.words??estimateWordTimings(caption),[caption]);
   if(!data) return null;
   const s=data.style;
   const rising=s.appearance==='editorialRise'?s.risingWords:undefined;
@@ -158,7 +173,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
   const layers=captionEffectLayers(s,height);
   if(s.shadow && !lineBox) layers.push({...shadow,radius:0});
   const textShadow=layers.reverse().map(layer=>`${layer.x}px ${layer.y}px ${layer.radius}px ${layer.color}${Math.round(layer.opacity*255).toString(16).padStart(2,'0')}`).join(', ');
-  const current=s.highlightColor || pillWord?playback.current:-1;
+  const current=s.highlightColor || pillWord || words[playback.current]?.style?.highlightColor?playback.current:-1;
   const spotlightWord=playback.current<0?playback.revealed:playback.current;
   const visible=playback.revealed>=0 && playback.lines.length>0;
   const ink=s.decoration==='inkLoop' && !editing && visible?inkSize(data.fontSize,data.maxWidth):undefined;
@@ -197,9 +212,18 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
           :(wordOverride?.color??paint?.color??effect?.color);
         const filter=[entry && entry.blur>0?`blur(${entry.blur}px)`:'',rising?.shadow?'drop-shadow(0 1px 8px rgba(0,0,0,.55))':''].filter(Boolean).join(' ');
         const wordEmoji=wordOverride?.emoji;
+        const sourceWord=shown.words?.[word];
+        const sourceIndex=sourceWord?storedWords.findIndex(item=>item.start===sourceWord.start && item.text===sourceWord.text):word;
+        const stacked=s.displayLayout==='stack2' || s.displayLayout==='stack4';
+        const nextRow=stacked?words[playback.lines[index+1]?.[0]?.index]?.start:undefined;
+        const motion=editing?{opacity:1,scale:1,x:0,y:0}:wordPresentation(words[word],timecode,nextRow);
+        const pose=wordPose(s.arc??0,wordOverride?.tilt??0,i,line.length,data.fontSize);
+        const transform=[entry && `translateY(${entry.offset}em) scale(${entry.scale})`,pose.offset && `translateY(${pose.offset}px)`,
+          (motion.x || motion.y) && `translate(${motion.x*data.fontSize}px,${motion.y*data.fontSize}px)`,
+          pose.angle && `rotate(${pose.angle}deg)`,motion.scale!==1 && `scaleY(${motion.scale})`].filter(Boolean).join(' ');
         return <Fragment key={i}>
         {i>0?' ':''}<span className={'caption-preview-word'+(word===current?' is-current'+(pillWord?' is-pill':''):'')+(onWordClick?' is-interactive':'')}
-          data-word-index={word}
+          data-word-index={sourceIndex>=0?sourceIndex:undefined}
           data-word-text={text}
           data-timing-cue={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?caption.id:undefined}
           data-timing-word={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?word:undefined}
@@ -208,17 +232,17 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
             backgroundColor:effect?.chip==='fill'&&!(emphasis&&pillWord)?effect.border:undefined,
             outline:effect?.chip==='outline'?'1px solid '+effect.border:undefined,borderRadius:effect?.chip?'.15em':undefined,
             textDecoration:(effect?.underline || (emphasis?s.emphasisUnderline??s.underline:s.underline))?'underline':undefined,
-            display:entry || rising || wordEmoji?'inline-block':undefined,
+            display:transform || rising || wordEmoji?'inline-block':undefined,
             position:wordEmoji?'relative':undefined,
-            transform:entry?`translateY(${entry.offset}em) scale(${entry.scale})`:undefined,
+            transform:transform || undefined,
             filter:filter || undefined,
-            opacity:paint?.opacity??(rising?.spotlight && !editing && word!==spotlightWord ? .58 : (emphasis?1:s.inactiveWordOpacity??1))*(entry?.opacity ?? (editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis))),
+            opacity:(paint?.opacity??(rising?.spotlight && !editing && word!==spotlightWord ? .58 : (emphasis?1:s.inactiveWordOpacity??1))*(entry?.opacity ?? (editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis))))*motion.opacity,
             visibility:word>playback.revealed?'hidden':undefined}}>
             {wordEmoji && <span className="caption-word-emoji" aria-hidden={false} style={{fontSize:Math.max(16,data.fontSize*.95)}}>
               <span>{wordEmoji}</span>
               {onRemoveEmoji && <button type="button" className="caption-emoji-remove" aria-label={`Remove emoji from ${text}`}
                 onPointerDown={event=>event.stopPropagation()}
-                onClick={event=>{event.stopPropagation();onRemoveEmoji(caption.id,word);}}>×</button>}
+                onClick={event=>{event.stopPropagation();if(sourceIndex>=0) onRemoveEmoji(caption.id,sourceIndex);}}>×</button>}
             </span>}
             {slot && rising?<span style={{color:'transparent',backgroundImage:`linear-gradient(${rising.angle}deg,${s.color},${rising.color2})`,
               backgroundSize:`${slot.width}px ${slot.height}px`,backgroundPosition:`-${slot.x}px -${slot.y}px`,
@@ -229,7 +253,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
     {ink && <svg aria-hidden="true" width={ink.width} height={ink.height} className="caption-ink"
       data-align={s.alignment} style={{top:`calc(100% + ${data.fontSize*.08}px)`}}>
       <polygon fill={inkColor} points={inkPolygon(inkProgress(caption.start,caption.end,timecode),ink.width,ink.height)
-        .map(point=>point.join(',')).join(' ')}/>
+        .map(point=>point.map(value=>value.toFixed(3)).join(',')).join(' ')}/>
     </svg>}
     {children}
   </div>;

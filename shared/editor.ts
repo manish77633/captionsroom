@@ -55,7 +55,7 @@ const styleFields = z.object({
   glass:glassSchema.nullable().optional(),
   risingWords:risingWordsSchema.nullable().optional(),
   templateId: z.enum(templateIds).nullable().optional(),
-  layer: z.enum(['front','behind']).optional(),
+  layer: z.enum(['front','behind','subjectAccent']).optional(),
   font: fontNameSchema, size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
   opacity: z.number().min(0).max(1), x: z.number().min(0.05).max(0.95),
@@ -85,6 +85,8 @@ const styleFields = z.object({
   depthAngle: z.number().min(0).max(360).optional(),
   letterSpacing: z.number().min(-8).max(20).optional(),
   lineSpacing: z.number().min(.8).max(2).optional(),
+  displayLayout:z.enum(['template','full','single','stack2','stack4']).optional(),
+  arc:z.number().min(-45).max(45).optional(),
   transitionIn: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
   transitionOut: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
   transitionHold: z.enum(['none','pulse']).optional(),
@@ -112,6 +114,7 @@ export const defaultStyle: Style = {
   x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
 };
 export const templates = {
+  'Head Accent': { ...defaultStyle, layer:'subjectAccent', appearance:'phrase' },
   'Behind Subject': { ...defaultStyle, font:'Anton', fontWeight:400, bold:false, italic:false,
     appearance:'wordPop', layer:'behind', size:12.5, x:.5, y:.36, color:'#ffffff', highlightColor:'#dcfa7b',
     outline:0, shadow:2, textCase:'uppercase', transitionOut:'fade', transitionDuration:.18 },
@@ -170,7 +173,13 @@ const untimedEmphasisSchema=z.object({
   text:z.string().regex(/^\S+$/u).max(500),
   emphasis:z.enum(['soft','strong']),
 });
+export const wordTransitions=['template','none','fade','pop','zoom','scale','up','down','left','right'] as const;
 const wordStyleSchema=styleFields.pick({font:true,fontWeight:true,italic:true}).partial().extend({
+  tilt:z.number().min(-45).max(45).optional(),
+  spotlight:z.boolean().optional(),
+  motionIn:z.enum(wordTransitions).optional(),
+  motionHold:z.enum(['template','none','pulse']).optional(),
+  motionOut:z.enum(wordTransitions).optional(),
   scale:z.number().min(.5).max(2).optional(),
   color:color.optional(),
   highlightColor:color.optional(),
@@ -194,6 +203,14 @@ export const captionSchema = z.object({
   untimedWordStyles:z.array(untimedEmphasisSchema.omit({emphasis:true}).extend({style:wordStyleSchema})).max(250).optional(),
   tag:z.enum(cueTags).optional(),
   groupingMode:z.enum(cueGroupingModes).optional(),
+  subjectAccent:z.object({
+    word:z.number().int().min(0).max(249).nullable(),
+    manual:z.literal(true).optional(),
+    text:z.string().trim().min(1).max(500).optional(),
+    look:styleFields.pick({font:true,fontWeight:true,bold:true,italic:true,color:true,background:true,backgroundOpacity:true,
+      shadow:true,shadowColor:true,shadowOpacity:true,outline:true,outlineColor:true,textCase:true}).partial().optional(),
+    ...styleFields.pick({x:true,y:true,size:true}).shape,
+  }).optional(),
   timingSource: z.enum(['estimated','manual','aligned']).optional(),
   timingReview:z.boolean().optional(),
   translated:z.literal(true).optional(),
@@ -266,9 +283,13 @@ function splitParts(caption:Caption, words:CaptionWord[], breakAt:number[], crea
   let offset=0;
   for(const index of [...breakAt,words.length]){
     const next=words.slice(offset,index);
+    const accent=caption.subjectAccent;
+    const word=accent?.word;
+    const subjectAccent=word===null?accent:accent && word!==undefined && word>=offset && word<index
+      ? {...accent,word:word-offset}:undefined;
     const start=offset===0?caption.start:words[offset].start;
     const end=index===words.length ? caption.end : Math.min(words[index].start,Math.max(next.at(-1)!.end,start+.05));
-    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,untimedWordStyles:undefined,
+    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,untimedWordStyles:undefined,subjectAccent,
       timingSource:caption.timingSource ?? 'estimated'});
     offset=index;
   }

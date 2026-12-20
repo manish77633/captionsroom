@@ -141,11 +141,12 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
     <Section title="Position">
       <Measurement label="X position" unit="%" slider={false} value={style.x*100} min={5} max={95} onChange={value=>onChange({x:value/100})} onReset={()=>onChange({x:defaultStyle.x})}/>
       <Measurement label="Y position" unit="%" slider={false} value={style.y*100} min={5} max={95} onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:defaultStyle.y})}/>
-      <label className="text-control">Caption layer<select value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as 'front'|'behind'})}>
+      <label className="text-control">Caption layer<select value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as Style['layer']})}>
         <option value="front">In front of subject</option>
         <option value="behind">Behind subject (masked)</option>
+        <option value="subjectAccent">Head Accent</option>
       </select></label>
-      {style.layer==='behind' && onGenerateMask && <button type="button" disabled={maskBusy} onClick={onGenerateMask}>
+      {(style.layer==='behind' || style.layer==='subjectAccent') && onGenerateMask && <button type="button" disabled={maskBusy} onClick={onGenerateMask}>
         {maskBusy?'Generating mask…':hasMask?'Regenerate subject mask':'Generate subject mask'}
       </button>}
     </Section>

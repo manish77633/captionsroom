@@ -338,8 +338,9 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
 
   const generateSubjectMask=async(signal:AbortSignal,source?:Blob)=>{
     setRendering(true);
+    const timeout=AbortSignal.timeout(10*60_000);
     try {
-      const merged=AbortSignal.any([signal,AbortSignal.timeout(10*60_000)]);
+      const merged=AbortSignal.any([signal,timeout]);
       const body=source ?? selection?.file ?? await readSampleVideo(merged);
       const response=await fetch('/api/local-preview/subject-mask',{
         method:'POST',signal:merged,body,headers:{'Content-Type':'application/octet-stream'},
@@ -349,6 +350,9 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
         throw new Error(result?.error || 'Could not generate subject mask. Ensure the local renderer is running.');
       }
       return await response.blob();
+    } catch(error){
+      if(timeout.aborted && !signal.aborted) throw new Error('Subject mask generation timed out. Try a shorter clip.');
+      throw error;
     } finally {setRendering(false);}
   };
 

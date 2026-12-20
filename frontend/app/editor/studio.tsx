@@ -5,7 +5,7 @@ import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { AudioLines, Captions, Check, ChevronUp, CircleAlert, Clapperboard, Download, Film, Gauge, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AudioLines, Captions, Check, CircleAlert, Clapperboard, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
@@ -15,7 +15,7 @@ import { ExportProgressCard } from './export-progress';
 import { captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
 import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
 import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
-import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subtitleFile, templateMotionAt } from '../../../shared/subtitles';
+import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
 import { transcriptionLanguageOptions } from '../../../shared/transcription-languages';
 import {notifyGenerationUsage} from '../generation-notify';
 import { Brand } from '../brand';
@@ -24,11 +24,16 @@ import { api,message,time,uploadProjectVideo, openAccountDownload } from '../api
 import { clearHandedOffVideo, getHandedOffVideo } from '../studio/video-handoff';
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
-import {CaptionMarks,CaptionPresentationControls} from './caption-presentation-controls';
+import {CaptionPresentationControls} from './caption-presentation-controls';
 import { CaptionRowStyle } from './caption-row-style';
+import { CaptionMaskEditor } from './caption-mask-editor';
 import { loadAllCustomFonts, removeCustomFont, saveCustomFont } from './custom-fonts';
 import { SubjectMaskCanvas } from './subject-mask-canvas';
+import { planSubjectAccents } from './subject-accents';
+import { AccentCommand } from './accent-command';
 import { WordPopover } from './word-popover';
+import { WordMotionInspector } from './word-motion-inspector';
+import { Clock3, LayoutGrid, RotateCw } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
 import { TextInspector } from './text-inspector';
@@ -71,7 +76,7 @@ function inheritProjectPreset(caption:Caption,preset:PresetSelection,motionTempl
     return {...caption,style};
   }
   const placement=preset.overrides==='keep-placement'
-    ? Object.entries(caption.style??{}).filter(([key])=>['size','x','y','alignment'].includes(key))
+    ? Object.entries(caption.style??{}).filter(([key])=>['size','x','y','alignment','displayLayout','arc'].includes(key))
     : [];
   return {...caption,style:placement.length?Object.fromEntries(placement):undefined,builtInTemplate:undefined,
     groupingMode:motionTemplate?undefined:caption.groupingMode};
@@ -88,6 +93,8 @@ function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:
     let previous:Caption|null|undefined=null;
     let previousWord=-1;
     let animated=false;
+    let newWordMotion=false;
+    let lastPaint=-Infinity;
     let look:Style|undefined;
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     const player=video.current;
@@ -115,12 +122,14 @@ function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:
       const changed=cueChanged || word!==previousWord;
       if(cueChanged){
         look=caption?resolveCaptionStyle(style,caption):undefined;
-        animated=Boolean(look && !look.templateId && (
+        newWordMotion=Boolean(look && (look.displayLayout && look.displayLayout!=='template' ||
+          caption && (caption.words??estimateWordTimings(caption)).some(item=>item.style?.motionIn || item.style?.motionHold || item.style?.motionOut)));
+        animated=Boolean(look && (newWordMotion || !look.templateId && (
           !['phrase','word','wordPill'].includes(look.appearance??'phrase') ||
           look.transitionIn && look.transitionIn!=='none' || look.transitionOut && look.transitionOut!=='none' ||
           look.transitionHold==='pulse' || look.decoration==='inkLoop' ||
           !caption?.words && ['word','wordPill'].includes(look.appearance??'')
-        ));
+        )));
       }
       previous=caption;
       previousWord=word;
@@ -129,8 +138,13 @@ function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:
         overlay?.querySelectorAll<HTMLElement>('[data-timing-word]').forEach(node=>{
           node.classList.toggle('is-current',Number(node.dataset.timingWord)===word);
         });
-      }else if(changed) flushSync(()=>setPlaybackTime(time));
-      else if(animated) setPlaybackTime(time);
+      }else if(changed){
+        lastPaint=time;
+        flushSync(()=>setPlaybackTime(time));
+      }else if(animated && (!newWordMotion || Math.abs(time-lastPaint)>=1/33)){
+        lastPaint=time;
+        setPlaybackTime(time);
+      }
       if(look?.templateId){
         const overlay=player.closest('.frame')?.querySelector<HTMLElement>('.live-motion-caption');
         if(overlay){
@@ -308,7 +322,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [templateSource,setTemplateSource]=useState<'built-in'|'saved'>('built-in');
   const [frameSelected,setFrameSelected]=useState(false);
   const [frameText,setFrameText]=useState<{id:string;text:string}>();
-  const [wordPopover,setWordPopover]=useState<{captionId:string;wordIndex:number;anchor:{x:number;y:number}}>();
+  const [captionTool,setCaptionTool]=useState<'line'|'curve'|'timing'|'mask'>('line');
+  const [selectedWord,setSelectedWord]=useState<{captionId:string;index:number}>();
+  const [keepLineStyles,setKeepLineStyles]=useState(false);
   const [copiedLineStyle,setCopiedLineStyle]=useState<{style?:Partial<Style>;builtInTemplate?:BuiltInTemplate|null}>();
   const [customFonts,setCustomFonts]=useState<CustomFontMeta[]>([]);
   const customFontFilesRef=useRef(new Map<string,File>());
@@ -319,7 +335,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const maskUrlRef=useRef<string|undefined>(undefined);
   const maskController=useRef<AbortController|undefined>(undefined);
   const [emojiNotice,setEmojiNotice]=useState('');
-  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number;rect:DOMRect}}|undefined>(undefined);
+  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number}}|undefined>(undefined);
   const [alignmentGuides,setAlignmentGuides]=useState<{x?:number;y?:number}>({});
   const [playbackRate,setPlaybackRate]=useState(1);
   const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
@@ -343,7 +359,6 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [theater,setTheater]=useState(false);
   const [timingOffset,setTimingOffset]=useState('0');
   const [styleScope,setStyleScope]=useState<'all'|'selected'>('all');
-  const [rowStyleOpen,setRowStyleOpen]=useState('');
   const [maxWords,setMaxWords]=useState('6'), [maxCharacters,setMaxCharacters]=useState('38'), [maxDuration,setMaxDuration]=useState('3');
   const [searchOpen,setSearchOpen]=useState(false), [search,setSearch]=useState(''), [replacement,setReplacement]=useState('');
   const video=useRef<HTMLVideoElement>(null);
@@ -388,7 +403,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'>('templates');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber));
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -436,6 +451,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   },[loadWaveform,readActiveAudioMedia]);
   const active=editor.captions.find(c=>timecode>=c.start && timecode<c.end);
   const picked=editor.captions.find(c=>c.id===selected);
+  const wordCue=selectedWord && picked?.id===selectedWord.captionId?picked:undefined;
+  const inspectorWord=wordCue && selectedWord?(wordCue.words??estimateWordTimings(wordCue))[selectedWord.index]:undefined;
   const scopedCaption=styleScope==='selected'?picked:undefined;
   const style=scopedCaption?resolveCaptionStyle(editor.style,scopedCaption):editor.style;
   const videoHeight=project.height || stageSize.height || 360;
@@ -898,7 +915,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:{...c.style,...patch},
       ...(preset?{builtInTemplate:preset.name}:{})}):c)},remember);
     else {
-      const captions=preset?snapshot.captions.map(c=>inheritProjectPreset(c,preset,patch.templateId))
+      const captions=preset && !keepLineStyles?snapshot.captions.map(c=>inheritProjectPreset(c,preset,patch.templateId))
         :patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions;
       edit({...snapshot,style:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),captions},remember);
     }
@@ -1093,19 +1110,68 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     maskController.current=ctrl;
     setMaskState(prev=>({...prev,busy:true}));
     setProblem('');
+    let nextUrl:string|undefined;
     try{
       const blob=await onGenerateMask(ctrl.signal);
       ctrl.signal.throwIfAborted();
-      if(maskUrlRef.current) URL.revokeObjectURL(maskUrlRef.current);
       const url=URL.createObjectURL(blob);
+      nextUrl=url;
+      const plan=await planSubjectAccents(store.getState().editor,url,AbortSignal.any([ctrl.signal,AbortSignal.timeout(120_000)]));
+      ctrl.signal.throwIfAborted();
+      if(plan.size){
+        const snapshot=store.getState().editor;
+        edit({...snapshot,captions:snapshot.captions.map(cue=>{
+          const item=plan.get(cue.id);
+          return item?.text===cue.text && !cue.subjectAccent?{...cue,subjectAccent:item.accent}:cue;
+        })});
+      }
+      if(maskUrlRef.current) URL.revokeObjectURL(maskUrlRef.current);
       maskUrlRef.current=url;
+      nextUrl=undefined;
       setMaskState({url,blob,busy:false});
     }catch(error){
       if(!ctrl.signal.aborted) setProblem(message(error));
       setMaskState(prev=>({...prev,busy:false}));
     }finally{
+      if(nextUrl) URL.revokeObjectURL(nextUrl);
       maskController.current=undefined;
     }
+  }
+  function applyAccentCommand(command:string){
+    const cue=picked??active;
+    if(!cue) return 'Select a subtitle line first.';
+    const normalize=(value:string)=>value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
+    const names=new Set(tokenizeCaption(command).map(normalize));
+    const words=tokenizeCaption(cue.text);
+    const explicit=/["“](.+?)["”]/u.exec(command)?.[1];
+    const targets=words.flatMap((word,index)=>{
+      const name=normalize(word);
+      return index<250 && name && (explicit?name===normalize(explicit):names.has(name))?[index]:[];
+    });
+    if(targets.length!==1) return 'Name one word from the selected line. Use quotes if the command matches several words.';
+    const old=cue.subjectAccent;
+    const x=/\bleft\b|लेफ्ट|बाएं|बाएँ/iu.test(command)?.27:/\bright\b|राइट|दाएं|दाएँ/iu.test(command)?.73:old?.x??.5;
+    const y=/\bbottom\b|बॉटम|नीचे/iu.test(command)?.72:/\btop\b|टॉप|ऊपर/iu.test(command)?.22:old?.y??.27;
+    const sizeValue=/(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत)/iu.exec(command)?.[1];
+    const size=sizeValue?clamp(Number(sizeValue),2,14):/\bsmall\b|छोटा/iu.test(command)?7:12;
+    const snapshot=store.getState().editor;
+    edit({...snapshot,captions:snapshot.captions.map(item=>item.id===cue.id?{...item,
+      style:{...item.style,layer:'subjectAccent',appearance:'phrase'},subjectAccent:{word:targets[0],x,y,size}}:item)});
+    jump(cue.start);
+    if(!maskState.url && onGenerateMask) void generateSubjectMask();
+    return 'Accent applied to '+words[targets[0]]+'.';
+  }
+  function openCaptionTool(cue:Caption,tool:typeof captionTool){
+    video.current?.pause();
+    setSelected(cue.id);
+    setSelectedWord(undefined);
+    setCaptionTool(tool);
+    setPanel('caption-tools');
+    setCompactPane('inspector');
+  }
+  function openCaptionMask(cue:Caption){
+    openCaptionTool(cue,'mask');
+    requestAnimationFrame(()=>document.querySelector<HTMLSelectElement>('.inspector [data-mask-target]')?.focus({preventScroll:true}));
   }
   function beginFrameEdit(event:PointerEvent<HTMLElement>,caption:Caption,resize=false){
     if(event.button!==0) return;
@@ -1118,7 +1184,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     const rawIndex=wordEl?.dataset.wordIndex;
     const wordIndex=rawIndex!==undefined?Number(rawIndex):-1;
     const wordTarget=wordEl && Number.isInteger(wordIndex) && wordIndex>=0
-      ? {captionId:caption.id,wordIndex,rect:wordEl.getBoundingClientRect()}
+      ? {captionId:caption.id,wordIndex}
       : undefined;
     const bounds=event.currentTarget.getBoundingClientRect();
     frameGesture.current={initialX:event.clientX,initialY:event.clientY,caption:caption.id,
@@ -1129,7 +1195,6 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     if(!drag || !frame || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const dx=event.clientX-drag.initialX,dy=event.clientY-drag.initialY;
     if(!drag.changed && Math.hypot(dx,dy)<3) return;
-    if(wordPopover) setWordPopover(undefined);
     if(!frame.clientWidth || !frame.clientHeight) return;
     let patch:Partial<Style>;
     if(drag.resize) patch={size:clamp(drag.style.size+dx/frame.clientWidth*30,2,14)};
@@ -1153,18 +1218,62 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   }
   function endFrameEdit(){
     const drag=frameGesture.current;
-    const frame=stage.current;
     frameGesture.current=undefined;
     setAlignmentGuides({});
-    if(drag && !drag.changed && drag.wordTarget && frame){
-      const stageRect=frame.getBoundingClientRect();
-      const {captionId,wordIndex,rect}=drag.wordTarget;
-      setWordPopover({
-        captionId,
-        wordIndex,
-        anchor:{x:rect.left+rect.width/2-stageRect.left,y:rect.top-stageRect.top},
-      });
+    if(drag && !drag.changed && drag.wordTarget){
+      const cue=editor.captions.find(item=>item.id===drag.wordTarget?.captionId);
+      if(cue) openWordEffects(cue,drag.wordTarget.wordIndex);
     }
+  }
+  function openWordEffects(cue:Caption,index:number){
+    const word=(cue.words??estimateWordTimings(cue))[index];
+    if(!word) return;
+    video.current?.pause();
+    setFrameSelected(false);
+    setSelected(cue.id);
+    setSelectedWord({captionId:cue.id,index});
+    setPanel('transitions');
+    setCompactPane('inspector');
+    jump(word.start);
+  }
+  function maskWord(cue:Caption,index:number){
+    const old=cue.subjectAccent;
+    updateCaption(cue.id,{subjectAccent:{x:.5,y:.24,size:10,...old,word:index,manual:true,text:old?.word===index?old.text:undefined}});
+    openCaptionMask(cue);
+  }
+  function splitAtWord(cue:Caption,index:number){
+    const word=(cue.words??estimateWordTimings(cue))[index];
+    if(!word || index===0 || editor.captions.length>=2000) return;
+    const parts=splitCaptionAt(cue,word.start,()=>crypto.randomUUID());
+    if(parts.length!==2 || parts[0].words?.length!==index) return;
+    writeCaptions(editor.captions.flatMap(item=>item.id===cue.id?parts:[item]));
+    openWordEffects(parts[1],0);
+  }
+  function deleteWord(cue:Caption,index:number){
+    const words=(cue.words??estimateWordTimings(cue)).filter((_,i)=>i!==index);
+    const accent=cue.subjectAccent;
+    const subjectAccent=accent?.word==null?accent:accent.word===index?undefined:{...accent,word:accent.word>index?accent.word-1:accent.word};
+    if(words.length){
+      const text=words.map(word=>word.text).join(' ');
+      const patch=cue.words?{words}:{untimedWordStyles:untimedWordStyles(words),
+        ...writeCaptionEmphasis({...cue,text},words.map(word=>word.emphasis??'none'))};
+      writeCaptions(editor.captions.map(item=>item.id===cue.id?{...cue,...patch,text,subjectAccent}:item));
+    }else writeCaptions(editor.captions.filter(item=>item.id!==cue.id));
+    setSelectedWord(undefined);
+  }
+  function moveWordToAdjacent(cue:Caption,index:number,direction:-1|1){
+    const at=editor.captions.indexOf(cue),neighbor=editor.captions[at+direction];
+    const words=cue.words??estimateWordTimings(cue);
+    if(!neighbor || index!==(direction<0?0:words.length-1)) return;
+    const boundary=direction<0?1:index;
+    const parts=words.length===1?[cue]:splitCaptionAt(cue,words[boundary].start,()=>crypto.randomUUID());
+    if(words.length>1 && (parts.length!==2 || parts[0].words?.length!==boundary)) return;
+    const moved=direction<0?parts[0]:parts.at(-1)!;
+    const remaining=parts.length===1?undefined:parts[direction<0?1:0];
+    const combined=direction<0?mergeCaptionPair(neighbor,moved):mergeCaptionPair({...moved,broll:undefined},neighbor);
+    const next={...combined,id:neighbor.id,style:neighbor.style,builtInTemplate:neighbor.builtInTemplate,broll:neighbor.broll};
+    writeCaptions(editor.captions.flatMap(item=>item.id===neighbor.id?[next]:item.id===cue.id?remaining?[remaining]:[]:[item]));
+    openWordEffects(next,direction<0?tokenizeCaption(neighbor.text).length:0);
   }
   function clearStyle(){
     const snapshot=store.getState().editor;
@@ -1248,7 +1357,6 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     const player=video.current;
     if(!player) return;
     if(player.paused){
-      setWordPopover(undefined);
       void player.play().catch(()=>{});
     }else{
       setRepeatPlayback(false);
@@ -1311,6 +1419,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
       try {
         await persist();
         const raw=store.getState().editor;
+        if(!maskState.blob && raw.captions.some(cue=>subjectAccentCue(raw.style,cue))){
+          throw new Error('Generate the subject mask before exporting Head Accent.');
+        }
         const fontsMeta=mergedCustomFonts(raw);
         const exportEditor=fontsMeta.length?{...raw,customFonts:fontsMeta}:raw;
         const customFontFiles=fontsMeta.flatMap(meta=>{
@@ -1482,57 +1593,40 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <button disabled={!search.trim() || !visibleCaptions.length} onClick={replaceMatches}>Replace all</button>
             {search && <p className="hint">{visibleCaptions.length} matching captions</p>}</div>}
           {!editor.captions.length && <p className="hint">Generate subtitles or add a caption at the playhead.</p>}
-          {visibleCaptions.map(({caption:c,index})=>{
+          {visibleCaptions.map(({caption:c})=>{
             const hasLineOverride=Boolean((c.style && Object.keys(c.style).length) || c.builtInTemplate || c.words?.some(word=>word.style) || c.untimedWordStyles?.length);
-            const editingRowStyle=selected===c.id && rowStyleOpen===c.id;
-            return <article key={c.id} className={'caption-item'+(selected===c.id?' selected':'')+(active?.id===c.id?' current-caption':'')}>
-            <div className="caption-row">
-              <button aria-description={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
-                title={c.timingReview?'Timing needs review. Listen and check when the words start and end.':undefined}
-                onClick={()=>{setSelected(c.id);jump(c.start);}}>{time(c.start)}{c.timingReview && <CircleAlert className="caption-review-icon" size={12} aria-hidden="true"/>}</button>
-              <textarea aria-label="Caption text" rows={selected===c.id?2:1} maxLength={500} value={c.text}
-                onFocus={()=>setSelected(c.id)} onChange={e=>updateCaption(c.id,{text:e.target.value})}/>
-              <div className="caption-row-actions">
-                <button type="button" className={'caption-row-edit'+(hasLineOverride?' has-override':'')}
-                  aria-label="Edit line or word style" aria-pressed={editingRowStyle}
-                  title={editingRowStyle?'Close line or word style':'Edit line or word style'}
-                  onClick={()=>{
-                    if(editingRowStyle){setRowStyleOpen('');return;}
-                    setSelected(c.id);setRowStyleOpen(c.id);jump(c.start);
-                  }}><Pencil size={14}/></button>
-                {selected===c.id && <button type="button" aria-label="Collapse caption controls" title="Collapse caption controls"
-                  onClick={()=>{setSelected('');setRowStyleOpen('');}}><ChevronUp size={15}/></button>}
-                <button type="button" aria-label="Delete caption" title="Delete caption" onClick={()=>writeCaptions(editor.captions.filter(i=>i.id!==c.id))}><X size={15}/></button>
+
+            const rowLayout=resolveCaptionStyle(editor.style,c).displayLayout;
+            let sourceWordIndex=0;
+            const groups=rowLayout && rowLayout!=='template'?templateDisplayCues(editor.style,c):[c];
+            return <article key={c.id} id={'caption-row-'+c.id} data-caption-text={c.text} className={'caption-item compact-caption'+(selected===c.id?' selected':'')+(active?.id===c.id?' current-caption':'')}>
+              <button type="button" className="caption-time-link" title="Seek to this caption" onClick={()=>{setSelected(c.id);jump(c.start);}}>{time(c.start)}{c.timingReview && <CircleAlert className="caption-review-icon" size={12} aria-hidden="true"/>}</button>
+              <div className="caption-word-groups" role="group" aria-label="Words in caption">
+                {!c.text.trim() && <button type="button" onClick={()=>openCaptionTool(c,'line')}>Add caption text</button>}
+                {groups.map((group,groupIndex)=><div className="caption-word-group" key={groupIndex}>
+                  {group.text.split('\n').map((line,rowIndex)=><div className="caption-word-buttons" key={rowIndex}>
+                    {tokenizeCaption(line).map(word=>{
+                      const index=sourceWordIndex++;
+                      const mark=captionEmphasisAt(c,index,word);
+                      const masked=c.subjectAccent?.word===index;
+                      return <button key={index} type="button" title={'Edit word: '+word} data-mark={mark} data-masked={masked||undefined}
+                        aria-pressed={wordCue?.id===c.id && selectedWord?.index===index}
+                        onClick={()=>openWordEffects(c,index)}>{word}</button>;
+                    })}
+                  </div>)}
+                </div>)}
+                {c.tag && c.tag!=='none' && <small className="caption-tag">{c.tag==='callout'?'Callout':'Escalate'}</small>}
+                {c.subjectAccent && <button type="button" className="caption-mask-tag" onClick={()=>openCaptionMask(c)}>
+                  <Layers size={12}/> {c.subjectAccent.word===null?'Masked line':'Masked word'} · {c.subjectAccent.text??(c.subjectAccent.word===null?c.text:tokenizeCaption(c.text)[c.subjectAccent.word])}
+                </button>}
               </div>
-            </div>
-            {selected===c.id && <div className="row timing">
-              <label>Start<TimingField label="Caption start time" value={c.start} min={editor.captions[index-1]?.end??0} max={c.end-.05}
-                onChange={start=>updateCaption(c.id,{start})}/></label>
-              <label>End<TimingField label="Caption end time" value={c.end} min={c.start+.05} max={editor.captions[index+1]?.start??duration}
-                onChange={end=>updateCaption(c.id,{end})}/></label>
-            </div>}
-            <CaptionMarks caption={c}/>
-            {selected===c.id && <CaptionRowStyle caption={c} style={captionPresentation(editor.style,c,videoWidth,videoHeight).style}
-              sizeBasis={['editorialRise','liquidGlass'].includes(resolveCaptionStyle(editor.style,c).appearance??'')?videoWidth:videoHeight}
-              open={editingRowStyle} savedPresets={personalPresets} customFonts={customFonts}
-              hasCopiedStyle={Boolean(copiedLineStyle)} hasMask={Boolean(maskState.url)} maskBusy={maskState.busy}
-              onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}
-              onToggle={isOpen=>setRowStyleOpen(isOpen?c.id:'')}
-              onResetLine={()=>updateCaption(c.id,{style:undefined,builtInTemplate:undefined})}
-              onApplyBuiltIn={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'built-in'})}
-              onApplySaved={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'saved'})}
-              onApplyMotion={templateId=>writeStyle({templateId},true,c.id,{name:null,overrides:'reset'},'selected')}
-              onBrowseTemplates={()=>{setSelected(c.id);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}
-              onCopyStyle={()=>copyLineStyle(c)}
-              onPasteStyle={copiedLineStyle?()=>applyCopiedStyle(c.id,copiedLineStyle):undefined}
-              onApplyNext={index<editor.captions.length-1?()=>applyLineStyleToNext(c):undefined}
-              onApplyAll={editor.captions.length>1?()=>applyLineStyleToAll(c):undefined}
-              onAttachBroll={(file,keyword)=>attachBroll(c,file,keyword)}
-              onUpdateBroll={patch=>updateBroll(c,patch)}
-              onRemoveBroll={()=>removeBroll(c)}
-              onLine={patch=>writeStyle(patch,true,c.id,undefined,'selected')} onChange={patch=>updateCaption(c.id,patch)} onSeek={jump}/>}
-            {selected===c.id && <CaptionPresentationControls key={c.id} caption={c} onChange={patch=>updateCaption(c.id,patch)}/>}
-            {selected===c.id && <WordTimingEditor caption={c} timecode={timecode} onSeek={jump} onChange={patch=>updateCaption(c.id,patch)}/>}
+              <div className="caption-row-actions" role="group" aria-label="Caption actions">
+                <button type="button" aria-label="Edit line or word style" title="Edit caption and style" data-active={hasLineOverride} aria-expanded={panel==='caption-tools' && captionTool==='line' && picked?.id===c.id} onClick={()=>openCaptionTool(c,'line')}><Pencil size={15}/></button>
+                {onGenerateMask && <button type="button" aria-label="Mask caption" title="Mask a word or this line" data-active={Boolean(c.subjectAccent)} aria-expanded={panel==='caption-tools' && captionTool==='mask' && picked?.id===c.id} onClick={()=>openCaptionMask(c)}><Layers size={15}/></button>}
+                <button type="button" aria-label="Curve caption" title="Curve this caption" onClick={()=>openCaptionTool(c,'curve')}><RotateCw size={15}/></button>
+                <button type="button" aria-label="Caption timing" title="Edit caption and word timings" onClick={()=>openCaptionTool(c,'timing')}><Clock3 size={15}/></button>
+                <button type="button" aria-label="Line template" title="Choose a template for this line" onClick={()=>{setSelected(c.id);setSelectedWord(undefined);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}><LayoutGrid size={15}/></button>
+              </div>
           </article>;})}
         </div>
       </aside>
@@ -1586,7 +1680,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               const words=caption.words??estimateWordTimings(caption);
               return <TimelineCaptionClip key={key} text={word.text} range={word} duration={duration}
                 selected={timecode>=word.start && timecode<word.end}
-                onSelect={()=>{setSelected(caption.id);jump(word.start);}}
+                onSelect={()=>{setSelected(caption.id);setSelectedWord({captionId:caption.id,index});setPanel('transitions');jump(word.start);}}
                 onAdjust={(mode,delta)=>adjustInterval(word,mode,delta,words[index-1]?.end??caption.start,words[index+1]?.start??caption.end,Math.min(.02,word.end-word.start))}
                 onCommit={range=>{
                   const next=words.map((item,i)=>i===index?{...item,...range}:item);
@@ -1644,8 +1738,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             const brollCue=editor.captions.find(c=>c.broll && brollUrls[c.broll.id] && captionTime>=c.broll.start && captionTime<c.broll.end);
             const stageCaption=frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current;
             const stageStyle=stageCaption && resolveCaptionStyle(editor.style,stageCaption);
-            const behindSubject=stageStyle?.layer==='behind' && Boolean(maskState.url);
-            const grouped=Boolean(stageStyle?.risingWords || stageStyle?.glass);
+            const behindSubject=stageStyle?.layer==='behind' && !stageCaption?.subjectAccent?.manual && Boolean(maskState.url);
+            const accent=stageCaption && maskState.url?subjectAccentCue(editor.style,stageCaption):undefined;
+            const visibleAccent=accent && accent.start<=captionTime && captionTime<accent.end?accent:undefined;
+            const grouped=(!stageStyle?.displayLayout || stageStyle.displayLayout==='template') && Boolean(stageStyle?.risingWords || stageStyle?.glass);
             return <>
               {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
               {stageCaption && (block || !grouped || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
@@ -1679,26 +1775,15 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                   writeStyle({size:clamp(current.size+(e.key==='ArrowLeft'?-.5:.5),2,14)},true,stageCaption.id);
                 }} />}
             </CaptionOverlay>}
-              {behindSubject && maskState.url && <SubjectMaskCanvas sourceVideo={video} maskUrl={maskState.url} playing={playing} timecode={captionTime}/>}
+              {(behindSubject || visibleAccent || stageStyle?.layer==='subjectAccent') && maskState.url && <SubjectMaskCanvas sourceVideo={video} maskUrl={maskState.url} playing={playing} timecode={captionTime} accent={visibleAccent} accentOnly={!behindSubject}/>}
+              {visibleAccent?.style && stageCaption && <button type="button" className="masked-text-hit-target"
+                aria-label={'Edit masked text: '+visibleAccent.text} title="Pause and edit masked text"
+                style={{left:(visibleAccent.style.x??.5)*100+'%',top:(visibleAccent.style.y??.24)*100+'%',
+                  width:Math.min(88,Math.max(12,visibleAccent.text.length*(visibleAccent.style.size??10)*.85))+'%',
+                  height:Math.min(35,(visibleAccent.style.size??10)*1.4)+'%'}}
+                onClick={()=>openCaptionMask(stageCaption)}/>}
             </>;
           }}</PreviewCaptionClock>}
-          {wordPopover && (()=>{
-            const cue=editor.captions.find(c=>c.id===wordPopover.captionId);
-            if(!cue) return null;
-            const tokens=tokenizeCaption(cue.text);
-            const wordText=tokens[wordPopover.wordIndex];
-            if(!wordText) return null;
-            const wordStyle=(cue.words?.[wordPopover.wordIndex]?.style)??cue.untimedWordStyles?.find(m=>m.index===wordPopover.wordIndex&&m.text===wordText)?.style;
-            const emphasis=captionEmphasisAt(cue,wordPopover.wordIndex,wordText);
-            return <WordPopover caption={cue} wordIndex={wordPopover.wordIndex} wordText={wordText}
-              wordStyle={wordStyle} emphasis={emphasis} anchor={wordPopover.anchor}
-              stageWidth={stageSize.width||360} stageHeight={stageSize.height||640}
-              onRenameWord={next=>renameWordAt(cue.id,wordPopover.wordIndex,next)}
-              onEmphasis={level=>setWordEmphasisAt(cue.id,wordPopover.wordIndex,level)}
-              onUpdateStyle={patch=>updateWordStyleAt(cue.id,wordPopover.wordIndex,patch)}
-              onResetWord={()=>resetWordAt(cue.id,wordPopover.wordIndex)}
-              onClose={()=>setWordPopover(undefined)}/>;
-          })()}
           {frameText && <form className="frame-caption-editor" onSubmit={event=>{
             event.preventDefault();updateCaption(frameText.id,{text:frameText.text});setFrameText(undefined);
           }}>
@@ -1766,7 +1851,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           </div>}
         </div>
         <div className="stack pane-body inspector-body">
-          {(panel==='style' || panel==='templates' || panel==='transitions') && <div className="caption-style-scope" data-panel={panel}>
+          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope" data-panel={panel}>
             <label>Apply styles to<select value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
@@ -1775,6 +1860,13 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               <option value="all">Whole project</option><option value="selected" disabled={!picked}>Selected caption</option>
             </select></label>
             {scopedCaption && <p className="hint">{scopedCaption.style?'Caption style override':'Using project style'} · {time(scopedCaption.start)}</p>}
+            {(panel==='style' || panel==='templates') && <label>Playback layout<select value={style.displayLayout??'template'}
+              onChange={event=>writeStyle({displayLayout:event.target.value as Style['displayLayout']})}>
+              <option value="template">Use template layout</option><option value="full">Full phrase</option>
+              <option value="single">Word by word</option><option value="stack2">2-row stack</option><option value="stack4">4-row stack</option>
+            </select></label>}
+            {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
+              onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
           </div>}
           {(panel==='style'||panel==='templates') && <section className="inspector-caption-copy">
             {inspectorCue ? <label>Caption wording<textarea key={inspectorCue.id} rows={2} maxLength={500} value={inspectorCue.text}
@@ -1787,7 +1879,82 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
             customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
             hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>}
-          {panel==='transitions' && <TransitionInspector style={inspectorStyle} onChange={writeStyle}
+
+          {panel==='caption-tools' && picked && (()=>{const c=picked;const index=editor.captions.indexOf(c);return <section className="caption-inspector-card" aria-label="Caption settings">
+            <header className="caption-inspector-heading"><div><small>Caption {index+1} · {time(c.start)}</small><h3>{{line:'Text and style',curve:'Curve',timing:'Timing',mask:'Mask'}[captionTool]}</h3></div>
+              <button type="button" title="Close caption settings" aria-label="Close caption settings" onClick={()=>setPanel('style')}><X size={15}/></button></header>
+            {captionTool==='line' && <label>Caption text<textarea rows={3} maxLength={500} value={c.text} onChange={event=>updateCaption(c.id,{text:event.target.value})}/></label>}
+            {captionTool==='curve' && <label>Line arc (°)<TimingField label="Line arc (°)" value={resolveCaptionStyle(editor.style,c).arc??0} min={-45} max={45} onChange={arc=>writeStyle({arc},true,c.id,undefined,'selected')}/></label>}
+            {captionTool==='mask' && <CaptionMaskEditor key={c.id} caption={c} hasMask={Boolean(maskState.url)} busy={maskState.busy}
+              onGenerate={onGenerateMask?()=>void generateSubjectMask():undefined}
+              onChange={accent=>{
+                const changedTarget=c.subjectAccent?.word!==accent?.word;
+                updateCaption(c.id,{subjectAccent:accent?{...accent,manual:true}:undefined,
+                  style:resolveCaptionStyle(editor.style,c).layer==='behind' || !accent?{...c.style,layer:'front'}:c.style});
+                if(accent && changedTarget){
+                  const word=accent.word===null?undefined:(c.words??estimateWordTimings(c))[accent.word];
+                  jump(word?.start??c.start);
+                }
+              }}/>}
+            {captionTool==='line' && <CaptionRowStyle key={c.id} caption={c} style={captionPresentation(editor.style,c,videoWidth,videoHeight).style}
+              sizeBasis={['editorialRise','liquidGlass'].includes(resolveCaptionStyle(editor.style,c).appearance??'')?videoWidth:videoHeight}
+              open savedPresets={personalPresets} customFonts={customFonts}
+              hasCopiedStyle={Boolean(copiedLineStyle)} hasMask={Boolean(maskState.url)} maskBusy={maskState.busy}
+              onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}
+              onResetLine={()=>updateCaption(c.id,{style:undefined,builtInTemplate:undefined})}
+              onApplyBuiltIn={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'built-in'})}
+              onApplySaved={(name,presetStyle)=>applyPreset(name,presetStyle,{caption:c,source:'saved'})}
+              onApplyMotion={templateId=>writeStyle({templateId},true,c.id,{name:null,overrides:'reset'},'selected')}
+              onBrowseTemplates={()=>{setSelected(c.id);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}
+              onCopyStyle={()=>copyLineStyle(c)}
+              onPasteStyle={copiedLineStyle?()=>applyCopiedStyle(c.id,copiedLineStyle):undefined}
+              onApplyNext={index<editor.captions.length-1?()=>applyLineStyleToNext(c):undefined}
+              onApplyAll={editor.captions.length>1?()=>applyLineStyleToAll(c):undefined}
+              onAttachBroll={(file,keyword)=>attachBroll(c,file,keyword)}
+              onUpdateBroll={patch=>updateBroll(c,patch)}
+              onRemoveBroll={()=>removeBroll(c)}
+              onLine={patch=>writeStyle(patch,true,c.id,undefined,'selected')} onChange={patch=>updateCaption(c.id,patch)} onSeek={jump}/>}
+            {captionTool==='timing' && <div className="row timing">
+              <label>Start<TimingField label="Caption start time" value={c.start} min={editor.captions[index-1]?.end??0} max={c.end-.05}
+                onChange={start=>updateCaption(c.id,{start})}/></label>
+              <label>End<TimingField label="Caption end time" value={c.end} min={c.start+.05} max={editor.captions[index+1]?.start??duration}
+                onChange={end=>updateCaption(c.id,{end})}/></label>
+            </div>}
+
+            {captionTool==='timing' && <WordTimingEditor caption={c} timecode={timecode} onSeek={jump} onChange={patch=>updateCaption(c.id,patch)}/>}
+            {captionTool==='line' && <><CaptionPresentationControls key={c.id} caption={c} onChange={patch=>updateCaption(c.id,patch)}/>
+              <button type="button" className="caption-inspector-delete" onClick={()=>{writeCaptions(editor.captions.filter(item=>item.id!==c.id));setPanel('style');}}><Trash2 size={14}/> Delete caption</button></>}
+          </section>;})()}
+          {panel==='style' && onGenerateMask && <AccentCommand onApply={applyAccentCommand}/>}
+          {panel==='transitions' && wordCue && selectedWord && (()=>{
+            const cue=wordCue;
+            if(!cue) return null;
+            const tokens=tokenizeCaption(cue.text);
+            const wordText=tokens[selectedWord.index];
+            if(!wordText) return null;
+            const wordStyle=(cue.words?.[selectedWord.index]?.style)??cue.untimedWordStyles?.find(m=>m.index===selectedWord.index&&m.text===wordText)?.style;
+            const emphasis=captionEmphasisAt(cue,selectedWord.index,wordText);
+            return <WordPopover caption={cue} wordIndex={selectedWord.index} wordText={wordText}
+              wordStyle={wordStyle} emphasis={emphasis}
+              onRenameWord={next=>renameWordAt(cue.id,selectedWord.index,next)}
+              onEmphasis={level=>setWordEmphasisAt(cue.id,selectedWord.index,level)}
+              onUpdateStyle={patch=>updateWordStyleAt(cue.id,selectedWord.index,patch)}
+              onResetWord={()=>resetWordAt(cue.id,selectedWord.index)}
+              onMask={onGenerateMask?()=>maskWord(cue,selectedWord.index):undefined}
+              onSplit={()=>splitAtWord(cue,selectedWord.index)}
+              onFind={()=>{setSearch(wordText);setSearchOpen(true);setCompactPane('captions');}}
+              onDelete={()=>deleteWord(cue,selectedWord.index)}
+              onMove={direction=>moveWordToAdjacent(cue,selectedWord.index,direction)}
+              canMovePrevious={selectedWord.index===0 && editor.captions[0]?.id!==cue.id}
+              canMoveNext={selectedWord.index===tokens.length-1 && editor.captions.at(-1)?.id!==cue.id}
+              onTrack={()=>{setTimelineMode('word');setCompactPane('timeline');jump(inspectorWord?.start??cue.start);}}
+              onClose={()=>setSelectedWord(undefined)}>
+              {inspectorWord && <WordMotionInspector style={inspectorWord.style} anchor={resolveCaptionStyle(editor.style,wordCue)}
+                onChange={patch=>updateWordStyleAt(wordCue.id,selectedWord.index,patch)}
+                onPreview={()=>{jump(inspectorWord.start);void video.current?.play().catch(()=>{});}}/>}
+            </WordPopover>;
+          })()}
+          {panel==='transitions' && !inspectorWord && <TransitionInspector style={inspectorStyle} onChange={writeStyle}
             canPreview={Boolean(project.video && (picked || active || editor.captions.length))}
             onPreview={()=>{
               const caption=scopedCaption ?? active ?? picked ?? editor.captions[0];

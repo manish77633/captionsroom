@@ -197,7 +197,7 @@
   flex: 0 0 2.5rem;
   aspect-ratio: 1;
   border-radius: .7rem;
-  background: #dcfa7b18;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
 }
 .replace-video-modal > p { margin: 0; line-height: 1.5; }

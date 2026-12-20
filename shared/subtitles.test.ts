@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStyle, editorSchema, estimateWordTimings, exportedTemplates, splitCaption, splitCaptionAt, templates, type Caption, type Editor } from './editor.js';
-import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRenderBlocks, captionRunFont, editorialWordMotion, glassBackdropMasks, glassWordPaint, outputDimensions, risingGradientSlots, subtitleFile, templateDisplayCues } from './subtitles.js';
+import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRenderBlocks, captionRunFont, editorialWordMotion, glassBackdropMasks, glassWordPaint, outputDimensions, risingGradientSlots, subtitleFile, templateDisplayCues, subjectAccentCue, subtitleLayerFile } from './subtitles.js';
 
 it('attributes rendered captions to their project or caption template after style edits',()=>{
   const captions:Caption[]=[
@@ -16,6 +16,49 @@ it('attributes rendered captions to their project or caption template after styl
 
 const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world> {\\pos(0,0)}'};
 const editor:Editor = {style:defaultStyle,captions:[caption]};
+
+it('isolates a spotlight word and restarts the stack without moving source timing',()=>{
+  const text='Pata nahin Aman kahan rah gaya shaam hone ko aai abhi ye';
+  const cue:Caption={id:'stack',start:0,end:6,text};
+  cue.words=estimateWordTimings(cue);
+  cue.words[3].style={spotlight:true,tilt:15,motionIn:'left'};
+  const style={...defaultStyle,displayLayout:'stack4' as const,arc:12};
+  const blocks=templateDisplayCues(style,cue);
+  expect(blocks.map(group=>group.text)).toEqual(['Pata nahin Aman','kahan','rah gaya shaam\nhone ko aai\nabhi ye']);
+  expect(blocks[1].start).toBe(cue.words[3].start);
+  expect(blocks[2].start).toBe(cue.words[4].start);
+  const ass=subtitleFile('ass',{style,captions:[cue]},720,1280);
+  expect(ass).toContain('\\frz-15.00');
+  expect(ass).toContain('\\move(');
+  expect(subtitleFile('srt',{style,captions:[cue]},720,1280)).toContain(text);
+});
+
+it('keeps the full subtitle in front and sends only the timed accent word behind the mask',()=>{
+  const style=templates['Head Accent'];
+  const cue:Caption={id:'accent',start:0,end:2,text:'Meet Maya outside',subjectAccent:{word:1,x:.65,y:.21,size:12},timingSource:'manual',
+    words:[{text:'Meet',start:0,end:.4},{text:'Maya',start:.4,end:.8},{text:'outside',start:.8,end:2}]};
+  const project=editorSchema.parse({style,captions:[cue]});
+  expect(subjectAccentCue(style,cue)).toMatchObject({text:'Maya',start:.4,end:1,style:{x:.65,y:.21}});
+  const front=subtitleLayerFile('front',project,360,640);
+  expect(front).toContain('Meet Maya');
+  expect(front).toContain('outside');
+  const behind=subtitleLayerFile('behind',project,360,640);
+  expect(behind).toContain('MAYA');
+  expect(behind).not.toContain('outside');
+});
+
+it('exports a manual whole-line mask with its own color, box and shadow',()=>{
+  const cue:Caption={id:'line-mask',start:1,end:3,text:'Keep this subtitle',
+    subjectAccent:{manual:true,word:null,text:'Masked headline',x:.5,y:.22,size:8,
+      look:{color:'#123456',background:'#001122',backgroundOpacity:.8,shadow:4,shadowColor:'#445566'}}};
+  const project=editorSchema.parse({style:defaultStyle,captions:[cue]});
+  expect(subtitleLayerFile('front',project,640,360)).toContain('Keep this subtitle');
+  const behind=subtitleLayerFile('behind',project,640,360);
+  expect(behind).toContain('MASKED HEADLINE');
+  expect(behind).toContain('&H00563412');
+  expect(behind).toContain('\\3c&H665544&');
+  expect(behind).toContain('00:00:01.00,00:00:03.00');
+});
 
 describe('subtitle serialization', ()=>{
   it('capitalizes the first cased letter in layout and ASS without editing the caption',()=>{

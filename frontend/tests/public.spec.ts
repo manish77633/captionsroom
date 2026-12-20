@@ -31,9 +31,9 @@ test('a saved draft accepts a replacement video and retains its timed subtitles'
   await input.setInputFiles(fileURLToPath(new URL('../public/videos/template-portrait.mp4',import.meta.url)));
   await expect(page.getByText(/Choose a video at least that long/)).toBeVisible();
   await input.setInputFiles(speechSample);
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',cue.text);
   await page.reload();
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(cue.text);
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',cue.text);
   const dialog=page.getByRole('dialog',{name:'Replace video'});
   for(const width of [1440,360]){
     await page.setViewportSize({width,height:800});
@@ -69,13 +69,16 @@ test('the public editor edits, styles, saves and exports sample captions',async(
   await page.getByRole('link',{name:'Try the editor',exact:true}).first().click();
   await expect(page).toHaveURL(/\/preview$/);
   await expect(page.locator('.frame video')).toHaveAttribute('src','/mr-finance-demo.mp4');
-  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveCount(28);
+  await expect(page.locator('.compact-caption')).toHaveCount(28);
   const transport=page.getByRole('group',{name:'Playback',exact:true});
+  await expect(transport.getByRole('button',{name:/^(Play|Pause)$/})).toBeVisible();
+  if(await transport.getByRole('button',{name:'Pause',exact:true}).count()) await transport.getByRole('button',{name:'Pause',exact:true}).click();
   await transport.getByRole('button',{name:'Play',exact:true}).click();
   await expect.poll(()=>page.locator('.frame video').evaluate((video:HTMLVideoElement)=>video.currentTime)).toBeGreaterThan(0);
   await transport.getByRole('button',{name:'Pause',exact:true}).click();
   await page.locator('.frame video').evaluate((video:HTMLVideoElement)=>{video.currentTime=0;});
-  const firstCaption=page.getByRole('textbox',{name:'Caption text'}).first();
+  await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
+  const firstCaption=page.getByRole('textbox',{name:'Caption text'});
   await firstCaption.fill('Take the winding road.');
   await expect(page.locator('.frame .video-caption')).toContainText('Take the winding road.',{useInnerText:true});
   await page.getByRole('button',{name:/^templates$/i}).click();
@@ -86,7 +89,7 @@ test('the public editor edits, styles, saves and exports sample captions',async(
   expect((await download).suggestedFilename()).toMatch(/\.srt$/);
   await expect(page.getByText('Saved on this device',{exact:true})).toBeVisible();
   await page.reload();
-  await expect(firstCaption).toHaveValue('Take the winding road.');
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text','Take the winding road.');
 });
 
 test('a real video opens in an account project and accepts manual captions',async({page})=>{
@@ -95,6 +98,7 @@ test('a real video opens in an account project and accepts manual captions',asyn
   await expect(page.getByRole('button',{name:'Replace video'})).toBeEnabled();
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
   await page.getByRole('textbox',{name:'Caption text'}).fill('Caption from an uploaded clip');
   await expect(page.locator('.frame .video-caption')).toContainText('Caption from an uploaded clip',{useInnerText:true});
   await page.getByRole('button',{name:'Text',exact:true}).click();
@@ -103,10 +107,10 @@ test('a real video opens in an account project and accepts manual captions',asyn
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
   await expect(page.locator('.frame video')).not.toHaveAttribute('src',originalSource!);
   await expect(page.getByRole('button',{name:'Replace video'})).toBeEnabled();
-  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Caption from an uploaded clip');
+  await expect(page.locator('.compact-caption')).toHaveAttribute('data-caption-text','Caption from an uploaded clip');
   await page.reload();
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
-  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Caption from an uploaded clip');
+  await expect(page.locator('.compact-caption')).toHaveAttribute('data-caption-text','Caption from an uploaded clip');
   await page.getByRole('button',{name:'Text',exact:true}).click();
   await expect(page.getByRole('combobox',{name:/^Font family/})).toHaveValue('Poppins');
   await page.locator('.preview-toolbar').getByRole('button',{name:'Remove video',exact:true}).click();
@@ -136,6 +140,7 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
   await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
   await page.getByRole('textbox',{name:'Caption text'}).fill('Captionroom audio test');
   await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByLabel('Find a font').fill('poppins');

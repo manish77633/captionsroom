@@ -20,28 +20,28 @@ test('caption row edit icon opens per-line style controls, tracks overrides, and
     if(!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(original));
   },{key,original});
   await page.goto('/preview');
+  await expect(page.locator('.frame .video-caption')).toBeVisible();
   const second=page.locator('.caption-item').nth(1);
   const editButton=second.getByRole('button',{name:'Edit line or word style',exact:true});
   await expect(editButton).toBeVisible();
-  await expect(editButton).toHaveAttribute('aria-pressed','false');
   await editButton.click();
-  await expect(editButton).toHaveAttribute('aria-pressed','true');
-  await expect(second.locator('details.caption-row-style')).toHaveAttribute('open','');
-  await second.getByRole('button',{name:'Italic',exact:true}).click();
-  await expect(editButton).toHaveClass(/has-override/);
-  await second.getByLabel('Line template').selectOption('builtin:Crimson kinetic');
-  await expect(second.getByLabel('Line template')).toHaveValue('builtin:Crimson kinetic');
+  const settings=page.getByRole('region',{name:'Caption settings'});
+  await expect(settings.locator('details.caption-row-style')).toHaveAttribute('open','');
+  await settings.getByRole('button',{name:'Italic',exact:true}).click();
+  await expect(editButton).toHaveAttribute('data-active','true');
+  await settings.getByLabel('Line template').selectOption('builtin:Crimson kinetic');
+  await expect(settings.getByLabel('Line template')).toHaveValue('builtin:Crimson kinetic');
   const readSaved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!) as Editor,key);
   await expect.poll(async()=>(await readSaved()).captions[1].builtInTemplate).toBe('Crimson kinetic');
   expect((await readSaved()).captions[0].builtInTemplate).toBeUndefined();
   expect((await readSaved()).captions[2].builtInTemplate).toBeUndefined();
-  await expect(page.getByLabel('Apply styles to')).toHaveValue('all');
-  await expect(second.getByRole('button',{name:'Reset line style',exact:true})).toBeVisible();
-  await second.getByRole('button',{name:'Reset line style',exact:true}).click();
-  await expect(editButton).not.toHaveClass(/has-override/);
-  await second.getByRole('button',{name:'Collapse caption controls',exact:true}).click();
-  await expect(editButton).toHaveAttribute('aria-pressed','false');
-  await expect(second.locator('details.caption-row-style')).toHaveCount(0);
+  await expect(settings.getByRole('heading',{name:'Text and style'})).toBeVisible();
+  await expect(settings.getByRole('button',{name:'Reset line style',exact:true})).toBeVisible();
+  await settings.getByRole('button',{name:'Reset line style',exact:true}).click();
+  await expect(editButton).toHaveAttribute('data-active','false');
+  await settings.getByRole('button',{name:'Close caption settings',exact:true}).click();
+  await expect(editButton).toHaveAttribute('aria-expanded','false');
+  await expect(settings.locator('details.caption-row-style')).toHaveCount(0);
 });
 
 test('whole-project template replaces older line templates in preview and subtitle export',async({page})=>{
@@ -52,7 +52,7 @@ test('whole-project template replaces older line templates in preview and subtit
     if(!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(original));
   },{key,original});
   await page.goto('/preview');
-  await page.locator('.caption-item').nth(1).getByLabel('Caption text').focus();
+  await page.locator('.caption-time-link').nth(1).click();
   await expect(page.getByLabel('Apply styles to')).toHaveValue('all');
   await page.getByRole('button',{name:'Shadow plate',exact:true}).click();
   await expect(page.getByLabel('Apply styles to')).toBeInViewport({ratio:1});
@@ -89,14 +89,16 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
   await expect(page.locator('.frame .video-caption')).toBeVisible();
   const cue=page.locator('.caption-item').first();
   await cue.getByRole('button',{name:'00:00.00',exact:true}).click();
-  await cue.getByText(/^Word timing/).click();
-  await expect(cue.getByText(/Estimated/)).toBeVisible();
-  const firstEnd=cue.getByRole('spinbutton',{name:'End of Take 1'});
+  await cue.getByRole('button',{name:'Caption timing',exact:true}).click();
+  const timing=page.getByRole('region',{name:'Caption settings'});
+  await timing.getByText(/^Word timing/).click();
+  await expect(timing.getByText(/Estimated/)).toBeVisible();
+  const firstEnd=timing.getByRole('spinbutton',{name:'End of Take 1'});
   await firstEnd.fill('0.7');
   await firstEnd.press('Enter');
-  await expect(cue.getByText(/Manually adjusted/)).toBeVisible();
-  await expect(cue.getByRole('spinbutton',{name:'Start of the 2'})).toHaveValue('0.7');
-  await cue.getByRole('button',{name:'scenic',exact:true}).click();
+  await expect(timing.getByText(/Manually adjusted/)).toBeVisible();
+  await expect(timing.getByRole('spinbutton',{name:'Start of the 2'})).toHaveValue('0.7');
+  await timing.getByRole('button',{name:'scenic',exact:true}).click();
   await expect(page.locator('.frame .caption-preview-word.is-current')).toHaveText('scenic');
 
   await page.getByRole('button',{name:'Text',exact:true}).click();
@@ -104,19 +106,18 @@ test('caption tools edit word timing, scope styles, and split on word boundaries
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByRole('button',{name:'Editorial',exact:true}).click();
   await expect(page.getByText(/Caption style override/)).toBeVisible();
-  await page.getByRole('button',{name:'Collapse caption controls',exact:true}).click();
   await expect(page.getByText(/^Word timing/)).toHaveCount(0);
-  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveCount(3);
+  await expect(page.locator('.compact-caption')).toHaveCount(3);
   await cue.getByRole('button',{name:'00:00.00',exact:true}).click();
 
   await page.getByText('Timing tools',{exact:true}).click();
   await page.getByText('Split by limits',{exact:true}).click();
   await page.getByLabel('Max words').fill('2');
   await page.getByRole('button',{name:'Split selected',exact:true}).click();
-  const captions=page.getByRole('textbox',{name:'Caption text'});
+  const captions=page.locator('.compact-caption');
   await expect(captions).toHaveCount(4);
-  await expect(captions.nth(0)).toHaveValue('Take the');
-  await expect(captions.nth(1)).toHaveValue('scenic route.');
+  await expect(captions.nth(0)).toHaveAttribute('data-caption-text','Take the');
+  await expect(captions.nth(1)).toHaveAttribute('data-caption-text','scenic route.');
   await expect(page.getByRole('img',{name:'Video filmstrip'})).toBeVisible();
   await expect(page.getByRole('img',{name:'Audio waveform'})).toBeVisible();
 });
@@ -146,7 +147,7 @@ test('on-video caption edits, safe areas, word timeline and template search work
   await overlay.press('Enter');
   await page.getByRole('textbox',{name:'Edit caption on video'}).fill('A better subtitle');
   await page.getByRole('button',{name:'Apply',exact:true}).click();
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue('A better subtitle');
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text','A better subtitle');
   const safeView=page.getByRole('button',{name:'Safe View',exact:true});
   await safeView.click();
   await expect(page.locator('.safe-guide')).toHaveAttribute('data-profile','reels');
@@ -177,7 +178,7 @@ test('on-video caption edits, safe areas, word timeline and template search work
   await expect(overlay).toContainText('BETTER');
   await page.getByRole('button',{name:'Capitalize first letter',exact:true}).click();
   await expect(overlay).toContainText('better');
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue('A better subtitle');
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text','A better subtitle');
   const pane=page.locator('.captions .pane-body');
   await expect(pane).toBeVisible();
   expect(await pane.evaluate(node=>Math.abs(node.getBoundingClientRect().bottom-node.parentElement!.getBoundingClientRect().bottom))).toBeLessThan(3);
@@ -253,7 +254,7 @@ test('applies the Editorial Word Rise layout and appearance',async({page})=>{
 test('Rising Words exposes block layout, gradient and motion settings',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');
-  const captions=page.getByRole('textbox',{name:'Caption text'});
+  const captions=page.locator('.compact-caption');
   await expect(captions.first()).toBeVisible();
   const count=await captions.count();
   await page.getByRole('button',{name:'Templates',exact:true}).click();
@@ -286,7 +287,9 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   await expect(caption.locator('.caption-preview-word').last()).toHaveCSS('opacity','0.5');
   await settings.getByLabel('Backdrop blur slider').fill('8');
   await expect(caption).toHaveCSS('backdrop-filter','blur(8px) saturate(1.4)');
-  await page.getByRole('textbox',{name:'Caption text'}).first().fill('age jo batane vala hoon woh');
+  await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
+  await page.getByRole('textbox',{name:'Caption text'}).fill('age jo batane vala hoon woh');
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
   await settings.getByRole('button',{name:'ALL CAPS'}).click();
   await settings.getByLabel('Font size slider').fill('14');
   await expect(caption).toContainText('AGE JO BATANE VALA HOON WOH');
@@ -412,7 +415,7 @@ test('editor panels scroll independently and fit narrow viewports',async({page})
   await page.setViewportSize({width:390,height:740});
   const picker=page.getByRole('group',{name:'Workspace panel'});
   await picker.getByRole('button',{name:'Captions',exact:true}).click();
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toBeInViewport();
+  await expect(page.locator('.compact-caption').first()).toBeInViewport();
   await picker.getByRole('button',{name:'Inspector',exact:true}).click();
   await expect(inspector.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
   await expect(monitor).toBeInViewport();
@@ -446,7 +449,7 @@ test('generation opens from the Captions header and returns to the generated lis
   await generate.click();
   await confirmation.getByRole('button',{name:'Cancel'}).click();
   await expect(confirmation).toBeHidden();
-  await expect(page.getByRole('textbox',{name:'Caption text'}).first()).toHaveValue(demoCaptions[0].text);
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',demoCaptions[0].text);
   if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click();
   await generate.click();
   const request=page.waitForRequest(request=>request.url().includes('/local-transcribe?'));
@@ -455,7 +458,7 @@ test('generation opens from the Captions header and returns to the generated lis
   expect(params.get('spoken')).toBe('mixed Hindi-English');
   expect(params.get('script')).toBe('Roman Hindi');
   await expect(toggle).toHaveAttribute('aria-expanded','false');
-  await expect(page.getByRole('textbox',{name:'Caption text'})).toHaveValue('Woh bol rahi hai');
+  await expect(page.locator('.compact-caption')).toHaveAttribute('data-caption-text','Woh bol rahi hai');
   await expect(page.getByRole('status').filter({hasText:'Generated 1 caption in Roman Hindi.'})).toBeVisible();
 });
 

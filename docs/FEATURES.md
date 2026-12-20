@@ -29,11 +29,14 @@ Match source respects the plan ceiling. Selecting an explicit higher resolution 
 - [x] Show adjustable title-safe guides for standard video, Instagram Reels, Story and Feed, TikTok, and YouTube Shorts. The profiles are editing guides and platform overlays can vary by device.
 - [x] Offer searchable built-in presets and saved presets. The appearance modes include full phrase, word reveal, one word at a time, fade, rise, drop, and fade with rise. Browser preview and MP4 export use shared timing and layout logic.
 - [x] Apply letter case, underline, and a separate font to the highlighted word using bundled fonts.
-- [x] Quick on-word click popover on the video canvas (edit word, emphasize/strong, spotlight, italic, size, color, emoji add/remove, reset).
+- [x] Tap a caption word or a word on the video to open its inspector. Edit the word, emphasize, highlight, spotlight, mask, add emoji, or adjust motion and position. Split at its timestamp, move an edge word to the adjacent caption, find the word in the transcript, or show it on the word track.
 - [x] Per-line text color, highlight color, and copy/paste style (`Copy`, `Paste`, `To next`, `To all`).
 - [x] Bilingual EN/HI/Hinglish suggested and manual emoji overlays with 1-click add and 1-click remove (per-word, per-line, and global), rendered via Pillow PNG overlays in MP4 export.
 - [x] Custom `.ttf`/`.otf` font upload stored in IndexedDB with `FontFace` preview and matching `caption-fonts/` + `assScale` FFmpeg export.
 - [x] Behind-subject person masking (`Behind Subject` template, local DeepLabV3 segmentation, live `<SubjectMaskCanvas>`, and FFmpeg `alphamerge` two-layer compositing) plus local image/video B-Roll overlays (`pip` / `cutaway`) with keyword topic ideas.
+- [x] **Head Accent** keeps the full subtitle in front. Generate a subject mask to sample the silhouette at candidate word timings and place occasional large accents behind the subject. In **Text**, select a subtitle line and enter a command such as `"Maya" top left 12%`. Use the microphone where browser speech recognition is available, then confirm the transcript with **Apply command**.
+- [x] Use **Mask caption** in any caption row to mask a word or a whole line. The mask editor controls wording, template appearance, position, size, color, box and shadow. Click the masked text in preview to pause and open its caption row. The main subtitle and source media keep playing through their existing paths.
+- [x] Use the persistent caption row icons for line style, masking, curve, timing and line template. Caption settings open in the inspector. Word motion offers fade, pop, zoom, scale, slides, pulse, tilt and position. Choose a full phrase, single word, two-row stack or four-row stack under **Playback layout**. A spotlight word gets its own group in stack layouts.
 - [ ] Stock B-Roll API auto-fetching (requires a Pexels/Pixabay API key), community preset publishing, and GPU-accelerated (CUDA) PyTorch subject masking in `.venv-whisperx`.
 
 ## Create a reusable caption template

@@ -67,7 +67,9 @@ def main() -> int:
     total_frames = max(1, int(round(duration * target_fps)))
 
     weights = DeepLabV3_MobileNet_V3_Large_Weights.DEFAULT
-    preprocess = weights.transforms()
+    # FFmpeg has already resized the frames. Keep normalization without enlarging
+    # them again to the model's default 520-pixel short edge.
+    preprocess = weights.transforms(resize_size=None)
     model = deeplabv3_mobilenet_v3_large(weights=weights).eval()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
