@@ -1,5 +1,7 @@
 # Progress
 
+- Restored the Safe View guide above the preview video and made preset selection turn it on. Edge verified the toggle, guide stacking, preset selection and opacity at desktop and mobile widths.
+
 - Rebuilt the local Turbopack dev cache after an old browser tab referenced the removed ChevronUp chunk. A fresh Edge session opened the preview and word inspector without runtime errors.
 
 - Replaced expanding caption controls and the video word popup with a compact leaf-green caption list, persistent row icons and a docked inspector. Word actions include masking, emphasis, track navigation and split or move operations that retain word timing. Motion is organized by entrance, hold and exit. The preview template gallery now rounds Ribbon Trace polygon coordinates consistently across server and browser rendering.

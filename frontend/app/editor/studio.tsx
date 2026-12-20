@@ -1704,7 +1704,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             disabled={mediaBusy || busy || mediaProcessing || activeJobs.length>0}
             onClick={onFinishProject || !preview ? replaceVideo : onChooseVideo}><RefreshCw size={16}/></button>}
           <SafeViewControl profile={safeProfile} active={safeVisible} opacity={guideOpacity}
-            onToggle={()=>setSafeVisible(!safeVisible)} onSelect={setSafeProfile} onOpacity={setGuideOpacity}/>
+            onToggle={()=>setSafeVisible(visible=>!visible)} onSelect={profile=>{setSafeProfile(profile);setSafeVisible(true);}} onOpacity={setGuideOpacity}/>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
           {active && <button type="button" aria-label="Edit on video" title="Edit on video" onClick={()=>{video.current?.pause();setFrameText({id:active.id,text:active.text});}}><Pencil size={15}/></button>}
           {onRemoveVideo && <button type="button" className="preview-remove" aria-label="Remove video" title="Remove video" disabled={mediaBusy || busy || mediaProcessing} onClick={onRemoveVideo}><Trash2 size={15}/></button>}
