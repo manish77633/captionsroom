@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
-import {Activity,BookOpen,ClipboardList,CreditCard,Database,FolderOpen,LayoutDashboard,RefreshCw,Users} from 'lucide-react';
+import {Activity,BookOpen,ClipboardList,CreditCard,Database,FolderOpen,LayoutDashboard,LayoutTemplate,RefreshCw,Users} from 'lucide-react';
 import {MotionConfig,motion} from 'motion/react';
 import {useRouter,useSearchParams} from 'next/navigation';
 import {Suspense,useState} from 'react';
@@ -11,11 +11,12 @@ import {StudioShell} from '../studio-ui/shell';
 import type {StudioAccount} from '../studio-ui/account-studio';
 import {Audit,Billing,Jobs,Overview,Storage,UsersView, type Report} from './operations';
 import {VideoCatalog} from './videos';
+import {TemplateOrderEditor} from './template-order';
 import './admin.css';
 
 const sections=[
   ['Overview',LayoutDashboard],['Users',Users],['Jobs',Activity],['Billing',CreditCard],
-  ['Storage',Database],['Onboarding videos',BookOpen],['Audit log',ClipboardList],
+  ['Storage',Database],['Onboarding videos',BookOpen],['Templates',LayoutTemplate],['Audit log',ClipboardList],
 ] as const;
 type Section=(typeof sections)[number][0];
 
@@ -75,6 +76,7 @@ function AdminConsole() {
         {section==='Jobs'&&<Jobs/>}
         {section==='Billing'&&<Billing/>}
         {section==='Onboarding videos'&&<VideoCatalog/>}
+        {section==='Templates'&&<TemplateOrderEditor/>}
         {section==='Audit log'&&<Audit/>}
       </motion.div>
     </div>

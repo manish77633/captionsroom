@@ -375,3 +375,17 @@
 .desk .desk-rail nav button:hover { background:#ffffff09; }
 .desk .desk-rail nav button[aria-current] { background:#20342d; color:var(--desk-accent); }
 @media (max-width:720px) { .desk .desk-rail nav button { width:auto; } }
+
+.desk-verification {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .8rem;
+  margin: 1rem clamp(1rem, 3vw, 2rem);
+  padding: 1rem;
+}
+.desk-settings .desk-verification {margin-inline: 0;}
+.desk-verification > svg {color: var(--desk-accent); margin-top: .15rem;}
+.desk-verification > div {flex: 1 1 16rem; min-width: 0;}
+.desk-verification h2 {margin: 0; font-size: 1rem;}
+.desk-verification p {margin: .25rem 0 0; overflow-wrap: anywhere;}

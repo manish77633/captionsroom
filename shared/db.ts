@@ -11,9 +11,12 @@ export const User = model('User', new Schema({
   googleSubject:{type:String,unique:true,sparse:true}, picture:String,
   profile:{phone:String,language:String,gender:String,address1:String,address2:String,city:String,state:String,postalCode:String,country:String},
   role:{type:String,default:'user'}, disabled:{type:Boolean,default:false}, lastSeen:Date,
+  adminWebPlan:{type:String,enum:['web-creator','web-studio']}, deletionStartedAt:Date,
   storageLimit:{type:Number,default:5*1024**3}, jobLimit:{type:Number,default:2},
   quotaLeaseUntil:Date, quotaLeaseToken:String,
   sessionVersion:{type:Number,default:0}, adminChanges:[adminChange], generationCredits:[new Schema({key:String,month:Date,minutes:Number},{_id:false})],
+  emailVerifiedAt:Date, emailVerificationHash:{type:String,select:false},
+  emailVerificationExpires:Date, emailVerificationSentAt:Date, emailVerificationDeliveredAt:Date,
   resetHash:{type:String,select:false}, resetExpiry:Date,
   templates:{type:[Schema.Types.Mixed],default:[]},
 },{timestamps:true}));
@@ -54,7 +57,7 @@ const job = new Schema({
   active:{type:Boolean,default:true}, snapshot:Schema.Types.Mixed, error:String, result:String, bytes:Number,
   localExportName:String,
   usage:Schema.Types.Mixed, apiCalls:Number, apiTokens:Number, generationSeconds:Number,
-  retryOf:id, adminChange,
+  retryOf:id, exportPurchase:{type:id,sparse:true,unique:true}, adminChange,
   reconciliations:{type:Number,default:0}, maintenanceCheckedAt:Date,
   exportedTemplates:{type:[String],default:undefined},
 },{timestamps:true});
@@ -66,6 +69,18 @@ job.index({active:1,maintenanceCheckedAt:1,updatedAt:1});
 job.index({exportedTemplates:1,owner:1},{partialFilterExpression:{exportedTemplates:{$exists:true}}});
 export const Processing = model('Processing',job);
 
+
+const exportPurchase=new Schema({
+  owner:{type:id,required:true,index:true},mode:{type:String,enum:['test','live'],required:true},
+  orderId:{type:String,required:true,unique:true},open:{type:Boolean,default:true},paidAt:Date,
+},{timestamps:true});
+exportPurchase.index({owner:1,mode:1},{unique:true,partialFilterExpression:{open:true}});
+export const ExportPurchase=model('ExportPurchase',exportPurchase);
+
+export const TemplateOrderConfig = model('TemplateOrderConfig', new Schema({
+  _id:String, revision:{type:Number,required:true}, presets:[String], motion:[String],
+  adminChanges:[adminChange],
+}));
 
 export const OnboardingCatalog = model('OnboardingCatalog', new Schema({
   _id:String, revision:{type:Number,required:true}, videos:{type:[Schema.Types.Mixed],required:true},

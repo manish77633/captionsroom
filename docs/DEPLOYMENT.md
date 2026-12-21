@@ -83,4 +83,6 @@ Register the public HTTPS backend URL ending in /api/billing/razorpay/webhook in
 
 Plugin checkout is limited to Test keys while installers and licensing are coming soon. The web catalog uses a 12-cycle monthly subscription. Active web entitlements raise the calendar-month transcription allowance to 120 or 300 minutes, subject to the configured base allowance. Refunds and disputes require merchant reconciliation. Confirm the amounts and tax treatment with the business before enabling live purchases. Razorpay hosts payment collection and any available receipt, and the studio stores payment references and amounts.
 
+Free MP4 export uses a ₹9 one-time Razorpay Order. Configure automatic capture so the API can confirm the order as paid before accepting a render. Use Test keys locally and Live keys in production. Creator and Studio retain their included MP4 exports. Standard Checkout opens with Captionroom branding. The merchant identity on the hosted fallback page is managed in Razorpay.
+
 [Razorpay subscription setup](https://razorpay.com/docs/api/payments/subscriptions/create-subscription) · [Subscription webhook events](https://razorpay.com/docs/webhooks/subscriptions)

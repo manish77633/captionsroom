@@ -1,13 +1,14 @@
 'use client';
 
-import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {Fragment,useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import type {Caption,Style} from '../../../shared/editor';
 import {captionRenderBlocks} from '../../../shared/subtitles';
-import {templateCatalog,type CaptionTemplateId} from '../../../shared/templates';
+import {getTemplate,type CaptionTemplateId,type CaptionTemplate} from '../../../shared/templates';
+import {Pencil,RotateCcw,Trash2} from 'lucide-react';
 import {CaptionOverlay} from './caption-tools';
 import './template-gallery.css';
 
-type Props={style:Style;active?:CaptionTemplateId|null;onSelect:(id:CaptionTemplateId|null)=>void};
+type Props={style:Style;order:readonly CaptionTemplateId[];active?:CaptionTemplateId|null;onSelect:(id:CaptionTemplateId|null)=>void;onEdit:()=>void;onReset:(id:CaptionTemplateId)=>void};
 const poster='/videos/template-portrait.webp';
 const sampleCue:Caption={
   id:'template-card',start:0,end:3,text:'Make every word count',
@@ -22,11 +23,25 @@ const secondCue:Caption={
     {text:'a',start:1.92,end:2.08},{text:'time',start:2.08,end:2.34}],
 };
 
-export function TemplateGallery({style,active,onSelect}:Props){
+export function TemplateSettingsHeader({name,onEdit,onReset,onRemove}:{
+  name:string;onEdit:()=>void;onReset:()=>void;onRemove?:()=>void;
+}){
+  return <header className="template-settings-header">
+    <h3>{name} settings</h3>
+    <div className="template-settings-actions">
+      <button type="button" title="Edit template settings" aria-label="Edit template settings" onClick={onEdit}><Pencil size={15}/></button>
+      <button type="button" title="Reset template settings" aria-label="Reset template settings" onClick={onReset}><RotateCcw size={15}/></button>
+      {onRemove && <button type="button" title="Remove style" aria-label="Remove style" onClick={onRemove}><Trash2 size={15}/></button>}
+    </div>
+  </header>;
+}
+
+export function TemplateGallery({style,order,active,onSelect,onEdit,onReset}:Props){
+  const catalog=order.map(getTemplate).filter((template):template is CaptionTemplate=>Boolean(template));
   const cards=useRef<HTMLDivElement>(null);
   function navigate(event:KeyboardEvent<HTMLDivElement>){
     const movement={ArrowLeft:-1,ArrowRight:1,ArrowUp:-2,ArrowDown:2}[event.key];
-    const buttons=Array.from(cards.current?.querySelectorAll('button')??[]);
+    const buttons=Array.from(cards.current?.querySelectorAll<HTMLButtonElement>('button.template-card')??[]);
     const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
     if(index<0) return;
     const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:
@@ -37,9 +52,18 @@ export function TemplateGallery({style,active,onSelect}:Props){
   return <section className="live-template-gallery" aria-label="Motion templates">
     <div className="row spaced"><h3>Motion templates</h3><button type="button" aria-pressed={!active} onClick={()=>onSelect(null)}>Original grouping</button></div>
     <div ref={cards} className="live-template-grid" onKeyDown={navigate}>
-      {templateCatalog.map(spec=><TemplateCard key={spec.id} name={spec.name} selected={active===spec.id}
-        style={{...style,templateId:spec.id,motionOverrides:active===spec.id?style.motionOverrides:[]}}
-        onSelect={()=>onSelect(spec.id)}/>)}
+      {catalog.map((spec,index)=>{
+        const rowEnd=index%2===1 || index===catalog.length-1;
+        const selected=rowEnd && (spec.id===active?spec:index%2===1 && catalog[index-1].id===active?catalog[index-1]:undefined);
+        return <Fragment key={spec.id}>
+          <TemplateCard name={spec.name} selected={active===spec.id}
+            style={{...style,templateId:spec.id,motionOverrides:active===spec.id?style.motionOverrides:[]}}
+            onSelect={()=>onSelect(spec.id)}/>
+          {selected && <section className="preset-adjustments template-card-settings" aria-label={selected.name+' settings'}>
+            <TemplateSettingsHeader name={selected.name} onEdit={onEdit} onReset={()=>onReset(selected.id)}/>
+          </section>}
+        </Fragment>;
+      })}
     </div>
   </section>;
 }

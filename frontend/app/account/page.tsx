@@ -2,12 +2,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { AccountStudio } from '../studio-ui/account-studio';
+import { AccountStudio } from '../studio-ui/account-studio';
+import { EmailVerification } from '../studio-ui/email-verification';
 import { api,message } from '../api';
 import type { Style } from '../../../shared/editor';
 
 type Account={
-  name:string;email:string;googleAccount?:boolean;bytes:number;storageLimit:number;jobs:number;
+  name:string;email:string;verificationRequired?:boolean;verificationEmailSentAt?:string;role?:string;googleAccount?:boolean;bytes:number;storageLimit:number;jobs:number;
   sourceBytes:number;previewBytes:number;exportBytes:number;pendingBytes:number;
   activeJobs:number;jobLimit:number;
   templates:{name:string;style:Style}[];
@@ -32,6 +33,8 @@ function AccountSettings(){
   const account=details.data;
   return <section className="desk-container desk-settings">
     <h1>Account settings</h1>
+    {account?.verificationRequired && <EmailVerification account={account}/>}
+    {account?.role==='admin' && <p className="quiet">Administrator accounts can use Captionroom without email verification.</p>}
     {details.isPending && <p>Loading account…</p>}{details.error && <p className="error" role="alert">{message(details.error)} <Link href="/login">Log in</Link></p>}
     {error && <p className="error" role="alert">{error}</p>}{status && <p role="status">{status}</p>}
     {account && <div className="cards">

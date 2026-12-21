@@ -1,5 +1,5 @@
 'use client';
-import { startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { Fragment, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
@@ -7,6 +7,7 @@ import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AudioLines, Captions, Check, CircleAlert, Clapperboard, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
+import {openRazorpay} from '../razorpay-checkout';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
@@ -33,7 +34,7 @@ import { planSubjectAccents } from './subject-accents';
 import { AccentCommand } from './accent-command';
 import { WordPopover } from './word-popover';
 import { WordMotionInspector } from './word-motion-inspector';
-import { Clock3, LayoutGrid, RotateCw } from 'lucide-react';
+import { Clock3, LayoutGrid, Spline } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
 import { TextInspector } from './text-inspector';
@@ -42,7 +43,8 @@ import { LiquidGlassControls } from './liquid-glass-controls';
 import { TransitionInspector } from './transition-inspector';
 import './inspector.css';
 import './studio-viewport.css';
-import {TemplateCard,TemplateGallery} from './template-gallery';
+import {defaultTemplateOrder,templateOrderQueryKey,type TemplateOrder} from '../../../shared/template-order';
+import {TemplateCard,TemplateGallery,TemplateSettingsHeader} from './template-gallery';
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from './preview-controls';
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
 import { VideoInspector, videoClipStyle } from './video-inspector';
@@ -53,7 +55,7 @@ import {readVideoMetadata} from '../preview/video-metadata';
 type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
-export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number};
+export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;purchaseId?:string};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
@@ -239,10 +241,11 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
+export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
+  exportProjectId?:string;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
   onCleanAudio?:PreviewAudioCleaner;
@@ -260,13 +263,14 @@ export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequest
   const project:Project=media ? {...media,revision:0,uploaded:true,editor:initialEditor ?? {style:defaultStyle,captions:[]}} :
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
-    preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
+    preview={media ?? demoMedia} exportProjectId={exportProjectId} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
     loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef}/>;
 }
 
-function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
+function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef}:{
+  exportProjectId?:string;
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
@@ -302,13 +306,17 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [safeVisible,setSafeVisible]=useState(false);
   const [captionSetupOpen,setCaptionSetupOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
-  const [monitorMuted,setMonitorMuted]=useState(true);
+  const [monitorMuted,setMonitorMuted]=useState(false);
   const [repeatPlayback,setRepeatPlayback]=useState(true);
-  const [monitorVolume,setMonitorVolume]=useState(100);
+  const [monitorVolume,setMonitorVolume]=useState(30);
   const [guideOpacity,setGuideOpacity]=useState(80);
   const [timelineMode,setTimelineMode]=useState<'line'|'word'>('line');
   const [timelineExpanded,setTimelineExpanded]=useState(false);
   const [trackHeight,setTrackHeight]=useState(42);
+  const editorGrid=useRef<HTMLDivElement>(null);
+  const mobilePanePicker=useRef<HTMLDivElement>(null);
+  const [mobilePaneSpace,setMobilePaneSpace]=useState(0);
+  const [mobilePreviewShares,setMobilePreviewShares]=useState({normal:.435,expanded:.32});
   const [compactPane,setCompactPane]=useState<'captions'|'timeline'|'inspector'>('timeline');
   const [importingAudio,setImportingAudio]=useState(false);
   const audioInput=useRef<HTMLInputElement>(null);
@@ -335,6 +343,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const maskUrlRef=useRef<string|undefined>(undefined);
   const maskController=useRef<AbortController|undefined>(undefined);
   const [emojiNotice,setEmojiNotice]=useState('');
+  const curveDrag=useRef<{changed:boolean}|null>(null);
   const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number}}|undefined>(undefined);
   const [alignmentGuides,setAlignmentGuides]=useState<{x?:number;y?:number}>({});
   const [playbackRate,setPlaybackRate]=useState(1);
@@ -393,6 +402,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const [requestedQuality,setQuality]=useState<ExportOptions['quality']>();
   const [requestedResolution,setResolution]=useState<ExportOptions['resolution']>('original');
   const [requestedFps,setFps]=useState<ExportOptions['fps']>('source');
+  const [pendingPurchase,setPendingPurchase]=useState<string>();
+  const exportPrice=project.mediaLimits?.mp4PricePaise;
   const [exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
   const quality=requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:qualities[qualities.length-1];
   const resolution=resolutions.includes(requestedResolution)?requestedResolution:'original';
@@ -461,7 +472,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
   const styleSample=scopedCaption ?? {id:'inspector-sample',start:0,end:1,text:''};
   const inspectorStyle=style.templateId?captionPresentation(editor.style,styleSample,videoWidth,videoHeight).style:style;
   const personalPresets=preview?localPresets:account.data?.templates ?? [];
-  const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:Object.entries(templates).map(([name,style])=>({name,style})))
+  const templateOrder=useQuery({queryKey:templateOrderQueryKey,queryFn:()=>api<TemplateOrder>('/template-order'),
+    enabled:panel==='templates',retry:false});
+  const galleryOrder=templateOrder.data??defaultTemplateOrder;
+  const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.map(name=>({name,style:templates[name]})))
     .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateSearch.trim().toLowerCase()));
   const selectedPreset=visiblePresets.find(preset=>templateSource==='built-in'
     ? (scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate)===preset.name
@@ -728,18 +742,30 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     else {await api('/account/templates','PUT',next);await account.refetch();}
     setTemplateSearch('');setTemplateSource('saved');
   }
-  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'}){
+  function restoreTemplateStyle(defaults:Style,builtInTemplate?:BuiltInTemplate){
+    const snapshot=store.getState().editor;
+    const captionId=scopedCaption?.id;
+    edit(captionId
+      ? {...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?{...c,style:defaults,builtInTemplate:builtInTemplate??null}:c)}
+      : {...snapshot,style:defaults,builtInTemplate});
+  }
+  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'},reset=false){
     const source=target?.source??templateSource;
     const baseStyle=target?captionPresentation(editor.style,target.caption,videoWidth,videoHeight).style:style;
     setActivePreset({name,source,cue:target?.caption.id??scopedCaption?.id});
     const keepPlacement=presetStyle.appearance!=='editorialRise' && presetStyle.appearance!=='liquidGlass';
-    writeStyle({templateId:null,risingWords:null,glass:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
+    const nextStyle:Style={templateId:null,risingWords:null,glass:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
       emphasisWeight:null,letterSpacing:0,lineSpacing:1.08,fontWeight:null,transitionIn:'none',transitionOut:'none',
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
-      transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,...presetStyle,
-      ...(keepPlacement?{size:baseStyle.size,x:baseStyle.x,y:baseStyle.y,alignment:baseStyle.alignment}:{})},true,target?.caption.id,
-      {name:source==='built-in'?name as BuiltInTemplate:null,overrides:keepPlacement?'keep-placement':'reset'},target?'selected':styleScope);
+      transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,...presetStyle};
+    const builtInTemplate=source==='built-in'?name as BuiltInTemplate:undefined;
+    if(reset){
+      restoreTemplateStyle({displayLayout:'template',arc:0,motionOverrides:[],...nextStyle},builtInTemplate);
+      return;
+    }
+    writeStyle({...nextStyle,...(keepPlacement?{size:baseStyle.size,x:baseStyle.x,y:baseStyle.y,alignment:baseStyle.alignment}:{})},
+      true,target?.caption.id,{name:builtInTemplate??null,overrides:keepPlacement?'keep-placement':'reset'},target?'selected':styleScope);
   }
   async function importPreset(file:File){
     if(file.size>64*1024) throw new Error('Choose a Captionroom preset JSON under 64 KiB.');
@@ -1166,6 +1192,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     setSelected(cue.id);
     setSelectedWord(undefined);
     setCaptionTool(tool);
+    if(tool==='curve'){
+      setShowCaptions(true);
+      if(active?.id!==cue.id) jump(cue.start+Math.min(.04,(cue.end-cue.start)/2));
+    }
     setPanel('caption-tools');
     setCompactPane('inspector');
   }
@@ -1409,13 +1439,36 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     anchor.href=url;anchor.download='captionroom-subtitles.'+format;anchor.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  function renderPreview(){
+  async function startExport(){
+    let purchaseId:string|undefined;
+    if(exportPrice){
+      const checkoutPath='/projects/'+(exportProjectId??project.id)+'/export-checkout';
+      type Checkout={required:boolean;paid?:boolean;id?:string;orderId?:string;key?:string};
+      let checkout=await api<Checkout>(checkoutPath,'POST',{purchaseId:pendingPurchase});
+      if(checkout.required && !checkout.paid){
+        if(!checkout.key || !checkout.orderId || !checkout.id) throw new Error('Razorpay checkout is unavailable.');
+        setPendingPurchase(checkout.id);
+        const finished=await openRazorpay({key:checkout.key,order_id:checkout.orderId,amount:exportPrice,currency:'INR',
+          description:'One captioned MP4 export'});
+        if(!finished) return;
+        checkout=await api<Checkout>(checkoutPath,'POST',{purchaseId:checkout.id});
+        if(checkout.required && !checkout.paid) throw new Error('Waiting for Razorpay confirmation. Check payment again before starting a new payment.');
+      }
+      if(checkout.paid) purchaseId=checkout.id;
+      setPendingPurchase(undefined);
+    }
+    if(preview){await renderPreview(purchaseId);return;}
+    await persist();
+    const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current,purchaseId});
+    setExportJobId(job.id);
+  }
+  function renderPreview(purchaseId?:string){
     if(!preview || !previewExporter || exportController.current) return;
     const controller=new AbortController();
     exportController.current=controller;
     setLocalExported(false);setLocalExportProgress({stage:'preparing'});
     video.current?.pause();
-    void action(async()=>{
+    return action(async()=>{
       try {
         await persist();
         const raw=store.getState().editor;
@@ -1440,7 +1493,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           ...(brollFiles.size?{brollFiles}:{}),
         };
         await previewExporter(exportEditor,preview,
-          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined},
+          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,purchaseId},
           setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
         setLocalExported(true);
       } catch(error) {
@@ -1466,6 +1519,23 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     return ()=>observer.disconnect();
   },[]);
   useEffect(()=>{
+    const grid=editorGrid.current, picker=mobilePanePicker.current;
+    const handle=grid?.querySelector<HTMLElement>('.mobile-pane-divider');
+    if(!grid || !picker || !handle) return;
+    const measure=()=>{
+      if(!handle.offsetHeight) return;
+      const css=getComputedStyle(grid);
+      const padding=parseFloat(css.paddingTop)+parseFloat(css.paddingBottom);
+      setMobilePaneSpace(Math.max(0,Math.floor(grid.clientHeight-padding-picker.offsetHeight-handle.offsetHeight-3*parseFloat(css.rowGap))));
+    };
+    const observer=new ResizeObserver(measure);
+    observer.observe(grid);
+    observer.observe(picker);
+    observer.observe(handle);
+    measure();
+    return ()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{
     if(captionSetupOpen) captionPane.current?.querySelector('.pane-body')?.scrollTo({top:0});
   },[captionSetupOpen]);
   useEffect(()=>{
@@ -1480,21 +1550,28 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     return ()=>document.removeEventListener('keydown',close);
   },[theater]);
 
+  const mobileLayout=timelineExpanded && compactPane==='timeline'?'expanded':'normal';
+  const minMobilePreview=Math.min(144,Math.round(mobilePaneSpace*.38));
+  const maxMobilePreview=mobilePaneSpace-Math.min(156,Math.round(mobilePaneSpace*.42));
+  const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
+
   return <main className="studio">
-    <header className="nav appnav"><div className="row"><Brand/><Link href={preview?'/':'/studio'} className="quiet">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
-      <div className="row"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
-        {(!preview || onSave) && <button type="button" disabled={busy || mediaBusy || !duration}
-          onClick={()=>preview && onFinishProject ? finishProject(true) : void action(persist,false)}><Save size={16}/> {preview?'Save draft':'Save'}</button>}
+    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
+      <div className="row editor-nav-actions"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
+        {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}
+          title={preview?'Save draft':'Save'} disabled={busy || mediaBusy || !duration}
+          onClick={()=>preview && onFinishProject ? finishProject(true) : void action(persist,false)}><Save size={16}/><span>{preview?'Save draft':'Save'}</span></button>}
         <button aria-label="Undo" onClick={()=>restoreHistory('undo')} disabled={!past.length || mediaProcessing}><Undo2 size={17}/></button>
         <button aria-label="Redo" onClick={()=>restoreHistory('redo')} disabled={!future.length || mediaProcessing}><Redo2 size={17}/></button>
-        {account.data && <AccountMenu account={account.data} onLogout={()=>void logout()} signingOut={signingOut}/>}
+        {account.data && <AccountMenu account={account.data} showProjects onLogout={()=>void logout()} signingOut={signingOut}/>}
 
       </div>
     </header>
     {mediaProblem && <p className="error studio-alert" role="alert">{mediaProblem}</p>}
     {!exportOpen && problem && <p role="alert" className="error studio-alert">{problem}<button aria-label="Dismiss error" onClick={()=>setProblem('')}><X size={16}/></button></p>}
-    <div className="editgrid" data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':effectiveCaptionsWidth+'px',
+    <div className="editgrid" ref={editorGrid} data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':effectiveCaptionsWidth+'px',
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
+      '--mobile-preview-height':mobilePaneSpace?mobilePreviewHeight+'px':undefined,
       '--expanded-height':expandedHeight===undefined?undefined:expandedHeight+'px',
       '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:expandedCaptionsWidth+'px'} as CSSProperties}>
       <div className="editing-rail">
@@ -1623,7 +1700,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               <div className="caption-row-actions" role="group" aria-label="Caption actions">
                 <button type="button" aria-label="Edit line or word style" title="Edit caption and style" data-active={hasLineOverride} aria-expanded={panel==='caption-tools' && captionTool==='line' && picked?.id===c.id} onClick={()=>openCaptionTool(c,'line')}><Pencil size={15}/></button>
                 {onGenerateMask && <button type="button" aria-label="Mask caption" title="Mask a word or this line" data-active={Boolean(c.subjectAccent)} aria-expanded={panel==='caption-tools' && captionTool==='mask' && picked?.id===c.id} onClick={()=>openCaptionMask(c)}><Layers size={15}/></button>}
-                <button type="button" aria-label="Curve caption" title="Curve this caption" onClick={()=>openCaptionTool(c,'curve')}><RotateCw size={15}/></button>
+                <button type="button" aria-label="Curve caption" title="Curve this caption" onClick={()=>openCaptionTool(c,'curve')}><Spline size={15} aria-hidden="true" style={{rotate:'45deg'}}/></button>
                 <button type="button" aria-label="Caption timing" title="Edit caption and word timings" onClick={()=>openCaptionTool(c,'timing')}><Clock3 size={15}/></button>
                 <button type="button" aria-label="Line template" title="Choose a template for this line" onClick={()=>{setSelected(c.id);setSelectedWord(undefined);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}><LayoutGrid size={15}/></button>
               </div>
@@ -1707,6 +1784,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             onToggle={()=>setSafeVisible(visible=>!visible)} onSelect={profile=>{setSafeProfile(profile);setSafeVisible(true);}} onOpacity={setGuideOpacity}/>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
           {active && <button type="button" aria-label="Edit on video" title="Edit on video" onClick={()=>{video.current?.pause();setFrameText({id:active.id,text:active.text});}}><Pencil size={15}/></button>}
+          <button type="button" className="accent preview-export" aria-label="Export" title="Export"
+            disabled={!duration} aria-expanded={exportOpen} onClick={()=>{
+              setCompactPane('inspector');setLocalExported(false);setExportOpen(true);
+            }}><Download size={16}/><span>Export</span></button>
           {onRemoveVideo && <button type="button" className="preview-remove" aria-label="Remove video" title="Remove video" disabled={mediaBusy || busy || mediaProcessing} onClick={onRemoveVideo}><Trash2 size={15}/></button>}
         </div>}
         <div className="monitor-body">
@@ -1724,6 +1805,12 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 player.currentTime=Math.min(restorePlayhead.current,player.duration);
                 restorePlayhead.current=undefined;
               }
+              if(repeatPlayback && player.paused) void player.play().catch(error=>{
+                if(error?.name!=='NotAllowedError' || player!==video.current || player.muted) return;
+                player.muted=true;
+                setMonitorMuted(true);
+                void player.play().catch(()=>{});
+              });
             }}
             muted={monitorMuted || omitAudio || clip.muted}
             onSeeked={e=>setTime(e.currentTarget.currentTime)}/>
@@ -1736,7 +1823,8 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             const current=editor.captions.find(c=>c.start<=captionTime && captionTime<c.end)
               ?? editor.captions.find(c=>c.id===block?.id);
             const brollCue=editor.captions.find(c=>c.broll && brollUrls[c.broll.id] && captionTime>=c.broll.start && captionTime<c.broll.end);
-            const stageCaption=frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current;
+            const curvePreview=!playing && panel==='caption-tools' && captionTool==='curve'?picked:undefined;
+            const stageCaption=curvePreview ?? (frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current);
             const stageStyle=stageCaption && resolveCaptionStyle(editor.style,stageCaption);
             const behindSubject=stageStyle?.layer==='behind' && !stageCaption?.subjectAccent?.manual && Boolean(maskState.url);
             const accent=stageCaption && maskState.url?subjectAccentCue(editor.style,stageCaption):undefined;
@@ -1744,9 +1832,9 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             const grouped=(!stageStyle?.displayLayout || stageStyle.displayLayout==='template') && Boolean(stageStyle?.risingWords || stageStyle?.glass);
             return <>
               {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
-              {stageCaption && (block || !grouped || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
+              {stageCaption && (block || !grouped || curvePreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
               width={stageSize.width} height={stageSize.height} liveMotion={playing}
-              editing={frameSelected && selected===stageCaption.id && video.current?.paused===true}
+              editing={Boolean(curvePreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
               className={[behindSubject?'caption-layer-behind':'caption-layer-front',frameSelected && selected===stageCaption.id?'caption-frame-selected':''].filter(Boolean).join(' ')}
               onWordClick={()=>{}}
               onRemoveEmoji={removeEmojiAt}
@@ -1833,7 +1921,10 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           </div>
         </div>}
       </section>
-      <div className="studio-pane-picker" role="group" aria-label="Workspace panel">
+      <PaneDivider label="Resize mobile preview" axis="y" className="mobile-pane-divider"
+        value={mobilePreviewHeight} min={minMobilePreview} max={maxMobilePreview}
+        onResize={height=>{if(mobilePaneSpace) setMobilePreviewShares(previous=>({...previous,[mobileLayout]:height/mobilePaneSpace}));}}/>
+      <div className="studio-pane-picker" ref={mobilePanePicker} role="group" aria-label="Workspace panel">
         {([['captions','Captions',Captions],['timeline','Timeline',Clapperboard],['inspector','Inspector',Type]] as const).map(([id,label,Icon])=>
           <button key={id} type="button" aria-pressed={compactPane===id} onClick={()=>setCompactPane(id)}><Icon aria-hidden="true" size={14}/>{label}</button>)}
       </div>
@@ -1851,7 +1942,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           </div>}
         </div>
         <div className="stack pane-body inspector-body">
-          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope" data-panel={panel}>
+          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope">
             <label>Apply styles to<select value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
@@ -1884,7 +1975,19 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             <header className="caption-inspector-heading"><div><small>Caption {index+1} · {time(c.start)}</small><h3>{{line:'Text and style',curve:'Curve',timing:'Timing',mask:'Mask'}[captionTool]}</h3></div>
               <button type="button" title="Close caption settings" aria-label="Close caption settings" onClick={()=>setPanel('style')}><X size={15}/></button></header>
             {captionTool==='line' && <label>Caption text<textarea rows={3} maxLength={500} value={c.text} onChange={event=>updateCaption(c.id,{text:event.target.value})}/></label>}
-            {captionTool==='curve' && <label>Line arc (°)<TimingField label="Line arc (°)" value={resolveCaptionStyle(editor.style,c).arc??0} min={-45} max={45} onChange={arc=>writeStyle({arc},true,c.id,undefined,'selected')}/></label>}
+            {captionTool==='curve' && <div className="caption-curve-control">
+              <label>Line arc (°)<TimingField label="Line arc (°)" value={resolveCaptionStyle(editor.style,c).arc??0} min={-45} max={45}
+                onChange={arc=>writeStyle({arc},true,c.id,undefined,'selected')}/></label>
+              <input type="range" aria-label="Line arc slider" min={-45} max={45} step={1} value={resolveCaptionStyle(editor.style,c).arc??0}
+                onPointerDown={()=>{curveDrag.current={changed:false};}}
+                onPointerUp={()=>{curveDrag.current=null;}} onPointerCancel={()=>{curveDrag.current=null;}}
+                onBlur={()=>{curveDrag.current=null;}}
+                onChange={event=>{
+                  const drag=curveDrag.current;
+                  writeStyle({arc:Number(event.currentTarget.value)},!drag?.changed,c.id,undefined,'selected');
+                  if(drag) drag.changed=true;
+                }}/>
+            </div>}
             {captionTool==='mask' && <CaptionMaskEditor key={c.id} caption={c} hasMask={Boolean(maskState.url)} busy={maskState.busy}
               onGenerate={onGenerateMask?()=>void generateSubjectMask():undefined}
               onChange={accent=>{
@@ -1986,7 +2089,7 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             {preview && previewExporter && <button disabled={busy} onClick={()=>changeAudio({omitAudio:!omitAudio})}>{omitAudio?'Restore audio':'Remove audio'}</button>}
           </div>}
           {panel==='templates' && <>
-            <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>
+            {!selectedPreset && <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>}
             <div className="text-segment" role="group" aria-label="Template library">
               <button aria-pressed={templateSource==='built-in'} onClick={()=>setTemplateSource('built-in')}>Built-in</button>
               <button aria-pressed={templateSource==='saved'} onClick={()=>setTemplateSource('saved')}>My presets</button>
@@ -2005,35 +2108,45 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
                 if(file) void action(()=>importPreset(file),false);
               }}/>
             </div>
-            {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
-            {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
-            {selectedPreset && <div className="preset-adjustments">
-                  {!style.risingWords && !style.glass && <>
-                  <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
-                    onChange={event=>writeStyle({color:event.target.value,...(selectedPreset.style.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
-                  {selectedPreset.style.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:selectedPreset.style.color,highlightColor:selectedPreset.style.highlightColor})}>Reset primary color</button>}
-                  {selectedPreset.style.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.highlightColor??style.color}
-                    onChange={event=>writeStyle({highlightColor:event.target.value})}/></label>}
-                  {selectedPreset.style.appearance==='softReveal' && selectedPreset.style.decoration!=='inkLoop' && <>
-                    <div className="row" role="group" aria-label="Preset emphasis mode">
-                      <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
-                      <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
-                    </div>
-                    <label className="row spaced">Glow<input type="checkbox" role="switch" checked={Boolean(style.glow)}
-                      onChange={event=>writeStyle({glow:event.target.checked?(selectedPreset.style.glow??2):0})}/></label>
-                    {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??selectedPreset.style.glowColor??style.color}
-                      onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
-                  </>}
-                  </>}
-                  <button onClick={()=>{clearStyle();setActivePreset(undefined);}}>Remove style</button>
-                </div>}
             {visiblePresets.length ? <div className="live-template-grid" aria-label="Caption presets">
-              {visiblePresets.map(preset=><TemplateCard key={preset.name} name={preset.name}
-                selected={preset===selectedPreset} style={preset===selectedPreset?style:preset.style}
-                onSelect={()=>applyPreset(preset.name,preset.style)}/>)}
+              {visiblePresets.map((preset,index)=>{
+                const selected=preset===selectedPreset;
+                const rowEnd=index%2===1 || index===visiblePresets.length-1;
+                const showSettings=rowEnd && selectedPreset && (selected || visiblePresets[index-1]===selectedPreset && index%2===1);
+                return <Fragment key={preset.name}>
+                  <TemplateCard name={preset.name} selected={selected} style={selected?style:preset.style}
+                    onSelect={()=>applyPreset(preset.name,preset.style)}/>
+                  {showSettings && <section className="preset-adjustments template-card-settings" aria-label={selectedPreset.name+' settings'}>
+                    <TemplateSettingsHeader name={selectedPreset.name} onEdit={()=>setPanel('style')}
+                      onReset={()=>applyPreset(selectedPreset.name,selectedPreset.style,undefined,true)}
+                      onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
+                    {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
+                    {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
+                    {!style.risingWords && !style.glass && <>
+                      <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
+                      onChange={event=>writeStyle({color:event.target.value,...(selectedPreset.style.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
+                    {selectedPreset.style.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:selectedPreset.style.color,highlightColor:selectedPreset.style.highlightColor})}>Reset primary color</button>}
+                    {selectedPreset.style.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.highlightColor??style.color}
+                      onChange={event=>writeStyle({highlightColor:event.target.value})}/></label>}
+                    {selectedPreset.style.appearance==='softReveal' && selectedPreset.style.decoration!=='inkLoop' && <>
+                      <div className="row" role="group" aria-label="Preset emphasis mode">
+                        <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
+                        <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
+                      </div>
+                      <label className="row spaced">Glow<input type="checkbox" role="switch" checked={Boolean(style.glow)}
+                        onChange={event=>writeStyle({glow:event.target.checked?(selectedPreset.style.glow??2):0})}/></label>
+                      {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??selectedPreset.style.glowColor??style.color}
+                        onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
+                    </>}
+                    </>}
+                  </section>}
+                </Fragment>;
+              })}
             </div> : <p className="hint" role="status">{templateSearch?'No matching templates.':'No saved presets yet.'}</p>}
             {templateSource==='built-in'&&<TemplateGallery style={style}
-              active={style.templateId} onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null,overrides:templateId?'reset':'clear-motion'})}/>}
+              order={galleryOrder.motion} active={style.templateId} onEdit={()=>setPanel('style')}
+              onReset={templateId=>restoreTemplateStyle({...defaultStyle,templateId,displayLayout:'template',arc:0,motionOverrides:[]})}
+              onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null,overrides:templateId?'reset':'clear-motion'})}/>}
           </>}
           {panel==='jobs' && <>
             {!currentJobs.length && <p className="hint">Uploads, transcripts and exports appear here.</p>}
@@ -2046,9 +2159,6 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             </article>)}
           </>}
         </div>
-        <footer className="inspector-footer"><button type="button" className="accent" disabled={!duration} onClick={()=>{
-          setCompactPane('inspector');setLocalExported(false);setExportOpen(true);
-        }}><Download size={17}/> Export</button></footer>
         </> : <section className="export-side-panel" aria-labelledby="export-heading">
           <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(localExportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
           <div className="pane-body export-side-body">
@@ -2078,14 +2188,16 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
               <input type="checkbox" checked={exportAtPreviewSpeed} onChange={e=>setExportAtPreviewSpeed(e.target.checked)} disabled={busy}/>
               Export MP4 at {playbackRate}× playback speed
             </label>}
+            {exportPrice && <div className="export-fee">
+              <strong>₹{exportPrice/100} for one MP4 export</strong>
+              <p className="hint">Creator and Studio include MP4 exports. <Link href="/subscription?tab=web">Compare plans</Link></p>
+            </div>}
             <button className="accent" disabled={busy || mediaProcessing || Boolean(clipError) || activeJobs.some(j=>j.kind==='render')} onClick={()=>{
-              if(preview){renderPreview();return;}
-              void action(async()=>{
-                await persist();
-                const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current});
-                setExportJobId(job.id);
-              });
-            }}>{localExportProgress?'Export in progress…':preview?'Download captioned MP4':'Render MP4'}</button>
+              if(preview && !exportPrice){renderPreview();return;}
+              void action(startExport,!preview);
+            }}>{localExportProgress?'Export in progress…':exportPrice
+              ?pendingPurchase?'Check payment / resume checkout':'Pay ₹'+exportPrice/100+' and export MP4'
+              :preview?'Download captioned MP4':'Render MP4'}</button>
             </>}
             <div className="row wrap-row">{(['srt','vtt','ass','json'] as const).map(format=><button key={format} disabled={busy} onClick={()=>void action(()=>downloadSubtitles(format),false)}>{format.toUpperCase()}</button>)}</div>
             {problem && <p className="error" role="alert">{problem}</p>}

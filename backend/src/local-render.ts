@@ -73,11 +73,14 @@ app.get('/api/local-preview/health',(_req,res)=>res.json({available:true,maxVide
 app.get('/api/local-preview/generation-usage',(_req,res)=>{
   res.set('Cache-Control','no-store').json({configured:Boolean(transcriber)||mockTranscription,...geminiQuota.usage()});
 });
-app.post('/api/local-preview/transcribe',requireLocalOrigin,allowLocalRequest,(req,res,next)=>{
+function requireEditorAccess(req:express.Request,res:express.Response,next:express.NextFunction){
   const access=Buffer.from(req.get(localRenderAccessHeader)??'');
   if(!renderAccess || access.length!==renderAccess.length || !timingSafeEqual(access,renderAccess)){
-    res.status(401).json({error:'Sign in to generate subtitles from your project.'});return;
+    res.status(401).json({error:'Open a signed-in project to use this service.'});return;
   }
+  next();
+}
+app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,allowLocalRequest,(_req,res,next)=>{
   if(!transcriber&&!mockTranscription){res.status(503).json({error:'Caption generation is currently unavailable.'});return;}
   const usage=geminiQuota.usage();
   if(!mockTranscription&&(usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
@@ -395,7 +398,7 @@ app.post('/api/local-preview/subject-mask',requireLocalOrigin,allowLocalRequest,
   }
 });
 
-app.post('/api/local-preview/render',requireLocalOrigin,allowLocalRequest,
+app.post('/api/local-preview/render',requireLocalOrigin,requireEditorAccess,allowLocalRequest,
   express.raw({type:'multipart/form-data',limit:maxVideoBytes+64*1024**2,inflate:false}),async(req,res)=>{
     const abort=new AbortController();
     const id=req.get('X-Render-Id');
