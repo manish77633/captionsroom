@@ -2,12 +2,12 @@
   min-height: 100dvh;
   display: grid;
   grid-template-columns: clamp(215px, 17vw, 290px) minmax(0, 1fr);
-  background: #101011;
+  background: #08090a;
   color: #ecedef;
   font: 400 15px/1.5 'Inter Variable', Inter, sans-serif;
   --desk-muted: #a8adb2;
-  --desk-border: #303236;
-  --desk-panel: #18191c;
+  --desk-border: #292d30;
+  --desk-panel: #111315;
   --desk-accent: #67c7a0;
 }
 .desk :is(h1,h2,h3,p) {margin: 0;}

@@ -215,5 +215,15 @@
   border-color: #9d525273;
 }
 
+.studio .video-looks {display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:8px;}
+.studio .video-looks button {display:grid;gap:5px;padding:4px 4px 7px;min-width:0;justify-content:stretch;
+  background:var(--canvas);border:1px solid var(--border);border-radius:9px;font-size:11px;line-height:1.2;}
+.studio .video-looks button span {display:block;aspect-ratio:1.6;border-radius:5px;
+  background:url('/videos/template-portrait.webp') center 35% / cover;}
+.studio .video-looks button:hover {border-color:var(--muted);}
+.studio .video-looks button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:#13241d;}
+.studio .video-inspector {gap:10px;}
+.studio .inspector select {border-radius:8px;background:var(--canvas);color:var(--ink);min-height:34px;}
+.studio .inspector-tabs button[aria-pressed=true] {background:#152b22;box-shadow:inset 0 -2px var(--accent);}
 .caption-curve-control {display:grid;gap:.45rem;}
 .caption-curve-control > input[type="range"] {width:100%;accent-color:var(--accent);}

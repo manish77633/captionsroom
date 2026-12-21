@@ -615,3 +615,60 @@ Next milestone is review of the Phase 1 outputs and timing measurements before P
 - Added a mobile subscription review and branded Razorpay Standard Checkout. The 27 API tests passed, including exact amount verification and replay rejection. Edge passed mobile subscription and MP4 checkout with simulated provider responses. Live payment and merchant dashboard branding remain unverified.
 
 - Subscription and resume buttons now open the branded Razorpay checkout directly. The hosted link appears only if the embedded checkout fails to open. Edge verified the one-click flow at 390 px with simulated checkout.
+
+
+## Windows local setup (2026-12-21)
+
+- Set up the new Windows checkout of `main` at `5841961`. The expected `codex/browser-export-phase-1` branch was absent locally and on origin. The browser media workflow expansion and handoff sections, dedicated browser media worker, Ogg/Opus path, and browser MP4 prototype implementation were unavailable. No browser implementation was recreated.
+- Installed workspace dependencies with Node 24.24.0 and npm 10.7.0 using the lockfile. Located Microsoft Edge and configured machine-local FFmpeg and FFprobe paths (FFmpeg includes the ASS filter). All four private environment files are at their expected ignored paths. Enabled the browser prototype environment flag and configured local origins and API routing.
+- Started frontend port 3000, account preview API port 5000, and local media service port 5001. Login, direct health endpoints and frontend proxy health endpoints returned HTTP 200.
+- TypeScript and ESLint passed on the available checkout. Four targeted Edge Playwright tests passed (template replacement, word timing/split, mocked generation, and mocked sync). These checks apply to the existing editor only.
+- The Python 3.12 virtual environment was recreated. WhisperX 3.8.6 installation is in progress after the initial pip download timed out. Alignment models and live Sync remain unverified.
+- Pending the latest source handoff: the same 150-second Hindi/Hinglish Generate/Sync/template/draft/export flow, the native 150-second 4K/60 browser export with FFprobe and playback checks, and targeted browser-specific tests. The 15-minute and advanced template parity tests are deferred. No deployment or push was performed.
+
+## Latest browser workflow on Windows (2026-12-22)
+
+- Fast-forwarded main to 502324e. The browser export worker, Ogg/Opus generation, separate FFmpeg editor and UI updates are now present. Refreshed npm dependencies and local services. Installed FFmpeg and FFprobe 8.1.3 with ASS support and updated the local paths. All account and media credentials remain private.
+- TypeScript, ESLint and all 65 focused provider, subtitle and FFmpeg tests passed with the updated media tools. Six existing editor Playwright checks passed, including the generation control after an isolated retry.
+- Short browser export produced H.264/AAC at 3840 x 2160 and 60 fps. The parallel Playwright run had an output-directory collision, so the downloaded result was verified separately using FFprobe. The 150-second browser Ogg/Opus upload was 613,481 bytes. Deepgram initially failed with a fetch error. A direct retry returned HTTP 200 and 455 timed words over 150.0135 seconds. An isolated live browser Generate test subsequently passed. The separate live Sync stage was disabled for that run.
+- WhisperX 3.8.6 and CPU Torch 2.8.0 are installed. The Whisper and acoustic alignment model downloads are still in progress after repeated CDN timeouts. Full live Sync, template, draft reload and browser export remain pending. Extended the acceptance spec to verify saved caption timings after reload and added an explicitly enabled native 150-second 4K/60 test using native-resolution generated segments. The first run timed out after four minutes waiting for the complete preview proxy. The test now permits immediate original playback and export without waiting for that background proxy. The long retest is deferred at the user's request.
+- The isolated browser rejection test passed, including the explicit legacy FFmpeg editor and its download, with no FFmpeg request from the browser-only rejection.
+- No production deployment or Git push was performed. The 15-minute test and advanced effect parity remain deferred.
+
+## Advanced motion library and browser responsiveness (2026-12-22)
+
+The current work covers the new template library, darker Leaf/Black editor theme, immediate local preview, drag-and-drop import, and reduced duplicate audio and rendering work. The user requested implementation-first verification and deferred lengthy acceptance tests.
+
+Public template research: the seven Kalakar captioner carousel examples were opened individually and confirmed to advance from their starting frames. The recording and playback observations are stored under `output/template-research/`. The examples informed word-level scale, emphasis, stacked typography, contrasting boxes, outline depth and kinetic transitions. Cortexflow.com and its www variant timed out in the browser and could not be inspected.
+
+New editable presets available in the Advanced library:
+
+| Template | Design and motion |
+| --- | --- |
+| Velocity Cut | Condensed word pop, side-to-side motion and colored extrusion |
+| Electric Orbit | Zoom, pulse and blue glow |
+| Chrome Editorial | Mixed serif/condensed emphasis, stacked rise and soft exit |
+| Signal Stack | Two-line reveal, active-word scale and green depth |
+| Peach Voltage | Curved comic word bounce and warm extrusion |
+| Midnight Rail | Monospaced multi-word reveal on a deep plate |
+| Rose Reverb | Pink glow, word pop and pulse |
+| Obsidian Gold | Mixed-font two-line gold emphasis and dimensional lettering |
+| Prism Marquee | Full-phrase emphasis, curved glow and underline |
+| Citrus Rally | Slanted uppercase bounce with green extrusion |
+| Polar Mosaic | Cool stacked plate, scaled emphasis and two-axis transitions |
+| Ink Pressure | Heavy curved lettering, layered depth and pulse |
+
+- The presets use the existing style schema, caption/word timing, grouping controls and live template cards, and work with the existing administrator ordering. A dedicated Advanced filter provides quick access. Added Canvas glow, depth and curve rendering support for local browser export. Complex effects outside the supported renderer still show the explicit unsupported-feature error.
+- Darkened the editor, account and authentication surfaces while preserving the Leaf accent and readable text.
+- Display the original video in the editor after metadata validation while fingerprinting and draft storage complete. Added direct video drag-and-drop. Fingerprinting retains the same content hash with bounded parallel reads. Proxies remain background work, use a lower preview frame rate on long clips, and yield during Generate, Sync and export.
+- Reuse decoded local WAV speech across waveform, Opus generation and Sync. Concurrent callers share extraction with independent cancellation. Export caches caption measurements until the active word changes. Offscreen gallery cards defer overlay layout and video playback; focused/hovered cards animate even if their sample video has not loaded.
+- All twelve new presets passed schema validation. TypeScript and ESLint passed and the restarted local login and health endpoints returned HTTP 200. Detailed playback/export acceptance of the new templates and long 4K retest remain pending. The browser workflow remains the local opt-in development workflow; Hostinger deployment and production storage choices are deferred.
+
+### 2026-12-22 | Caption controls, Liquid Glass and video filters
+
+- Template selection and reset now load the preset's layout, size, alignment and position. The explicit Keep line styles option still preserves individual overrides. Motion cards preview their own defaults. Added filtering for backgrounds, word focus, glow/depth and curved text.
+- Preview clicks open inline caption editing and dragging adjusts position. Left caption word buttons open Transitions. Layout controls support full phrases, single words, one to four rows and one to eight words per row. Grouping leaves source caption and word times unchanged.
+- Liquid Glass stays visible when paused and in custom layouts. Browser MP4 draws the cropped backdrop, tint, sheen, edge, shadow and timed word lighting. Updated multi-row glass dimensions, masks and ASS line breaks in the separate renderer.
+- Edit > Video filters offers eight looks and Original with intensity, brightness, contrast, saturation and warmth. Grades affect video before caption compositing. The preview and browser worker use the same filter values. FFmpeg has a separate approximation.
+- TypeScript and ESLint passed. Vitest passed 28 subtitle/media tests with FFmpeg tools enabled. Eight distinct Edge Playwright cases passed across focused runs, including a two-second browser MP4 frame check for monochrome output and glass captions, explicit unsupported-effect handling without automatic fallback, inline editing, template reset, undo/redo, reload and Rising Words. Two old placement assertions were updated for the requested default reset and passed on rerun. Login and both health endpoints returned HTTP 200.
+- Reference scope was the public CutXflow site and Kalakar overview. Private editor parity, pixel matching across all looks, the live 150-second Sync chain and native long 4K/60 retest remain unverified. No push or deployment.

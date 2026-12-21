@@ -1,10 +1,10 @@
 body:has(.studio) {
   overflow: hidden;
   overscroll-behavior: none;
-  --canvas: #101011;
-  --layer: #18191c;
-  --raised: #232528;
-  --border: #303236;
+  --canvas: #08090a;
+  --layer: #111315;
+  --raised: #1b1e20;
+  --border: #292d30;
   --ink: #ecedef;
   --muted: #a8adb2;
   --accent: #67c7a0;
@@ -24,15 +24,22 @@ body:has(.studio) {
   min-height: 0;
   flex: 1;
 }
+.preview-workspace {position:relative;}
+.preview-import-status {
+  position:absolute;z-index:12;top:4.2rem;left:50%;transform:translateX(-50%);
+  border:1px solid var(--border);border-radius:8px;padding:.65rem 1rem;
+  background:var(--layer);color:var(--ink);box-shadow:0 8px 26px #0008;
+  font-size:.82rem;white-space:nowrap;
+}
 
 .studio > .appnav, .studio > .studio-alert { flex: none; }
 .studio .editgrid { flex: 1; min-height: 0; padding: .4rem; }
 .studio .panel { border-radius: .55rem; }
-.studio .appnav { background: #131416; }
-.studio .monitor-body { background: #111214; }
+.studio .appnav { background: #0b0d0e; }
+.studio .monitor-body { background: #08090a; }
 .studio button, body:has(.studio) .modal button { font-weight: 520; }
 .studio .pane-title h2, .studio .project-name { font-weight: 580; }
-.studio .inspector-nav, .studio .preview-transport { background: #191b1e; }
+.studio .inspector-nav, .studio .preview-transport { background: #111315; }
 .studio .inspector-tabs button[aria-pressed="true"] { color: var(--accent); }
 .studio .editing-rail { display: grid; min-width: 0; min-height: 0; }
 .studio .editing-rail > .captions, .studio .editgrid > .inspector {

@@ -3,6 +3,7 @@ import { videoClipSchema } from './video-clip.ts';
 import { deepgramLanguages } from './transcription-languages.ts';
 import { templateIds } from './templates/ids.ts';
 import {exportFrameRates,exportQualities,exportResolutions} from './export-policy.ts';
+import {advancedPresets} from './advanced-presets.ts';
 
 const multiFaceFonts=['Poppins','Barlow','Barlow Condensed','Figtree'] as const;
 const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
@@ -85,7 +86,8 @@ const styleFields = z.object({
   depthAngle: z.number().min(0).max(360).optional(),
   letterSpacing: z.number().min(-8).max(20).optional(),
   lineSpacing: z.number().min(.8).max(2).optional(),
-  displayLayout:z.enum(['template','full','single','stack2','stack4']).optional(),
+  displayLayout:z.enum(['template','full','single','stack1','stack2','stack3','stack4']).optional(),
+  wordsPerRow:z.number().int().min(1).max(8).optional(),
   arc:z.number().min(-45).max(45).optional(),
   transitionIn: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
   transitionOut: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
@@ -113,7 +115,9 @@ export const defaultStyle: Style = {
   background: '#111111', backgroundOpacity: 0, opacity: 1,
   x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
 };
+export const advancedMotionTemplates=advancedPresets(defaultStyle);
 export const templates = {
+  ...advancedMotionTemplates,
   'Head Accent': { ...defaultStyle, layer:'subjectAccent', appearance:'phrase' },
   'Behind Subject': { ...defaultStyle, font:'Anton', fontWeight:400, bold:false, italic:false,
     appearance:'wordPop', layer:'behind', size:12.5, x:.5, y:.36, color:'#ffffff', highlightColor:'#dcfa7b',

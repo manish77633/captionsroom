@@ -21,12 +21,16 @@ async function seedPreview(page: import('@playwright/test').Page, editor: Editor
 const readSaved = (page: import('@playwright/test').Page) =>
   page.evaluate(key => JSON.parse(localStorage.getItem(key)!) as Editor, storageKey);
 
-test('video word opens its docked inspector edits word text, emphasis, spotlight, and resets cleanly', async ({ page }) => {
+test('video word edits inline and left word opens its docked inspector edits word text, emphasis, spotlight, and resets cleanly', async ({ page }) => {
   await seedPreview(page);
   await page.locator('.frame video').evaluate((v: HTMLVideoElement) => { v.pause(); v.currentTime = 0.6; });
   const targetWord = page.locator('.frame .caption-preview-word', { hasText: 'paisa' }).first();
   await expect(targetWord).toBeVisible();
   await targetWord.click();
+  await expect(page.getByLabel('Edit caption on video')).toBeVisible();
+  await expect(page.getByRole('region',{name:/Quick edit word/i})).toHaveCount(0);
+  await page.locator('.frame-caption-editor').getByText('Cancel').click();
+  await page.locator('.compact-caption').first().getByRole('group',{name:'Words in caption'}).getByRole('button',{name:'paisa',exact:true}).click();
 
   const popover = page.getByRole('region', { name: /Quick edit word/i });
   await expect(popover).toBeVisible();

@@ -13,7 +13,7 @@ import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
 import {TimelineCaptionClip,type ClipMode} from './timeline-caption-clip';
 import { ExportProgressCard } from './export-progress';
-import { captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
+import { advancedMotionTemplates, captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
 import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
 import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
 import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
@@ -67,9 +67,9 @@ export type PreviewAudioImporter=(file:File,signal:AbortSignal)=>Promise<Blob>;
 type PreviewWaveform=(signal:AbortSignal,source?:Blob)=>Promise<number[]>;
 type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:string;blob:Blob;file:File};useCleanAudio:boolean};
 
-type PresetSelection={name:BuiltInTemplate|null;overrides:'keep-placement'|'reset'|'clear-motion'};
+type PresetSelection={name:BuiltInTemplate|null;overrides:'reset'|'clear-motion'};
 
-function inheritProjectPreset(caption:Caption,preset:PresetSelection,motionTemplate:Style['templateId']):Caption {
+function inheritProjectPreset(caption:Caption,preset:PresetSelection):Caption {
   if(preset.overrides==='clear-motion'){
     if(caption.style?.templateId===undefined && !caption.style?.motionOverrides) return caption;
     const style={...caption.style};
@@ -77,11 +77,8 @@ function inheritProjectPreset(caption:Caption,preset:PresetSelection,motionTempl
     delete style.motionOverrides;
     return {...caption,style};
   }
-  const placement=preset.overrides==='keep-placement'
-    ? Object.entries(caption.style??{}).filter(([key])=>['size','x','y','alignment','displayLayout','arc'].includes(key))
-    : [];
-  return {...caption,style:placement.length?Object.fromEntries(placement):undefined,builtInTemplate:undefined,
-    groupingMode:motionTemplate?undefined:caption.groupingMode};
+  return {...caption,style:undefined,builtInTemplate:undefined,
+    groupingMode:undefined};
 }
 
 function PreviewCaptionClock({video,playing,pausedTime,captions,style,children}:{
@@ -328,11 +325,13 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [cleaning,setCleaning]=useState(false);
   const cleanController=useRef<AbortController|undefined>(undefined);
   const restorePlayhead=useRef<number|undefined>(undefined);
+  const [templateEffect,setTemplateEffect]=useState('');
   const [templateSearch,setTemplateSearch]=useState('');
   const [activePreset,setActivePreset]=useState<{name:string;source:'built-in'|'saved';cue?:string}>();
   const presetImport=useRef<HTMLInputElement>(null);
   const [localPresets,setLocalPresets]=useState<PersonalPreset[]>([]);
   const [templateSource,setTemplateSource]=useState<'built-in'|'saved'>('built-in');
+  const [advancedOnly,setAdvancedOnly]=useState(false);
   const [frameSelected,setFrameSelected]=useState(false);
   const [frameText,setFrameText]=useState<{id:string;text:string}>();
   const [captionTool,setCaptionTool]=useState<'line'|'curve'|'timing'|'mask'>('line');
@@ -451,7 +450,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const clipError=project.mediaLimits?clipDurationError(duration,project.mediaLimits.clipSeconds):undefined;
   const captionBlocks=useMemo(()=>captionRenderBlocks(editor.style,editor.captions,duration),[editor.style,editor.captions,duration]);
   const clip=editor.video??defaultVideoClip;
-  const transformed=hasVideoTransform(clip);
+  const transformed=hasVideoTransform(clip) || Boolean(clip.grade);
   const pictureStyle=useMemo(()=>transformed?videoClipStyle(clip,stageSize.width,stageSize.height):undefined,
     [clip,stageSize.height,stageSize.width,transformed]);
   const changeVideo=(patch:Partial<VideoClip>)=>{
@@ -489,6 +488,16 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     enabled:panel==='templates',retry:false});
   const galleryOrder=templateOrder.data??defaultTemplateOrder;
   const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.map(name=>({name,style:templates[name]})))
+    .filter(t=>templateSource!=='built-in' || !advancedOnly || Object.hasOwn(advancedMotionTemplates,t.name))
+    .filter(({style:s})=>{
+      switch(templateEffect){
+        case 'box':return Boolean(s.glass || s.backgroundOpacity || s.appearance==='wordPill');
+        case 'word':return Boolean(s.highlightColor || s.appearance?.startsWith('word'));
+        case 'light':return Boolean(s.depth || s.glow);
+        case 'curve':return Boolean(s.arc);
+        default:return true;
+      }
+    })
     .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateSearch.trim().toLowerCase()));
   const selectedPreset=visiblePresets.find(preset=>templateSource==='built-in'
     ? (scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate)===preset.name
@@ -753,32 +762,28 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     const next=[...existing,{name,style:presetStyle}];
     if(preview){localStorage.setItem(localPresetsKey,JSON.stringify(next));setLocalPresets(next);}
     else {await api('/account/templates','PUT',next);await account.refetch();}
-    setTemplateSearch('');setTemplateSource('saved');
+    setTemplateSearch('');setTemplateEffect('');setTemplateSource('saved');
   }
-  function restoreTemplateStyle(defaults:Style,builtInTemplate?:BuiltInTemplate){
-    const snapshot=store.getState().editor;
-    const captionId=scopedCaption?.id;
-    edit(captionId
-      ? {...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?{...c,style:defaults,builtInTemplate:builtInTemplate??null}:c)}
-      : {...snapshot,style:defaults,builtInTemplate});
+  function applyMotionPreset(templateId:Style['templateId']){
+    if(!templateId){
+      writeStyle({templateId:null},true,undefined,{name:null,overrides:'clear-motion'});
+      return;
+    }
+    writeStyle({...defaultStyle,templateId,displayLayout:'template',wordsPerRow:3,arc:0,glass:null,risingWords:null,
+      appearance:'phrase',glow:0,depth:0,decoration:null,layer:'front'},true,undefined,{name:null,overrides:'reset'});
   }
-  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'},reset=false){
+  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'}){
     const source=target?.source??templateSource;
-    const baseStyle=target?captionPresentation(editor.style,target.caption,videoWidth,videoHeight).style:style;
     setActivePreset({name,source,cue:target?.caption.id??scopedCaption?.id});
-    const keepPlacement=presetStyle.appearance!=='editorialRise' && presetStyle.appearance!=='liquidGlass';
     const nextStyle:Style={templateId:null,risingWords:null,glass:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
       emphasisWeight:null,letterSpacing:0,lineSpacing:1.08,fontWeight:null,transitionIn:'none',transitionOut:'none',
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
-      transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,...presetStyle};
+      transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,
+      displayLayout:'template',wordsPerRow:3,arc:0,...presetStyle};
     const builtInTemplate=source==='built-in'?name as BuiltInTemplate:undefined;
-    if(reset){
-      restoreTemplateStyle({displayLayout:'template',arc:0,motionOverrides:[],...nextStyle},builtInTemplate);
-      return;
-    }
-    writeStyle({...nextStyle,...(keepPlacement?{size:baseStyle.size,x:baseStyle.x,y:baseStyle.y,alignment:baseStyle.alignment}:{})},
-      true,target?.caption.id,{name:builtInTemplate??null,overrides:keepPlacement?'keep-placement':'reset'},target?'selected':styleScope);
+    writeStyle(nextStyle,
+      true,target?.caption.id,{name:builtInTemplate??null,overrides:'reset'},target?'selected':styleScope);
   }
   async function importPreset(file:File){
     if(file.size>64*1024) throw new Error('Choose a Captionroom preset JSON under 64 KiB.');
@@ -951,12 +956,13 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       patch={...patch,motionOverrides:[...new Set([...(existing?.motionOverrides??[]),...keys])]};
     }
     const addWords=(c:Caption)=>!preset && patch.highlightColor && !c.words ? withEstimatedWords(c) : c;
-    if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:{...c.style,...patch},
+    if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:preset?.overrides==='reset'?patch:{...c.style,...patch},
+      ...(preset?.overrides==='reset'?{groupingMode:undefined}:{}),
       ...(preset?{builtInTemplate:preset.name}:{})}):c)},remember);
     else {
-      const captions=preset && !keepLineStyles?snapshot.captions.map(c=>inheritProjectPreset(c,preset,patch.templateId))
+      const captions=preset && !keepLineStyles?snapshot.captions.map(c=>inheritProjectPreset(c,preset))
         :patch.highlightColor?snapshot.captions.map(addWords):snapshot.captions;
-      edit({...snapshot,style:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),captions},remember);
+      edit({...snapshot,style:preset?.overrides==='reset'?{...defaultStyle,...patch}:{...snapshot.style,...patch},...(preset?{builtInTemplate:preset.name??undefined}:{}),captions},remember);
     }
   };
   const mergedCustomFonts=useCallback((base:Editor):CustomFontMeta[]=>{
@@ -1265,7 +1271,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     setAlignmentGuides({});
     if(drag && !drag.changed && drag.wordTarget){
       const cue=editor.captions.find(item=>item.id===drag.wordTarget?.captionId);
-      if(cue) openWordEffects(cue,drag.wordTarget.wordIndex);
+      if(cue){
+        setSelectedWord(undefined);
+        if(panel==='transitions') setPanel('style');
+        setFrameText({id:cue.id,text:cue.text});
+      }
     }
   }
   function openWordEffects(cue:Caption,index:number){
@@ -1770,7 +1780,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               const words=caption.words??estimateWordTimings(caption);
               return <TimelineCaptionClip key={key} text={word.text} range={word} duration={duration}
                 selected={timecode>=word.start && timecode<word.end}
-                onSelect={()=>{setSelected(caption.id);setSelectedWord({captionId:caption.id,index});setPanel('transitions');jump(word.start);}}
+                onSelect={()=>{setSelected(caption.id);setSelectedWord({captionId:caption.id,index});jump(word.start);}}
                 onAdjust={(mode,delta)=>adjustInterval(word,mode,delta,words[index-1]?.end??caption.start,words[index+1]?.start??caption.end,Math.min(.02,word.end-word.start))}
                 onCommit={range=>{
                   const next=words.map((item,i)=>i===index?{...item,...range}:item);
@@ -1846,7 +1856,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             return <>
               {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
               {stageCaption && (block || !grouped || curvePreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
-              width={stageSize.width} height={stageSize.height} liveMotion={playing}
+              width={stageSize.width} height={stageSize.height} liveMotion={playing} paused={!playing}
               editing={Boolean(curvePreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
               className={[behindSubject?'caption-layer-behind':'caption-layer-front',frameSelected && selected===stageCaption.id?'caption-frame-selected':''].filter(Boolean).join(' ')}
               onWordClick={()=>{}}
@@ -1967,8 +1977,20 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             {(panel==='style' || panel==='templates') && <label>Playback layout<select value={style.displayLayout??'template'}
               onChange={event=>writeStyle({displayLayout:event.target.value as Style['displayLayout']})}>
               <option value="template">Use template layout</option><option value="full">Full phrase</option>
-              <option value="single">Word by word</option><option value="stack2">2-row stack</option><option value="stack4">4-row stack</option>
+              <option value="single">Word by word</option>
+              <option value="stack1">1 row</option><option value="stack2">2-row stack</option>
+              <option value="stack3">3-row stack</option><option value="stack4">4-row stack</option>
             </select></label>}
+            {(panel==='style' || panel==='templates') && <label>Words per row
+              <select value={style.displayLayout?.startsWith('stack')?style.wordsPerRow??3:''}
+                onChange={event=>writeStyle(event.target.value?{
+                  displayLayout:style.displayLayout?.startsWith('stack')?style.displayLayout:'stack1',
+                  wordsPerRow:Number(event.target.value),
+                }:{displayLayout:'template',wordsPerRow:3})}>
+                <option value="">Auto</option>
+                {Array.from({length:8},(_,i)=><option key={i} value={i+1}>{i+1} {i?'words':'word'}</option>)}
+              </select>
+            </label>}
             {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
               onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
           </div>}
@@ -2104,9 +2126,15 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           {panel==='templates' && <>
             {!selectedPreset && <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>}
             <div className="text-segment" role="group" aria-label="Template library">
-              <button aria-pressed={templateSource==='built-in'} onClick={()=>setTemplateSource('built-in')}>Built-in</button>
+              <button aria-pressed={templateSource==='built-in' && !advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(false);}}>Built-in</button>
+              <button aria-pressed={templateSource==='built-in' && advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(true);}}>Advanced</button>
               <button aria-pressed={templateSource==='saved'} onClick={()=>setTemplateSource('saved')}>My presets</button>
             </div>
+            <label>Filter by effect<select value={templateEffect} onChange={e=>setTemplateEffect(e.target.value)}>
+              <option value="">All effects</option><option value="box">Glass &amp; backgrounds</option>
+              <option value="word">Word focus</option><option value="light">Glow &amp; depth</option>
+              <option value="curve">Curved text</option>
+            </select></label>
             <label>Find a template<input type="search" value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)} /></label>
             <div className="inspector-preset-actions">
               <button disabled={busy || (!preview && !account.data)} onClick={()=>{
@@ -2131,7 +2159,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                     onSelect={()=>applyPreset(preset.name,preset.style)}/>
                   {showSettings && <section className="preset-adjustments template-card-settings" aria-label={selectedPreset.name+' settings'}>
                     <TemplateSettingsHeader name={selectedPreset.name} onEdit={()=>setPanel('style')}
-                      onReset={()=>applyPreset(selectedPreset.name,selectedPreset.style,undefined,true)}
+                      onReset={()=>applyPreset(selectedPreset.name,selectedPreset.style)}
                       onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
                     {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
                     {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
@@ -2155,11 +2183,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                   </section>}
                 </Fragment>;
               })}
-            </div> : <p className="hint" role="status">{templateSearch?'No matching templates.':'No saved presets yet.'}</p>}
-            {templateSource==='built-in'&&<TemplateGallery style={style}
+            </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>}
+            {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
               order={galleryOrder.motion} active={style.templateId} onEdit={()=>setPanel('style')}
-              onReset={templateId=>restoreTemplateStyle({...defaultStyle,templateId,displayLayout:'template',arc:0,motionOverrides:[]})}
-              onSelect={templateId=>writeStyle({templateId},true,undefined,{name:null,overrides:templateId?'reset':'clear-motion'})}/>}
+              onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
           </>}
           {panel==='jobs' && <>
             {!currentJobs.length && <p className="hint">Uploads, transcripts and exports appear here.</p>}

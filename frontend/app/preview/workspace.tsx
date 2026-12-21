@@ -81,7 +81,9 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
   const client=useQueryClient();
   const router=useRouter();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
+  const [pendingPreview,setPendingPreview]=useState<PreviewMedia>();
   const [proxy,setProxy]=useState<{id:string;url:string}>();
+  const proxyRef=useRef<{id:string;url:string}|undefined>(undefined);
   const [showSample,setShowSample]=useState(!scope);
   const [restoring,setRestoring]=useState(Boolean(scope));
   const [problem,setProblem]=useState('');
@@ -134,19 +136,26 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
     return ()=>{cancelled=true;};
   },[scope,restoreEditor]);
   useEffect(()=>{
-    if(selection) return ()=>URL.revokeObjectURL(selection.media.video);
+    if(selection) return ()=>{
+      URL.revokeObjectURL(selection.media.video);
+      if(proxyRef.current?.id===selection.media.id){
+        URL.revokeObjectURL(proxyRef.current.url);
+        proxyRef.current=undefined;
+      }
+    };
   },[selection]);
   useEffect(()=>{
-    if(!browserOnly || !selection || Math.max(selection.media.width,selection.media.height)<=640) return;
+    if(!browserOnly || !selection || rendering || transcribing || proxyRef.current?.id===selection.media.id ||
+      Math.max(selection.media.width,selection.media.height)<=640) return;
     const controller=new AbortController();
-    let url:string|undefined;
     void import('./browser-export/client').then(({browserMedia})=>browserMedia('proxy',selection.file,controller.signal)).then(blob=>{
       if(controller.signal.aborted) return;
-      url=URL.createObjectURL(blob);
-      setProxy({id:selection.media.id,url});
+      const next={id:selection.media.id,url:URL.createObjectURL(blob)};
+      proxyRef.current=next;
+      setProxy(next);
     }).catch(()=>{});
-    return ()=>{controller.abort();if(url) URL.revokeObjectURL(url);};
-  },[selection,browserOnly]);
+    return ()=>controller.abort();
+  },[selection,browserOnly,rendering,transcribing]);
 
   async function removeVideo(hideSample=false){
     if(opening.current || rendering || transcribing) return;
@@ -177,9 +186,13 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
       const info=await readVideoMetadata(url);
       const durationError=clipDurationError(info.duration,mediaLimits?.clipSeconds??900);
       if(durationError) throw new Error(durationError);
+      const previousSave=saveCurrent.current?.();
+      if(browserOnly){
+        setPendingPreview({...info,id:crypto.randomUUID(),name:file.name,video:url});
+      }
+      await previousSave;
       const fingerprint=await videoFingerprint(file);
       const key=scope ? scope+':'+fingerprint : fingerprint;
-      await saveCurrent.current?.();
       const current=serverSnapshot.current;
       const replacing=Boolean(scope && current && current.mediaKey!==key &&
         (current.mediaKey || current.editor.captions.length));
@@ -211,7 +224,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
       URL.revokeObjectURL(url);
       setProblem(error instanceof DOMException && error.name==='QuotaExceededError'
         ?'There is not enough browser storage to save this video.' : message(error));
-    } finally {opening.current=false;setLoading(false);}
+    } finally {setPendingPreview(undefined);opening.current=false;setLoading(false);}
   }
 
   async function finishAccountProject(keep:boolean,editor:Editor){
@@ -414,16 +427,24 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
       else setProblem(message(error));
     });
   }
-  return <div className="preview-workspace">
+  return <div className="preview-workspace" aria-busy={loading || restoring} inert={Boolean(pendingPreview)}
+    onDragOver={event=>{if(scope && !event.defaultPrevented && event.dataTransfer.types.includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='copy';}}}
+    onDrop={event=>{
+      if(!scope || event.defaultPrevented || !event.dataTransfer.files.length) return;
+      event.preventDefault();
+      const file=event.dataTransfer.files[0];
+      if(file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name)) void useVideo(file);
+      else setProblem('Choose a video file.');
+    }}>
     {scope && !restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
-      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} exportProjectId={scope} onExport={scope&&localPreview?exportVideo:undefined}
-        browserOnly={browserOnly} proxyVideo={browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
+      <StudioPreview key={pendingPreview?.id || selection?.media.id || (showSample?'sample':'empty')} media={pendingPreview??selection?.media} mediaLimits={mediaLimits} empty={!pendingPreview && !selection && !showSample} exportProjectId={scope} onExport={!pendingPreview && scope&&localPreview?exportVideo:undefined}
+        browserOnly={browserOnly} proxyVideo={!pendingPreview && browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
         rendererLink={browserModeEnabled && scope?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
           label:browserOnly?'Open separate FFmpeg editor':'Open browser editor'}:undefined}
-        onTranscribe={scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
-        onAlign={localPreview?alignVideo:undefined}
+        onTranscribe={!pendingPreview && scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
+        onAlign={!pendingPreview && localPreview?alignVideo:undefined}
         onGenerateMask={localPreview && !browserOnly?generateSubjectMask:undefined}
         onCleanAudio={localPreview && !browserOnly?enhanceAudio:undefined}
         onImportAudio={localPreview && !browserOnly?importAudio:undefined} onChooseVideo={scope?()=>fileInput.current?.click():openStudio}
@@ -431,14 +452,15 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {s
         onRemoveVideo={scope?()=>void removeVideo(true):undefined}
         onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}
         mediaBusy={mediaBusy} mediaProblem={problem}
-        loadWaveform={localPreview?loadWaveform:undefined}
-        initialEditor={selection?.editor} saveRef={selection?saveCurrent:undefined}
-        onSave={selection?.key ? async editor=>{
+        loadWaveform={!pendingPreview && localPreview?loadWaveform:undefined}
+        initialEditor={pendingPreview?undefined:selection?.editor} saveRef={!pendingPreview && selection?saveCurrent:undefined}
+        onSave={!pendingPreview && selection?.key ? async editor=>{
           await saveCaptions(selection.key!,editor);
           if(scope){
             await saveLocalProjectEdit(scope);
             await saveAccountEditor(editor,selection.key!,selection.media.duration);
           }
         } : undefined}/>}
+    {pendingPreview && <div className="preview-import-status" role="status">Preparing local draft… video ready</div>}
   </div>;
 }

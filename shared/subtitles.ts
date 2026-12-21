@@ -80,17 +80,18 @@ export function templateDisplayCues(style:Style,caption:Caption):Caption[] {
   if(layout && layout!=='template'){
     if(layout==='full') return [caption];
     const words=caption.words??estimateWordTimings(caption);
-    const rows=layout==='stack4'?4:layout==='stack2'?2:1;
+    const rows=layout==='single'?1:Number(layout.slice(-1));
+    const perRow=resolved.wordsPerRow??3;
     const groups:Caption[]=[];
     for(let index=0;index<words.length;){
       const offset=index;
       const isolated=words[index].style?.spotlight;
-      const limit=isolated || layout==='single'?1:rows*3;
+      const limit=isolated || layout==='single'?1:rows*perRow;
       index++;
       while(index<words.length && index-offset<limit && !words[index].style?.spotlight) index++;
       const group=words.slice(offset,index);
       const lines=[];
-      for(let row=0;row<group.length;row+=3) lines.push(group.slice(row,row+3).map(word=>word.text).join(' '));
+      for(let row=0;row<group.length;row+=perRow) lines.push(group.slice(row,row+perRow).map(word=>word.text).join(' '));
       const start=offset===0?caption.start:group[0].start;
       const end=words[index]?.start??caption.end;
       if(end>start) groups.push({...caption,start,end,words:group,text:lines.join('\n')});
@@ -239,7 +240,7 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     Object.assign(style,Object.fromEntries((stored.motionOverrides??[]).map(key=>[key,stored[key]])));
   }
   const layoutOverride=stored.displayLayout;
-  if(layoutOverride && layoutOverride!=='template'){
+  if(layoutOverride && layoutOverride!=='template' && !(stored.glass && stored.appearance==='liquidGlass')){
     style.appearance=layoutOverride==='full' || layoutOverride==='single'?'phrase':'reveal';
     style.glass=null;
     style.risingWords=null;
@@ -298,7 +299,7 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     lines.push(line);
   }
   const lineHeight=fontSize*(style.lineSpacing??1.08)*Math.max(1,...(caption.words??[]).map(word=>word.style?.scale??1));
-  const slots=layoutOverride==='stack4'?4:layoutOverride==='stack2'?2:0;
+  const slots=layoutOverride?.startsWith('stack')?Number(layoutOverride.slice(-1)):0;
   const reserved=slots?Math.max(slots,lines.length)*lineHeight:0;
   const top=Math.max(height*.025,Math.min(y-reserved/2,height*.975-reserved));
   const layout={style,words:caption.words,fontSize,letterSpacing,lineHeight,stroke:style.outline*height/720,
@@ -383,19 +384,20 @@ function glassAdvance(style:Style,font:Style['font'],text:string){
 
 function glassDimensions(layout:{style:Style;words?:CaptionWord[];lines:GlyphRun[][];fontSize:number;lineHeight:number;letterSpacing:number},glass:NonNullable<Style['glass']>){
   const {style,lines,fontSize,lineHeight,letterSpacing}=layout;
-  const words=lines.flat();
-  const text=words.map(word=>word.text).join(' ');
-  const textAdvance=words.reduce((sum,word)=>{
-    const stored=layout.words?.[word.index];
-    const typography=wordTypography(style,stored);
-    return sum+glassAdvance(typography,captionRunFont(word.text,typography),word.text)*(stored?.style?.scale??1);
-  },0)
-    +Math.max(0,words.length-1)*glassAdvance(style,style.font,' ');
+  const textWidth=Math.max(1,...lines.map(words=>{
+    const text=words.map(word=>word.text).join(' ');
+    const textAdvance=words.reduce((sum,word)=>{
+      const stored=layout.words?.[word.index];
+      const typography=wordTypography(style,stored);
+      return sum+glassAdvance(typography,captionRunFont(word.text,typography),word.text)*(stored?.style?.scale??1);
+    },0)
+      +Math.max(0,words.length-1)*glassAdvance(style,style.font,' ');
+    return textAdvance*fontSize+Array.from(text).length*Math.max(0,letterSpacing);
+  }));
   // Keep a little clearance for libass hinting and italic glyph overhang.
   const gutter=Math.max(2,fontSize*(style.italic ? .16 : .08));
-  const textWidth=Math.max(1,textAdvance*fontSize+Array.from(text).length*Math.max(0,letterSpacing));
   const inset=fontSize*glass.paddingX+gutter;
-  return {w:textWidth+inset*2,h:Math.max(1,lineHeight+fontSize*glass.paddingY*2),inset};
+  return {w:textWidth+inset*2,h:Math.max(1,lineHeight*Math.max(1,lines.length)+fontSize*glass.paddingY*2),inset};
 }
 
 function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullable<Style['glass']>){
@@ -417,7 +419,7 @@ function glassBox(layout:ReturnType<typeof captionPresentation>,glass:NonNullabl
 
 export function glassBackdropMasks(editor:Editor,width:number,height:number){
   const masks=new Map<number,string[]>();
-  for(const cue of captionRenderBlocks(editor.style,editor.captions).flatMap(positionedCaptionLayers)){
+  for(const cue of captionRenderBlocks(editor.style,editor.captions).flatMap(cue=>templateDisplayCues(editor.style,cue)).flatMap(positionedCaptionLayers)){
     if(!cue.text.trim()) continue;
     const layout=captionPresentation(editor.style,cue,width,height);
     const glass=layout.style.appearance==='liquidGlass'?layout.style.glass:undefined;
@@ -785,12 +787,12 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
         const start=ticks[i-1],end=ticks[i],from=clock(start,100,'.'),to=clock(end,100,'.');
         if(from===to) continue;
         const duration=(Math.round(end*100)-Math.round(start*100))*10;
-        const body=lines.flat().map(run=>{
+        const body=lines.map(line=>line.map(run=>{
           const before=glassWordPaint(style,glass,words[run.index],start);
           const after=glassWordPaint(style,glass,words[run.index],end);
           return '{\\1c'+toBgr(before.color)+glyphOpacity(before.opacity*style.opacity)+
             '\\t(0,'+duration+',\\1c'+toBgr(after.color)+glyphOpacity(after.opacity*style.opacity)+')}'+glyphs.get(run)!.plain;
-        }).join(' ');
+        }).join(' ')).join('\\N');
         const fit='{\\fs'+assFontSize(style.font,fontSize)+'\\fsp'+layout.letterSpacing.toFixed(3)+'\\clip(3,'+box.clip+')}';
         events.push('Dialogue: 2,'+from+','+to+','+name+',,0,0,0,,'+assPosition(box.textX,y,box.textX,y,duration)+fit+
           assFade(glassOpacity(caption,glass,start),glassOpacity(caption,glass,end),duration)+body);
@@ -836,7 +838,7 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
         edges.add(Math.min(caption.end,outStart+transition));
       }
       if(hasHold) edges.add((caption.start+caption.end)/2);
-      const stacked=style.displayLayout==='stack2' || style.displayLayout==='stack4';
+      const stacked=style.displayLayout?.startsWith('stack');
       const nextLine=stacked?lines[lines.indexOf(rows[0])+1]:undefined;
       const nextRow=nextLine?.length?words[nextLine[0].index]?.start:undefined;
       if(nextRow!==undefined){edges.add(nextRow);edges.add(nextRow+.32);}

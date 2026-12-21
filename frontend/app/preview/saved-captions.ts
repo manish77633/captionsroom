@@ -9,9 +9,13 @@ const chunkSize=4*1024**2;
 
 export async function videoFingerprint(file:File){
   const digests=new Uint8Array(Math.ceil(file.size/chunkSize)*32);
-  for(let offset=0;offset<file.size;offset+=chunkSize){
-    const chunk=await file.slice(offset,offset+chunkSize).arrayBuffer();
-    digests.set(new Uint8Array(await crypto.subtle.digest('SHA-256',chunk)),offset/chunkSize*32);
+  const parallel=4;
+  for(let offset=0;offset<file.size;offset+=parallel*chunkSize){
+    const chunks=Array.from({length:Math.min(parallel,Math.ceil((file.size-offset)/chunkSize))},(_,index)=>offset+index*chunkSize);
+    await Promise.all(chunks.map(async start=>{
+      const chunk=await file.slice(start,start+chunkSize).arrayBuffer();
+      digests.set(new Uint8Array(await crypto.subtle.digest('SHA-256',chunk)),start/chunkSize*32);
+    }));
   }
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',digests));
   return 'v1:'+Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');

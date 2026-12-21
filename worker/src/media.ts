@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
-import { clipMask, hasVideoTransform, type VideoClip } from '../../shared/video-clip.js';
+import { clipMask, hasVideoTransform, videoGradeValues, type VideoClip } from '../../shared/video-clip.js';
 import { glassBackdropMasks, hasBehindSubjectCaptions, subtitleFile, subtitleLayerFile } from '../../shared/subtitles.js';
 import type { Editor } from '../../shared/editor.js';
 
@@ -26,6 +26,27 @@ export function transcriptionAudio(lossless:boolean){
     '-map','0:a:0','-vn','-af','aresample=async=1:first_pts=0','-ac','1','-ar','16000',
     ...(lossless?['-c:a','pcm_s16le']:['-b:a','48k']),
   ]};
+}
+
+function gradeFilters(clip?:VideoClip){
+  if(!clip?.grade) return '';
+  const {brightness,contrast,saturation,sepia}=videoGradeValues(clip.grade);
+  const filters:string[]=[];
+  if(brightness!==1 || contrast!==1){
+    const expression=`(val*${brightness}-127.5)*${contrast}+127.5`;
+    filters.push(`lutrgb=r=${expression}:g=${expression}:b=${expression}`);
+  }
+  function mix(matrix:number[],amount:number){
+    const values=matrix.map((value,index)=>value*amount+(index%4===0?1-amount:0));
+    const keys=['rr','rg','rb','gr','gg','gb','br','bg','bb'];
+    filters.push('colorchannelmixer='+keys.map((key,i)=>key+'='+values[i].toFixed(6)).join(':'));
+  }
+  if(saturation!==1){
+    const steps=saturation>2?2:1;
+    for(let i=0;i<steps;i++) mix([.213,.715,.072,.213,.715,.072,.213,.715,.072],1-saturation**(1/steps));
+  }
+  if(sepia) mix([.393,.769,.189,.349,.686,.168,.272,.534,.131],sepia);
+  return filters.length?','+filters.join(','):'';
 }
 
 function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
@@ -48,7 +69,7 @@ function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
     filters.push(`rotate=${angle}:ow=ceil(rotw(${angle})/2)*2:oh=ceil(roth(${angle})/2)*2:fillcolor=black@0`);
   }
   if(clip.opacity!==100) filters.push(`format=rgba,colorchannelmixer=aa=${clip.opacity/100},format=yuva444p`);
-  return `[0:V:0]scale=${width}:${height},setsar=1,split[canvas][clip];[canvas]drawbox=c=black:t=fill[base];${mask}`+
+  return `[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)},split[canvas][clip];[canvas]drawbox=c=black:t=fill[base];${mask}`+
     `[${mask?'masked':'clip'}]format=yuva444p${filters.length?','+filters.join(','):''}[picture];`+
     `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
 }
@@ -131,7 +152,7 @@ export function renderArguments(source:string,width:number,height:number,quality
     if(transformed && clip){
       parts.push(videoGraph(clip,width,height,'null').replace('[rendered]','[basePic]'));
     } else {
-      parts.push(`[0:V:0]scale=${width}:${height},setsar=1[basePic]`);
+      parts.push(`[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)}[basePic]`);
     }
     if(blurLevels.length){
       parts.push(glassGraph(current,blurLevels,'null',width,height).replace('[glassRendered]','[glassed]'));
@@ -175,9 +196,9 @@ export function renderArguments(source:string,width:number,height:number,quality
       '-filter_complex',parts.join(';'),'-map',current];
   } else {
     picture=blurLevels.length?['-filter_complex_threads',String(glassThreads),'-filter_complex',
-      (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
+      (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)}[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
       transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
-      ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1,${subtitles}`];
+      ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1${gradeFilters(clip)},${subtitles}`];
   }
   return ['-i',source,...extraInputs,...picture,
     ...(audioOff?['-an']:['-map',replacement?'1:a:0':'0:a:0?','-c:a','aac','-b:a',quality==='maximum'?'320k':'192k']),

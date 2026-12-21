@@ -64,9 +64,8 @@ test('whole-project template replaces older line templates in preview and subtit
   const readSaved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!) as Editor,key);
   await expect.poll(async()=>(await readSaved()).builtInTemplate).toBe('Shadow plate');
   const saved=await readSaved();
-  const expected=fixtureCaptions.map((cue,index)=>index===1?{...cue,style:{
-    size:templates['Crimson kinetic'].size,x:.6,y:templates['Crimson kinetic'].y,alignment:templates['Crimson kinetic'].alignment,
-  }}:cue);
+  const expected=fixtureCaptions;
+  expect(saved.style).toMatchObject(templates['Shadow plate']);
   expect(saved.captions).toEqual(expected);
   const ass=subtitleFile('ass',saved,1080,1920);
   const styleRows=ass.split('\n').filter(line=>line.startsWith('Style: '));
@@ -300,7 +299,11 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/preview');
   await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByLabel('Playback layout').selectOption('stack3');
+  await page.getByLabel('Words per row').selectOption('5');
   await page.getByRole('button',{name:'Liquid Glass',exact:true}).click();
+  await expect(page.getByLabel('Playback layout')).toHaveValue('template');
+  await expect(page.getByLabel('Words per row')).toHaveValue('');
   const settings=page.locator('[aria-label="Liquid Glass settings"]');
   await expect(settings.getByLabel('Font family')).toHaveValue('Figtree');
   await expect(settings.getByLabel('Font weight')).toHaveValue('500');
@@ -309,6 +312,11 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   await expect(caption).toHaveCSS('backdrop-filter','blur(14px) saturate(1.4)');
   await expect(caption.locator('.caption-copy-line')).toHaveCount(1);
   await expect(caption.locator('.caption-preview-word').last()).toHaveCSS('opacity','0.5');
+  for(const mode of ['full','stack3','template']){
+    await page.getByLabel('Playback layout').selectOption(mode);
+    await expect(caption).toHaveCSS('backdrop-filter','blur(14px) saturate(1.4)');
+    await expect(caption).toHaveCSS('opacity','1');
+  }
   await settings.getByLabel('Backdrop blur slider').fill('8');
   await expect(caption).toHaveCSS('backdrop-filter','blur(8px) saturate(1.4)');
   await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
@@ -399,12 +407,12 @@ test('the video fills the center pane and fullscreen keeps the captions visible 
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('zero-valued effects stay open and presets preserve caption sizing and placement',async({page})=>{
+test('zero-valued effects stay open and presets reset caption sizing and placement',async({page})=>{
   await page.goto('/preview');
   await page.getByRole('button',{name:'Text',exact:true}).click();
   const size=page.getByRole('spinbutton',{name:'Font size (px)',exact:true});
   const position=page.getByRole('spinbutton',{name:'X position (%)',exact:true});
-  await size.fill('96');
+  await size.fill('123');
   await size.press('Enter');
   await position.fill('62');
   await position.press('Enter');
@@ -419,7 +427,7 @@ test('zero-valued effects stay open and presets preserve caption sizing and plac
   await page.getByRole('button',{name:'Editorial',exact:true}).click();
   await page.getByRole('button',{name:'Text',exact:true}).click();
   await expect(size).toHaveValue('96');
-  await expect(position).toHaveValue('62');
+  await expect(position).toHaveValue('50');
 });
 
 test('editor panels scroll independently and fit narrow viewports',async({page})=>{

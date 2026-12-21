@@ -1,7 +1,7 @@
 'use client';
 
 import {Fragment,useEffect,useRef,useState,type KeyboardEvent} from 'react';
-import type {Caption,Style} from '../../../shared/editor';
+import {defaultStyle,type Caption,type Style} from '../../../shared/editor';
 import {captionRenderBlocks} from '../../../shared/subtitles';
 import {getTemplate,type CaptionTemplateId,type CaptionTemplate} from '../../../shared/templates';
 import {Pencil,RotateCcw,Trash2} from 'lucide-react';
@@ -57,7 +57,7 @@ export function TemplateGallery({style,order,active,onSelect,onEdit,onReset}:Pro
         const selected=rowEnd && (spec.id===active?spec:index%2===1 && catalog[index-1].id===active?catalog[index-1]:undefined);
         return <Fragment key={spec.id}>
           <TemplateCard name={spec.name} selected={active===spec.id}
-            style={{...style,templateId:spec.id,motionOverrides:active===spec.id?style.motionOverrides:[]}}
+            style={active===spec.id?style:{...defaultStyle,templateId:spec.id}}
             onSelect={()=>onSelect(spec.id)}/>
           {selected && <section className="preset-adjustments template-card-settings" aria-label={selected.name+' settings'}>
             <TemplateSettingsHeader name={selected.name} onEdit={onEdit} onReset={()=>onReset(selected.id)}/>
@@ -83,23 +83,33 @@ function TemplateSample({style,active}:{style:Style;active:boolean}){
   const sample=useRef<HTMLSpanElement>(null);
   const video=useRef<HTMLVideoElement>(null);
   const [size,setSize]=useState({width:140,height:249});
+  const [nearViewport,setNearViewport]=useState(false);
   const [clock,setClock]=useState(1.6);
+  const playing=active && nearViewport;
   const blocks=style.risingWords?captionRenderBlocks(style,[sampleCue,secondCue],3):[sampleCue];
-  const sampleTime=active?Math.min(2.999,clock):style.risingWords?.lines===2?2.47:1.25;
+  const sampleTime=playing?Math.min(2.999,clock):style.risingWords?.lines===2?2.47:1.25;
   const block=blocks.find(cue=>cue.start<=sampleTime && sampleTime<cue.end);
   useEffect(()=>{
     const element=sample.current;
     if(!element) return;
+    const visibility=new IntersectionObserver(([entry])=>setNearViewport(entry.isIntersecting),{rootMargin:'160px'});
+    visibility.observe(element);
+    return ()=>visibility.disconnect();
+  },[]);
+  useEffect(()=>{
+    const element=sample.current;
+    if(!element || !nearViewport) return;
     const observer=new ResizeObserver(([entry])=>setSize({width:entry.contentRect.width,height:entry.contentRect.height}));
     observer.observe(element);
     return ()=>observer.disconnect();
-  },[]);
+  },[nearViewport]);
   useEffect(()=>{
     const player=video.current;
-    if(!active || !player || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if(!playing || !player || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let frame:number;
+    const started=performance.now();
     const update=()=>{
-      if(player.readyState>=2) setClock(player.currentTime);
+      setClock(player.readyState>=2 && !player.paused?player.currentTime:((performance.now()-started)/1000)%3);
       frame=requestAnimationFrame(update);
     };
     frame=requestAnimationFrame(update);
@@ -108,10 +118,10 @@ function TemplateSample({style,active}:{style:Style;active:boolean}){
       cancelAnimationFrame(frame);
       player.pause();
     };
-  },[active]);
+  },[playing]);
   return <span ref={sample} className="live-template-sample" aria-hidden="true">
-    {active&&<video ref={video} src="/videos/template-portrait.mp4" poster={poster} muted loop playsInline preload="auto"/>}
-    {block && <CaptionOverlay caption={block} style={{...style,x:.5,y:.72,alignment:'center',size:Math.max(style.size,7)}}
+    {playing&&<video ref={video} src="/videos/template-portrait.mp4" poster={poster} muted loop playsInline preload="auto"/>}
+    {nearViewport && block && <CaptionOverlay caption={block} style={{...style,x:.5,y:.72,alignment:'center',size:Math.max(style.size,7)}}
       timecode={sampleTime} width={size.width} height={size.height}/>}
   </span>;
 }

@@ -141,7 +141,7 @@ export function WordTimingEditor({caption,timecode,onSeek,onChange}:{
 }
 
 type OverlayProps={
-  caption:Caption;displayCaption?:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;liveMotion?:boolean;
+  caption:Caption;displayCaption?:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;paused?:boolean;liveMotion?:boolean;
   onWordClick?:(payload:{captionId:string;wordIndex:number;text:string;rect:DOMRect})=>void;
   onRemoveEmoji?:(captionId:string,wordIndex:number)=>void;
 }&Omit<HTMLAttributes<HTMLDivElement>,'style'>;
@@ -154,7 +154,7 @@ export function CaptionOverlay(props:OverlayProps){
   return <>{layers.map((layer,index)=><CaptionLayer {...props} key={index} displayCaption={layer}>{index===0?props.children:null}</CaptionLayer>)}</>;
 }
 
-function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width,height,editing=false,liveMotion=false,onWordClick,onRemoveEmoji,className,children,...attributes}:OverlayProps){
+function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width,height,editing=false,paused=false,liveMotion=false,onWordClick,onRemoveEmoji,className,children,...attributes}:OverlayProps){
   const reduced=useReducedMotion();
   const data=useMemo(()=>width&&height ? captionPresentation(style,shown,width,height) : undefined,[style,shown,width,height]);
   const words=useMemo(()=>data?captionPlaybackWords(shown,data.style):[],[shown,data]);
@@ -166,7 +166,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
   const glassFill=(factor:number)=>(glass?.color??'#ffffff')+Math.round(Math.min(1,(glass?.opacity??0)*factor)*255).toString(16).padStart(2,'0');
   const gradient=risingGradientSlots(s,data.lines,data.fontSize,data.lineHeight);
   const playback=captionPlayback(shown,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
-  const opacity=s.opacity*(glass && !editing?glassOpacity(shown,glass,timecode):playback.opacity);
+  const opacity=s.opacity*(glass?(editing || paused?1:glassOpacity(shown,glass,timecode)):playback.opacity);
   const pillWord=s.appearance==='wordPill';
   const lineBox=s.backgroundOpacity>0 && !pillWord;
   const shadow=captionShadow(s,height);
@@ -214,7 +214,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
         const wordEmoji=wordOverride?.emoji;
         const sourceWord=shown.words?.[word];
         const sourceIndex=sourceWord?storedWords.findIndex(item=>item.start===sourceWord.start && item.text===sourceWord.text):word;
-        const stacked=s.displayLayout==='stack2' || s.displayLayout==='stack4';
+        const stacked=s.displayLayout?.startsWith('stack');
         const nextRow=stacked?words[playback.lines[index+1]?.[0]?.index]?.start:undefined;
         const motion=editing?{opacity:1,scale:1,x:0,y:0}:wordPresentation(words[word],timecode,nextRow);
         const pose=wordPose(s.arc??0,wordOverride?.tilt??0,i,line.length,data.fontSize);

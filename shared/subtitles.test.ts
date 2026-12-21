@@ -17,6 +17,19 @@ it('attributes rendered captions to their project or caption template after styl
 const caption = {id:'a',start:59.9996,end:61.25,text:'नमस्ते <world> {\\pos(0,0)}'};
 const editor:Editor = {style:defaultStyle,captions:[caption]};
 
+it('groups glass captions by rows without changing stored timings',()=>{
+  const cue:Caption={id:'rows',start:0,end:4,text:'Ek do teen char paanch chhe saat'};
+  cue.words=estimateWordTimings(cue);
+  const original=structuredClone(cue);
+  const style={...templates['Liquid Glass'],displayLayout:'stack3' as const,wordsPerRow:2};
+  const groups=templateDisplayCues(style,cue);
+  expect(groups.map(c=>c.text)).toEqual(['Ek do\nteen char\npaanch chhe','saat']);
+  expect(groups[1].start).toBe(cue.words[6].start);
+  expect(captionPresentation(style,groups[0],720,1280).style.glass).toEqual(style.glass);
+  expect(glassBackdropMasks({style,captions:[cue]},720,1280)[0].ass.match(/Dialogue:/g)).toHaveLength(2);
+  expect(cue).toEqual(original);
+});
+
 it('isolates a spotlight word and restarts the stack without moving source timing',()=>{
   const text='Pata nahin Aman kahan rah gaya shaam hone ko aai abhi ye';
   const cue:Caption={id:'stack',start:0,end:6,text};

@@ -2,10 +2,10 @@
 
 :root {
   color-scheme: dark;
-  --canvas: #111416;
-  --layer: #1a1e20;
-  --raised: #242a2d;
-  --border: #363e40;
+  --canvas: #080a0b;
+  --layer: #111517;
+  --raised: #1b2022;
+  --border: #2b3234;
   --muted: #b2bcbd;
   --ink: #f3f5ec;
   --accent: #dcfa7b;
@@ -1592,10 +1592,10 @@ button[aria-pressed=true] {
 }
 
 .access {
-  --canvas:#101011;
-  --layer:#18191c;
-  --raised:#232528;
-  --border:#303236;
+  --canvas:#08090a;
+  --layer:#111315;
+  --raised:#1b1e20;
+  --border:#292d30;
   --ink:#ecedef;
   --muted:#a8adb2;
   --accent:#67c7a0;

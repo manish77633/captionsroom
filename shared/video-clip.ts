@@ -1,7 +1,34 @@
 import { z } from 'zod';
 
 const cropSide=z.number().min(0).max(49);
+export const videoLooks={
+  Original:[100,100,100], Fade:[108,79,82], 'Black & white':[103,115,0],
+  Colorful:[104,109,145], Realistic:[102,104,106], Cinematic:[96,119,82],
+  Noir:[91,145,0], Pastel:[111,89,117], 'Golden hour':[106,109,120],
+} as const;
+const gradeSchema=z.object({
+  look:z.enum(Object.keys(videoLooks) as [keyof typeof videoLooks,...(keyof typeof videoLooks)[]]),
+  intensity:z.number().min(0).max(100),
+  brightness:z.number().min(-50).max(50),contrast:z.number().min(-50).max(50),
+  saturation:z.number().min(-100).max(100),warmth:z.number().min(0).max(75),
+});
+export type VideoGrade=z.infer<typeof gradeSchema>;
+export const neutralGrade:VideoGrade={look:'Original',intensity:100,brightness:0,contrast:0,saturation:0,warmth:0};
+export function videoGradeValues(grade:VideoGrade){
+  const [brightness,contrast,saturation]=videoLooks[grade.look];
+  const mix=(base:number,adjust:number)=>Math.max(0,1+(base-100)*grade.intensity/10000+adjust/100);
+  const warmth=grade.warmth+(grade.look==='Golden hour'?grade.intensity*.25:0);
+  return {brightness:mix(brightness,grade.brightness),contrast:mix(contrast,grade.contrast),
+    saturation:mix(saturation,grade.saturation),sepia:warmth/100};
+}
+export function videoFilter(grade?:VideoGrade){
+  if(!grade) return 'none';
+  const v=videoGradeValues(grade);
+  return [v.brightness!==1 && `brightness(${v.brightness})`,v.contrast!==1 && `contrast(${v.contrast})`,
+    v.saturation!==1 && `saturate(${v.saturation})`,v.sepia>0 && `sepia(${v.sepia})`].filter(Boolean).join(' ')||'none';
+}
 export const videoClipSchema=z.object({
+  grade:gradeSchema.optional(),
   zoomX:z.number().min(25).max(200),zoomY:z.number().min(25).max(200),
   x:z.number().min(-100).max(100),y:z.number().min(-100).max(100),
   rotation:z.number().min(-180).max(180),
