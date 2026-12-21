@@ -780,7 +780,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(accountPreview) routes.post('/projects/:id/local-transcribe',async(req,res)=>{
     requireVerifiedEmail(res);
     const project=await findProject(req,res);
-    if(!req.is('application/octet-stream')) return fail(415,'Send the video as application/octet-stream');
+    const contentType=req.is(['audio/ogg','audio/wav','application/octet-stream']);
+    if(!contentType) return fail(415,'Send browser speech audio or use the existing video upload.');
     const preferences=language.parse(req.query);
     const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
     const query=new URLSearchParams({spoken:preferences.spoken,script:preferences.script});
@@ -794,7 +795,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local transcription service is unavailable'));
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
         body:Readable.toWeb(req) as ReadableStream,
-        headers:{'Content-Type':'application/octet-stream',Origin:req.get('Origin')!,[localRenderAccessHeader]:renderAccess,
+        headers:{'Content-Type':contentType,Origin:req.get('Origin')!,[localRenderAccessHeader]:renderAccess,
           'X-Generation-Allowance-Seconds':String(remaining),'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal:AbortSignal.timeout(150_000)};
       const response=await fetch('http://127.0.0.1:'+port+'/api/local-preview/transcribe?'+query,request)

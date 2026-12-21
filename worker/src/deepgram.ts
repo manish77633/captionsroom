@@ -78,7 +78,7 @@ export class DeepgramProvider implements TranscriptionProvider {
     }
     for(const term of this.keyterms) if(!query.getAll('keyterm').includes(term)) query.append('keyterm',term);
     const response=await fetch('https://api.deepgram.com/v1/listen?'+query,{
-      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':extname(audio)==='.wav'?'audio/wav':'audio/mpeg'},
+      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':extname(audio)==='.ogg'?'audio/ogg':extname(audio)==='.wav'?'audio/wav':'audio/mpeg'},
       body:await readFile(audio,{signal}),signal,
     });
     if(!response.ok) throw Object.assign(new Error('Deepgram transcription request failed'),{status:response.status});

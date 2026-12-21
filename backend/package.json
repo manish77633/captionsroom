@@ -16,6 +16,7 @@
     "express-rate-limit": "^8",
     "helmet": "^8",
     "jsonwebtoken": "^9",
+    "mediabunny": "1.66.8",
     "mongoose": "^9",
     "nodemailer": "^10.6.2",
     "pino": "^10",

@@ -14,9 +14,11 @@ import {tabApiUrl} from '../tab-session';
 import { demoMedia } from './demo';
 import { readVideoMetadata } from './video-metadata';
 import {clipDurationError,type MediaLimits} from '../../../shared/export-policy';
+import {readSpeechWav} from '../../../shared/browser-speech';
 
 const sampleSource=demoMedia.video;
 const localPreview=process.env.NODE_ENV==='development';
+const browserModeEnabled=localPreview && process.env.NEXT_PUBLIC_BROWSER_MP4_PROTOTYPE==='1';
 
 async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
   const response=await fetch(sampleSource,{signal});
@@ -74,10 +76,12 @@ function requestExport(url:string,data:FormData,report:(progress:PreviewExportPr
 }
 
 type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
-export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits}){
+export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits;legacyRenderer?:boolean}){
+  const browserOnly=browserModeEnabled && !legacyRenderer;
   const client=useQueryClient();
   const router=useRouter();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
+  const [proxy,setProxy]=useState<{id:string;url:string}>();
   const [showSample,setShowSample]=useState(!scope);
   const [restoring,setRestoring]=useState(Boolean(scope));
   const [problem,setProblem]=useState('');
@@ -132,6 +136,17 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   useEffect(()=>{
     if(selection) return ()=>URL.revokeObjectURL(selection.media.video);
   },[selection]);
+  useEffect(()=>{
+    if(!browserOnly || !selection || Math.max(selection.media.width,selection.media.height)<=640) return;
+    const controller=new AbortController();
+    let url:string|undefined;
+    void import('./browser-export/client').then(({browserMedia})=>browserMedia('proxy',selection.file,controller.signal)).then(blob=>{
+      if(controller.signal.aborted) return;
+      url=URL.createObjectURL(blob);
+      setProxy({id:selection.media.id,url});
+    }).catch(()=>{});
+    return ()=>{controller.abort();if(url) URL.revokeObjectURL(url);};
+  },[selection,browserOnly]);
 
   async function removeVideo(hideSample=false){
     if(opening.current || rendering || transcribing) return;
@@ -151,8 +166,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     if(!scope) return;
     if(opening.current || rendering || transcribing) return;
     setProblem('');
-    if(file.size<=0 || file.size>localPreviewMaxBytes){
-      setProblem(`Choose a non-empty video up to ${localPreviewMaxMiB} MiB for this local preview.`);
+    if(file.size<=0 || (!browserOnly && file.size>localPreviewMaxBytes)){
+      setProblem(browserOnly?'Choose a non-empty video.':`Choose a non-empty video up to ${localPreviewMaxMiB} MiB for this local preview.`);
       return;
     }
     opening.current=true;
@@ -194,7 +209,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       selectVideo(saved,editor,url);
     } catch(error) {
       URL.revokeObjectURL(url);
-      setProblem(message(error));
+      setProblem(error instanceof DOMException && error.name==='QuotaExceededError'
+        ?'There is not enough browser storage to save this video.' : message(error));
     } finally {opening.current=false;setLoading(false);}
   }
 
@@ -219,10 +235,37 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     setRendering(true);
     try {
       if(!scope) await requireAnonymousPreview();
+      const selectedFile=selection?.media.id===media.id?selection.file:undefined;
+      const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
+      let rendered:Blob;
+      let release:(()=>void)|undefined;
+      if(browserOnly){
+        if(!selectedFile || !scope) throw new Error('Import a local video before exporting.');
+        const {browserExport,browserExportIssue}=await import('./browser-export/client');
+        const {mediaLimits:current}=await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal});
+        const issue=browserExportIssue(editor,settings,current,replacementAudio,extras);
+        if(issue || !current) throw new Error(issue ?? 'Could not verify your export plan.');
+        const result=await browserExport({kind:'export',file:selectedFile,editor,settings,maxSeconds:current.clipSeconds,tier:current.tier},onProgress,signal);
+        rendered=result.video;
+        release=result.release;
+      } else {
+        rendered=await exportWithFfmpeg(selectedFile,filename);
+      }
+      if(signal.aborted){release?.();signal.throwIfAborted();}
+      const url=URL.createObjectURL(rendered);
+      const anchor=document.createElement('a');
+      anchor.href=url;
+      anchor.download=filename;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(()=>{URL.revokeObjectURL(url);release?.();},30000);
+    } finally {setRendering(false);}
+
+    async function exportWithFfmpeg(selectedFile:File|undefined,filename:string){
       const configured=await fetch('/api/local-preview/health',{signal}).then(async response=>response.ok && (await response.json()).available===true,()=>false).catch(()=>false);
       signal.throwIfAborted();
       if(!configured) throw new Error('Start the local renderer with npm run preview:render, or sign in to export through the cloud worker.');
-      const selectedFile=selection?.media.id===media.id?selection.file:undefined;
       const file=selectedFile ?? await readSampleVideo(signal);
       const data=new FormData();
       data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
@@ -236,7 +279,6 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       }
       const {purchaseId,...renderSettings}=settings;
       data.set('settings',JSON.stringify({editor,...renderSettings}));
-      const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
       let target='/api/local-preview/render';
       if(scope){
         await api('/account');
@@ -249,15 +291,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
         void client.invalidateQueries({queryKey:['account-activity']});
         void client.invalidateQueries({queryKey:['admin']});
       }
-      const url=URL.createObjectURL(rendered);
-      const anchor=document.createElement('a');
-      anchor.href=url;
-      anchor.download=filename;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
-    } finally {setRendering(false);}
+      return rendered;
+    }
   };
 
   const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
@@ -269,7 +304,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       const video=source ?? selection?.file ?? await readSampleVideo(signal);
       const query=new URLSearchParams({spoken,script});
       if(target) query.set('target',target);
-      const options={method:'POST',headers:{'Content-Type':'application/octet-stream'},body:video,signal};
+      const body=browserOnly?await (await import('./browser-export/client')).browserMedia('transcription',video,signal):video;
+      const options={method:'POST',headers:{'Content-Type':browserOnly?'audio/ogg':'application/octet-stream'},body,signal};
       const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>('/projects/'+scope+'/local-transcribe?'+query,options);
       notifyGenerationUsage(client);
       return result.captions;
@@ -282,6 +318,18 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
   const loadWaveform=useCallback(async(signal:AbortSignal,source?:Blob)=>{
     const body=source??selection?.file;
     if(!body) throw new Error('Choose a local video.');
+    if(browserOnly){
+      const wav=await (await import('./browser-export/client')).browserMedia('speech',body,signal);
+      const audio=readSpeechWav(new Uint8Array(await wav.arrayBuffer()));
+      if(!audio) throw new Error('The browser could not read the waveform.');
+      const count=Math.min(900,Math.max(120,Math.ceil(audio.duration*10)));
+      return Array.from({length:count},(_,bucket)=>{
+        let peak=0;
+        const from=Math.floor(bucket*audio.frames/count),to=Math.floor((bucket+1)*audio.frames/count);
+        for(let i=from;i<to;i++) peak=Math.max(peak,Math.abs(audio.sample(i)));
+        return peak;
+      });
+    }
     const response=await fetch('/api/local-preview/waveform?duration='+(selection?.media.duration??demoMedia.duration),{
       method:'POST',headers:{'Content-Type':'application/octet-stream'},body,
       signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)]),
@@ -289,7 +337,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     if(!response.ok) throw new Error('Could not read the video waveform.');
     const {peaks}:{peaks:number[]}=await response.json();
     return peaks;
-  },[selection]);
+  },[selection,browserOnly]);
 
   async function audioProcessingResult(response:Response){
     if(!response.ok || !response.headers.get('Content-Type')?.startsWith('video/mp4')){
@@ -328,7 +376,9 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     setTranscribing(true);
     try{
       const form=new FormData();
-      form.set('video',source??selection?.file??await readSampleVideo(signal));
+      const video=source??selection?.file??await readSampleVideo(signal);
+      if(browserOnly) form.set('speech',await (await import('./browser-export/client')).browserMedia('speech',video,signal),'speech.wav');
+      else form.set('video',video);
       form.set('settings',JSON.stringify({editor,spoken}));
       const response=await fetch('/api/local-preview/align',{method:'POST',body:form,signal});
       const result=await response.json().catch(()=>null);
@@ -369,11 +419,14 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
       <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} exportProjectId={scope} onExport={scope&&localPreview?exportVideo:undefined}
+        browserOnly={browserOnly} proxyVideo={browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
+        rendererLink={browserModeEnabled && scope?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
+          label:browserOnly?'Open separate FFmpeg editor':'Open browser editor'}:undefined}
         onTranscribe={scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
         onAlign={localPreview?alignVideo:undefined}
-        onGenerateMask={localPreview?generateSubjectMask:undefined}
-        onCleanAudio={localPreview?enhanceAudio:undefined}
-        onImportAudio={localPreview?importAudio:undefined} onChooseVideo={scope?()=>fileInput.current?.click():openStudio}
+        onGenerateMask={localPreview && !browserOnly?generateSubjectMask:undefined}
+        onCleanAudio={localPreview && !browserOnly?enhanceAudio:undefined}
+        onImportAudio={localPreview && !browserOnly?importAudio:undefined} onChooseVideo={scope?()=>fileInput.current?.click():openStudio}
         onFinishProject={scope && (selection || snapshot?.mediaKey) ? finishAccountProject : undefined}
         onRemoveVideo={scope?()=>void removeVideo(true):undefined}
         onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}

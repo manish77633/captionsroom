@@ -1,10 +1,10 @@
 import type {Page} from '@playwright/test';
-import {defaultStyle,type Caption} from '../../shared/editor';
+import {defaultStyle,type Caption,type Editor} from '../../shared/editor';
 
 export const fixtureProjectId='0123456789abcdef01234567';
 
-export async function openAccountPreview(page:Page,captions:Caption[]=[]){
-  let saved={revision:0,editor:{style:defaultStyle,captions},mediaKey:undefined as string|undefined};
+export async function openAccountPreview(page:Page,captions:Caption[]=[],initialEditor:Editor={style:defaultStyle,captions}){
+  let saved={revision:0,editor:initialEditor,mediaKey:undefined as string|undefined};
   const path='**/api/tab/*/projects/'+fixtureProjectId;
   await page.route(path,route=>route.fulfill({json:{
     id:fixtureProjectId,name:'Test project',accountPreview:true,previewOwner:fixtureProjectId,
@@ -17,4 +17,5 @@ export async function openAccountPreview(page:Page,captions:Caption[]=[]){
     return route.fulfill({json:{revision:saved.revision}});
   });
   await page.goto('/editor/'+fixtureProjectId);
+  return ()=>saved.editor;
 }

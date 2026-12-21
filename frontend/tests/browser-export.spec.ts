@@ -1,0 +1,312 @@
+import {execFile} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {mkdir, readdir, copyFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+import {promisify} from 'node:util';
+import {expect, test, type Page} from '@playwright/test';
+import {editorSchema, templates} from '../../shared/editor';
+import {renderArguments, writeCaptionRenderFiles} from '../../worker/src/media';
+import {BufferSource, Input, OGG} from 'mediabunny';
+import {fixtureProjectId, openAccountPreview} from './account-preview-fixture';
+
+const ffmpeg=process.env.TEST_FFMPEG_PATH;
+const ffprobe=process.env.TEST_FFPROBE_PATH;
+const source=resolve('public/mr-finance-demo.mp4');
+const demoCaptions=editorSchema.shape.captions.parse(JSON.parse(readFileSync(new URL('../app/preview/demo-captions.json',import.meta.url),'utf8')));
+const execute=promisify(execFile);
+const media=(binary:string,args:string[],cwd?:string)=>execute(binary,args,{cwd,encoding:'buffer',maxBuffer:24*1024*1024}).then(r=>r.stdout);
+const ff=(args:string[],cwd?:string)=>media(ffmpeg!,['-hide_banner','-loglevel','error','-y',...args],cwd);
+const fps=30;
+const account={mediaLimits:{tier:'web-studio',clipSeconds:900}};
+
+test.skip(process.env.TEST_BROWSER_EXPORT!=='1' || !ffmpeg || !ffprobe,'Requires the opt-in local dev server, Edge and FFmpeg tools.');
+
+async function fixture(directory:string,seconds:30|60|150,marks:number[]){
+  const longer=seconds!==30;
+  const offset=longer?.18:0;
+  const pulses=(shift:number)=>marks.map(t=>`between(t,${t-shift},${t-shift+.12})`).join('+');
+  const raw=join(directory,longer?'unrotated.mp4':'source.mp4');
+  await ff(['-stream_loop','-1','-i',source,'-f','lavfi','-i',`aevalsrc='0.65*sin(2*PI*3700*t)*(${pulses(offset)})':s=48000`,
+    '-filter_complex',`[0:v]scale=480:854,setsar=1,drawbox=x=0:y=0:w=80:h=80:color=magenta:t=fill:enable='${pulses(0)}'${longer?",select='not(eq(mod(n,7),3))',transpose=clock":''}[v];`+
+    `[0:a]volume='if(lt(t,0.65),0,.30)':eval=frame[a];[a][1:a]amix=normalize=0,asetpts=PTS+${offset}/TB[out]`,
+    '-map','[v]','-map','[out]','-t',String(longer?seconds-.02:seconds),'-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-fps_mode','vfr',
+    '-c:a','aac','-b:a','192k',raw]);
+  if(!longer) return raw;
+  const rotated=join(directory,'source.mp4');
+  await ff(['-display_rotation','90','-i',raw,'-map','0','-c','copy',rotated]);
+  return rotated;
+}
+
+async function inspect(file:string,marks:number[]){
+  const probe=async(args:string[])=>JSON.parse((await media(ffprobe!,['-v','error',...args,'-of','json',file])).toString());
+  const [info,frames,pixels,pcm]=await Promise.all([
+    probe(['-show_streams']),probe(['-select_streams','v','-show_frames','-show_entries','frame=best_effort_timestamp_time']),
+    ff(['-i',file,'-an','-vf','crop=12:12:12:12,scale=1:1,format=rgb24','-fps_mode','passthrough','-f','rawvideo','pipe:1']),
+    ff(['-i',file,'-vn','-af','aresample=48000:async=1:first_pts=0,bandpass=f=3700:width_type=h:w=200',
+      '-ac','1','-ar','48000','-f','s16le','pipe:1']),
+  ]);
+  expect(info.streams.map((track:{codec_name:string})=>track.codec_name)).toEqual(['h264','aac']);
+  expect(pixels.length/3).toBe(frames.frames.length);
+  const videoTimes=frames.frames.flatMap((frame:{best_effort_timestamp_time:string},i:number)=>
+    pixels[i*3]>180 && pixels[i*3+1]<55 && pixels[i*3+2]>160?[Number(frame.best_effort_timestamp_time)]:[]);
+  const timing=marks.map(mark=>{
+    const video=videoTimes.find((time:number)=>Math.abs(time-mark)<.1);
+    let audio:number|undefined;
+    for(let sample=Math.floor((mark-.08)*48000);sample<Math.floor((mark+.12)*48000);sample+=48){
+      let power=0;
+      for(let i=sample;i<sample+48;i++) power+=(pcm.readInt16LE(i*2)/32768)**2;
+      if(power/48>.02){audio=sample/48000;break;}
+    }
+    expect(video,`visual marker at ${mark}`).toBeDefined();
+    expect(audio,`audio marker at ${mark}`).toBeDefined();
+    return {video:video!,audio:audio!,skewMs:Math.round((audio!-video!)*1000)};
+  });
+  return {tracks:info.streams.map((track:{start_time:string;duration:string;width?:number;height?:number;avg_frame_rate:string})=>
+    ({start:Number(track.start_time),duration:Number(track.duration),width:track.width,height:track.height,fps:track.avg_frame_rate})),timing};
+}
+
+async function exportControls(page:Page,resolution='720',fps='30',quality='standard'){
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Export video'});
+  for(const [label,value] of [['Resolution',resolution],['Frame rate',fps],['Quality',quality]]){
+    await panel.locator('label').filter({hasText:label}).locator('select').selectOption(value,{timeout:5000});
+  }
+  return page.getByRole('button',{name:'Download captioned MP4'});
+}
+
+async function expectSpeechUpload(page:Page,seconds:number,fixtureCaptions=demoCaptions.slice(0,1)){
+  let uploaded=false;
+  await page.route(`**/api/tab/*/projects/${fixtureProjectId}/local-transcribe?*`,async route=>{
+    expect(route.request().headers()['content-type']).toBe('audio/ogg');
+    const payload=route.request().postDataBuffer();
+    expect(payload).toBeTruthy();
+    using speech=new Input({source:new BufferSource(payload!),formats:[OGG]});
+    expect(await (await speech.getPrimaryAudioTrack())?.getCodec()).toBe('opus');
+    expect(await speech.computeDuration()).toBeCloseTo(seconds,1);
+    expect(payload!.byteLength).toBeLessThan(seconds*6500);
+    await test.info().attach('browser-speech.ogg',{body:payload!,contentType:'audio/ogg'});
+    uploaded=true;
+    if(process.env.TEST_BROWSER_LIVE_SPEECH==='1'){
+      const port=process.env.LOCAL_PREVIEW_PORT??'5001';
+      const token=readFileSync(new URL(`../../storage/local-render-access-${port}`,import.meta.url),'utf8');
+      const target=new URL(route.request().url());
+      target.pathname='/api/local-preview/transcribe';
+      const response=await route.fetch({url:target.href,headers:{...route.request().headers(),'x-captionroom-render-access':token},postData:payload!});
+      expect(response.ok(),response.ok()?'Speech provider response':await response.text()).toBeTruthy();
+      await route.fulfill({response});
+    } else await route.fulfill({json:{captions:fixtureCaptions}});
+  });
+  return ()=>expect(uploaded).toBe(true);
+}
+
+for(const seconds of [30,60,150] as const){
+  test(`${seconds}s Hindi browser MP4 against FFmpeg`,async({page},testInfo)=>{
+    test.setTimeout(seconds===150?420_000:180_000);
+    const directory=testInfo.outputPath();
+    await mkdir(directory,{recursive:true});
+    // The first flash is on a real 24 fps source frame, including the VFR variant.
+    const marks=[1.04,seconds/2,seconds===150?149.45:seconds-.6];
+    const input=await fixture(directory,seconds,marks);
+    const captions=editorSchema.parse({style:templates['Shadow plate'],captions:demoCaptions.filter(cue=>cue.end<30)}).captions;
+    if(seconds>30){
+      // The source loops at the demo's actual duration. Keep saved timestamps as full-precision seconds.
+      const loop=1055/24;
+      const firstSegment=[...captions];
+      for(let start=loop;start<seconds;start+=loop){
+        captions.push(...firstSegment.filter(cue=>cue.end+start<seconds).map(cue=>({...cue,id:`${start}-${cue.id}`,
+          start:cue.start+start,end:cue.end+start,words:cue.words?.map(word=>({...word,start:word.start+start,end:word.end+start}))})));
+      }
+    }
+    await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+    const snapshot=await openAccountPreview(page,captions);
+    await page.getByLabel('Choose local video').setInputFiles(input);
+    await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+    await page.getByRole('button',{name:'Templates',exact:true}).click();
+    await page.getByRole('button',{name:'Shadow plate',exact:true}).click();
+    let ffmpegRequests=0;
+    await page.route('**/api/**/local-exports?*',route=>{ffmpegRequests++;return route.abort();});
+    const fps=seconds===150?60:30;
+    const button=await exportControls(page,'720',String(fps));
+    if(seconds===30){
+      const canceled=page.waitForEvent('worker',{timeout:12_000});
+      await button.click();
+      const worker=await canceled;
+      const closed=worker.waitForEvent('close');
+      await expect(page.getByRole('heading',{name:'Rendering captions'})).toBeVisible({timeout:12_000});
+      await page.getByRole('button',{name:'Cancel export'}).click();
+      await closed;
+      await expect(button).toBeEnabled();
+      await expect(page.getByText('MP4 ready')).toHaveCount(0);
+    }
+    const pending=page.waitForEvent('download',{timeout:seconds===150?240_000:120_000});
+    const started=Date.now();
+    await button.click();
+    const download=await pending;
+    const browserMs=Date.now()-started;
+    const rendered=join(directory,'browser.mp4');
+    await download.saveAs(rendered);
+    expect(ffmpegRequests).toBe(0);
+    expect(snapshot().captions).toEqual(captions);
+    await page.reload();
+    await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',captions[0].text);
+    expect(snapshot().captions).toEqual(captions);
+
+    await page.route('**/phase-one-output.mp4',route=>route.fulfill({path:rendered,contentType:'video/mp4'}));
+    const playback=await page.evaluate(async()=>{
+      const video=document.createElement('video');
+      video.muted=true;
+      video.src='/phase-one-output.mp4';
+      await video.play();
+      const frameTime=()=>new Promise<number>(resolve=>video.requestVideoFrameCallback((_,frame)=>resolve(frame.mediaTime)));
+      const first=await frameTime();
+      const advanced=await frameTime()>first;
+      video.pause();
+      return {advanced,width:video.videoWidth,height:video.videoHeight,error:video.error?.code};
+    });
+    expect(playback).toEqual({advanced:true,width:720,height:1282,error:undefined});
+
+    await mkdir(join(directory,'caption-fonts'),{recursive:true});
+    for(const font of await readdir(resolve('public/caption-fonts'))){
+      if(font.endsWith('.ttf')) await copyFile(resolve('public/caption-fonts',font),join(directory,'caption-fonts',font));
+    }
+    await writeCaptionRenderFiles(directory,snapshot(),720,1282);
+    const referenceStart=Date.now();
+    await ff(renderArguments(input,720,1282,'standard',true,false,false,undefined,1,[],undefined,fps),directory);
+    const ffmpegMs=Date.now()-referenceStart;
+    const reference=join(directory,'render.mp4');
+    const measured=await Promise.all([input,rendered,reference].map(file=>inspect(file,marks)));
+    console.info(JSON.stringify({seconds,browserMs,ffmpegMs,source:measured[0],browser:measured[1],ffmpeg:measured[2]}));
+    if(seconds>30){
+      expect(measured[0].tracks[0].fps).not.toBe('24/1');
+      expect(measured[0].tracks[1].start).toBeGreaterThan(.14);
+      expect(measured[1].tracks[1].start).toBeCloseTo(measured[0].tracks[1].start,3);
+    }
+    for(const [index,mark] of measured[1].timing.entries()){
+      if(seconds!==150) expect(Math.abs(mark.skewMs)).toBeLessThanOrEqual(34);
+      // The longer VFR source itself has late flashes where source frames were dropped.
+      expect(Math.abs(mark.skewMs-measured[0].timing[index].skewMs)).toBeLessThanOrEqual(Math.ceil(1000/fps));
+    }
+    if(seconds===30){
+      // First word changes to the second at .46s. Decode the caption area at neighboring output frames.
+      for(const [name,file] of [['browser',rendered],['ffmpeg',reference]]){
+        const centers=[];
+        for(const time of [.433,name==='browser'?.466:.5,.7,3.2,16.65]){
+          const output=join(directory,`${name}-${time}.png`);
+          await ff(['-ss',String(time),'-i',file,'-frames:v','1','-vf','crop=720:320:0:850',output]);
+          const rgb=await ff(['-i',output,'-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+          let pixels=0, sumX=0;
+          for(let i=0;i<rgb.length;i+=3){
+            const [r,g,b]=rgb.subarray(i,i+3);
+            if(r>165 && g>200 && b>55 && b<165 && g-r>10){pixels++;sumX+=(i/3)%720;}
+          }
+          if(time===3.2) expect(pixels,`${name} at ${time}s`).toBeLessThan(10);
+          else expect(pixels,`${name} at ${time}s`).toBeGreaterThan(30);
+          centers.push(sumX/pixels);
+        }
+        expect(centers[1]-centers[0]).toBeGreaterThan(15);
+        expect(Math.abs(centers[2]-centers[1])).toBeLessThan(6);
+      }
+    }
+  });
+}
+
+test('unsupported caption effects fail without an FFmpeg request',async({page},testInfo)=>{
+  test.setTimeout(60_000);
+  const captions=editorSchema.parse({style:templates['Shadow plate'],captions:demoCaptions.slice(0,1)}).captions;
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await openAccountPreview(page,captions,{style:templates['Liquid Glass'],builtInTemplate:'Liquid Glass',captions});
+  const path=testInfo.outputPath('local.mp4');
+  await mkdir(testInfo.outputDir,{recursive:true});
+  await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',path]);
+  await page.getByLabel('Choose local video').setInputFiles(path);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  const ffmpegRequests:string[]=[];
+  page.on('request',request=>{if(request.method()==='POST' && /local-exports|local-preview\/render/.test(request.url())) ffmpegRequests.push(request.url());});
+  const button=await exportControls(page);
+  await button.click();
+  await expect(page.getByRole('alert').filter({hasText:'a template or effect that browser export does not yet support'})).toBeVisible();
+  expect(ffmpegRequests).toEqual([]);
+  await page.getByRole('button',{name:'Open separate FFmpeg editor'}).click();
+  await expect(page).toHaveURL(/renderer=ffmpeg#export$/);
+  await expect(page.getByRole('button',{name:'Open browser editor'})).toBeVisible();
+  await page.route(`**/api/tab/*/projects/${fixtureProjectId}/local-exports?*`,async route=>{
+    const port=process.env.LOCAL_PREVIEW_PORT??'5001';
+    const token=readFileSync(new URL(`../../storage/local-render-access-${port}`,import.meta.url),'utf8');
+    await route.continue({url:new URL('/api/local-preview/render',route.request().url()).href,
+      headers:{...route.request().headers(),'x-captionroom-render-access':token}});
+  });
+  const legacy=await exportControls(page);
+  const download=page.waitForEvent('download',{timeout:40_000});
+  await legacy.click();
+  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+  expect(ffmpegRequests).toHaveLength(1);
+});
+
+test('preview proxy, browser speech encoding and 4K 60 fps export',async({page},testInfo)=>{
+  test.setTimeout(180_000);
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('source.mp4');
+  await ff(['-f','lavfi','-i','testsrc2=size=3840x2160:rate=60','-i',source,'-map','0:v:0','-map','1:a:0',
+    '-t','3','-c:v','libx264','-threads','4','-preset','ultrafast','-c:a','aac',input]);
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  const draft=await openAccountPreview(page);
+  const verifyUpload=await expectSpeechUpload(page,3);
+  await page.getByLabel('Choose local video').setInputFiles(input);
+  await page.waitForFunction(()=>document.querySelector<HTMLVideoElement>('.frame video')?.videoWidth===640,{},{timeout:60_000});
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await page.getByRole('button',{name:'Generate subtitles',exact:true}).click();
+  await expect(page.locator('.compact-caption').first()).toBeVisible({timeout:100_000});
+  verifyUpload();
+  await expect.poll(()=>draft().captions[0]?.words?.length??0).toBeGreaterThan(0);
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Speech highlight',exact:true}).click();
+  const mp4=await exportControls(page,'4k','60','high');
+  const pending=page.waitForEvent('download',{timeout:100_000});
+  await mp4.click();
+  const rendered=testInfo.outputPath('4k60.mp4');
+  await (await pending).saveAs(rendered);
+  const tracks=JSON.parse((await media(ffprobe!,['-v','error','-show_entries','stream=codec_name,width,height,avg_frame_rate',
+    '-of','json',rendered])).toString()).streams;
+  expect(tracks[0]).toMatchObject({codec_name:'h264',width:3840,height:2160,avg_frame_rate:'60/1'});
+  expect(tracks[1].codec_name).toBe('aac');
+});
+
+test('150s Hindi speech uses browser audio for Generate and Sync',async({page},testInfo)=>{
+  test.setTimeout(360_000);
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('speech-source.mp4');
+  await ff(['-stream_loop','-1','-i',source,'-t','150','-vf','scale=320:568,setsar=1',
+    '-c:v','libx264','-preset','ultrafast','-c:a','aac',input]);
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  const draft=await openAccountPreview(page);
+  const verifyUpload=await expectSpeechUpload(page,150);
+  await page.getByLabel('Choose local video').setInputFiles(input);
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await page.locator('#caption-generation-options select').first().selectOption('Hindi');
+  await page.getByRole('button',{name:'Generate subtitles',exact:true}).click();
+  await expect(page.locator('.compact-caption').first()).toBeVisible({timeout:150_000});
+  verifyUpload();
+  await expect.poll(()=>draft().captions[0]?.words?.length??0).toBeGreaterThan(0);
+  if(process.env.TEST_BROWSER_LIVE_SPEECH==='1') expect(draft().captions.at(-1)?.end).toBeGreaterThan(120);
+  if(process.env.TEST_BROWSER_LIVE_SYNC!=='1') return;
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/local-preview/align'),{timeout:150_000});
+  await page.getByRole('button',{name:'Fix sync with audio'}).click();
+  const aligned=await response;
+  expect(aligned.ok(),aligned.ok()?'Alignment response':await aligned.text()).toBeTruthy();
+  const {captions}=await aligned.json();
+  expect(captions.some((caption:{timingSource?:string;timingReview?:boolean})=>caption.timingSource==='aligned' && !caption.timingReview)).toBeTruthy();
+  await expect(page.getByText(/caption[s]? aligned\./)).toBeVisible();
+  if(process.env.TEST_BROWSER_LIVE_SPEECH!=='1') return;
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Speech highlight',exact:true}).click();
+  const mp4=await exportControls(page);
+  const pending=page.waitForEvent('download',{timeout:150_000});
+  await mp4.click();
+  const output=testInfo.outputPath('generated-and-aligned.mp4');
+  await (await pending).saveAs(output);
+  expect(draft().captions).toEqual(captions);
+  const result=JSON.parse((await media(ffprobe!,['-v','error','-show_entries','format=duration:stream=codec_name,avg_frame_rate',
+    '-of','json',output])).toString());
+  expect(Number(result.format.duration)).toBeCloseTo(150,1);
+  expect(result.streams).toEqual([{codec_name:'h264',avg_frame_rate:'30/1'},{codec_name:'aac',avg_frame_rate:'0/0'}]);
+});

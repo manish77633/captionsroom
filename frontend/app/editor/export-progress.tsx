@@ -20,7 +20,7 @@ export function ExportProgressCard({progress,onCancel,cancelling}: {
     <div className="export-meter"><span>Processing</span><strong>{percent===undefined?'':percent+'%'}</strong>
       <progress aria-label="Export progress" max={100} value={percent} />
     </div>
-    <div className="export-stage" key={progress.stage} role="status"><h3>{title}</h3><p>{text}</p></div>
+    <div className="export-stage" key={progress.stage} role="status"><h3>{title}</h3><p>{progress.detail??text}</p></div>
     <button type="button" disabled={cancelling} onClick={onCancel}>{cancelling?'Please wait…':'Cancel export'}</button>
   </div>;
 }

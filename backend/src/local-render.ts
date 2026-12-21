@@ -16,6 +16,8 @@ import { parseCustomFont } from '../../shared/custom-font.js';
 import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles, type ExtraOverlay } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
+import { maxSpeechWavBytes, readSpeechWav } from '../../shared/browser-speech.js';
+import { BufferSource, Input, OGG } from 'mediabunny';
 
 const metadataSchema=exportSettings.extend({
   omitAudio:z.boolean().optional(),
@@ -85,7 +87,8 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
   const usage=geminiQuota.usage();
   if(!mockTranscription&&(usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
   next();
-},express.raw({type:'application/octet-stream',limit:maxVideoBytes,inflate:false}),async(req,res)=>{
+},(req,res,next)=>express.raw({type:['application/octet-stream','audio/wav','audio/ogg'],
+  limit:req.is('audio/ogg')?8*1024**2:req.is('audio/wav')?maxSpeechWavBytes:maxVideoBytes,inflate:false})(req,res,next),async(req,res)=>{
   const preferences=language.safeParse({spoken:req.query.spoken,script:req.query.script,target:req.query.target});
   if(!preferences.success || !Buffer.isBuffer(req.body) || !req.body.length){
     res.status(400).json({error:'Choose a supported video and valid language options.'});return;
@@ -97,13 +100,30 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
   let audioReady=false;
   try {
     directory=await mkdtemp(join(tmpdir(),'captionroom-transcribe-'));
-    await writeFile(join(directory,'source.media'),req.body,{signal:abort.signal});
-    const info=JSON.parse(await runMedia(ffprobe,['-v','error',...videoInputOptions,
-      '-show_entries','stream=codec_type:format=duration','-of','json','source.media'],directory,abort.signal));
-    const duration=Number(info.format?.duration);
-    if(!Number.isFinite(duration) || duration<=0 || duration>900 ||
-      !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='video') ||
-      !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='audio')){
+    const opus=Boolean(req.is('audio/ogg'));
+    const browserAudio=opus || Boolean(req.is('audio/wav'));
+    let duration=0;
+    let validTracks=false;
+    if(opus){
+      using input=new Input({source:new BufferSource(req.body),formats:[OGG]});
+      const tracks=await input.getTracks();
+      const track=tracks[0];
+      if(tracks.length===1 && track.isAudioTrack() && await track.getCodec()==='opus' && await track.getNumberOfChannels()===1){
+        duration=await input.computeDuration([track]);
+        validTracks=true;
+      }
+    } else if(browserAudio){
+      const wav=readSpeechWav(req.body);
+      duration=wav?.duration??0;
+      validTracks=Boolean(wav);
+    } else {
+      await writeFile(join(directory,'source.media'),req.body,{signal:abort.signal});
+      const info=JSON.parse(await runMedia(ffprobe,['-v','error',...videoInputOptions,
+        '-show_entries','stream=codec_type:format=duration','-of','json','source.media'],directory,abort.signal));
+      duration=Number(info.format?.duration);
+      validTracks=['video','audio'].every(codec=>info.streams?.some((stream:{codec_type:string})=>stream.codec_type===codec));
+    }
+    if(!Number.isFinite(duration) || duration<=0 || duration>900 || !validTracks){
       res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
     }
     const seconds=Math.ceil(duration);
@@ -115,8 +135,10 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
       res.status(429).json({error:'This video exceeds your remaining monthly generation allowance.'});return;
     }
     const audio=transcriptionAudio(useDeepgram);
-    await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media',
-      ...audio.args,'-t',String(duration),audio.name],directory,abort.signal);
+    const audioName=opus?'speech.ogg':browserAudio?'speech.wav':audio.name;
+    if(browserAudio) await writeFile(join(directory,audioName),req.body,{signal:abort.signal});
+    else await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media',
+      ...audio.args,'-t',String(duration),audioName],directory,abort.signal);
     audioReady=true;
     abort.signal.throwIfAborted();
     if(mockTranscription){
@@ -129,7 +151,7 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
     }
     const limit=geminiQuota.start();
     if(limit){sendQuotaLimit(res,limit);return;}
-    const result=await transcriber!.transcribe(join(directory,audio.name),duration,preferences.data,abort.signal);
+    const result=await transcriber!.transcribe(join(directory,audioName),duration,preferences.data,abort.signal);
     abort.signal.throwIfAborted();
     if(!result.captions.length){
       res.status(422).json({error:'No clear speech was found in this video.'});return;
@@ -198,22 +220,31 @@ app.post('/api/local-preview/align',requireLocalOrigin,allowLocalRequest,async(_
     }
     const form=await new Request('http://localhost',{method:'POST',headers:{'Content-Type':contentType},
       body:req.body as Buffer<ArrayBuffer>}).formData();
-    const video=form.get('video'),settings=form.get('settings');
-    if(!(video instanceof File) || !video.size || video.size>maxVideoBytes || typeof settings!=='string' || settings.length>1_000_000){
+    const speech=form.get('speech'),source=speech??form.get('video'),settings=form.get('settings');
+    if(!(source instanceof File) || !source.size || source.size>(speech?maxSpeechWavBytes:maxVideoBytes) || typeof settings!=='string' || settings.length>1_000_000){
       res.status(400).json({error:'Choose a supported video and valid captions.'});return;
     }
     const input=z.object({editor:editorSchema,spoken:language.shape.spoken}).parse(JSON.parse(settings));
     const captions=input.editor.captions;
     if(!captions.some(cue=>cue.text.trim())){res.status(400).json({error:'Add or generate captions before fixing sync.'});return;}
     directory=await mkdtemp(join(tmpdir(),'captionroom-align-'));
-    await pipeline(video.stream(),createWriteStream(join(directory,'source.media')),{signal:abort.signal});
-    const info=JSON.parse(await runMedia(ffprobe,['-v','error',...videoInputOptions,'-show_entries','stream=codec_type:format=duration','-of','json','source.media'],directory,abort.signal));
-    const duration=Number(info.format?.duration);
-    if(!Number.isFinite(duration) || duration<=0 || duration>900 || !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='audio')){
-      res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
+    let duration:number;
+    if(speech){
+      const bytes=new Uint8Array(await source.arrayBuffer());
+      const wav=readSpeechWav(bytes);
+      if(!wav){res.status(422).json({error:'Could not read browser speech samples for alignment.'});return;}
+      duration=wav.duration;
+      await writeFile(join(directory,'audio.wav'),bytes,{signal:abort.signal});
+    } else {
+      await pipeline(source.stream(),createWriteStream(join(directory,'source.media')),{signal:abort.signal});
+      const info=JSON.parse(await runMedia(ffprobe,['-v','error',...videoInputOptions,'-show_entries','stream=codec_type:format=duration','-of','json','source.media'],directory,abort.signal));
+      duration=Number(info.format?.duration);
+      if(!Number.isFinite(duration) || duration<=0 || duration>900 || !info.streams?.some((stream:{codec_type:string})=>stream.codec_type==='audio')){
+        res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
+      }
+      await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media','-map','0:a:0','-vn',
+        '-af','aresample=async=1:first_pts=0','-ar','16000','-ac','1','-c:a','pcm_s16le','-t',String(duration),'audio.wav'],directory,abort.signal);
     }
-    await runMedia(ffmpeg,['-nostdin','-v','error',...videoInputOptions,'-i','source.media','-map','0:a:0','-vn',
-      '-af','aresample=async=1:first_pts=0','-ar','16000','-ac','1','-c:a','pcm_s16le','-t',String(duration),'audio.wav'],directory,abort.signal);
     await writeFile(join(directory,'editor.json'),JSON.stringify({duration,captions}));
     const spoken=input.spoken==='Hindi'?'hi':input.spoken==='English'?'en':'auto';
     await runMedia(alignmentPython,[alignmentScript,'audio.wav','editor.json','aligned.json',spoken,process.env.LOCAL_ALIGNMENT_MODEL || 'small'],
