@@ -80,6 +80,8 @@ See [progress](docs/PROGRESS.md) for verified results and outstanding acceptance
 
 ## Documentation
 
+- [Browser-first implementation plan](docs/BROWSER-FIRST-IMPLEMENTATION-PLAN.md)
+
 - [NEW SYSTEM SETUP](README-SETUP.md)
 - [RESEARCH](docs/RESEARCH.md)
 - [ARCHITECTURE](docs/ARCHITECTURE.md)

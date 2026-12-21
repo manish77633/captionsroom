@@ -234,12 +234,13 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
       if(extras?.brollFiles?.size){
         for(const [id,brollFile] of extras.brollFiles) data.set(`broll:${id}`,brollFile,brollFile.name);
       }
-      data.set('settings',JSON.stringify({editor,...settings}));
+      const {purchaseId,...renderSettings}=settings;
+      data.set('settings',JSON.stringify({editor,...renderSettings}));
       const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
       let target='/api/local-preview/render';
       if(scope){
         await api('/account');
-        target=(await tabApiUrl('/projects/'+scope+'/local-exports'))+'?'+new URLSearchParams({name:filename});
+        target=(await tabApiUrl('/projects/'+scope+'/local-exports'))+'?'+new URLSearchParams({name:filename,...(purchaseId?{purchaseId}:{})});
       }
       const rendered=await requestExport(target,data,onProgress,signal);
       signal.throwIfAborted();
@@ -367,7 +368,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits}: {scope?:string;sn
     {scope && !restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
-      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} onExport={localPreview?exportVideo:undefined}
+      <StudioPreview key={selection?.media.id || (showSample?'sample':'empty')} media={selection?.media} mediaLimits={mediaLimits} empty={!selection && !showSample} exportProjectId={scope} onExport={scope&&localPreview?exportVideo:undefined}
         onTranscribe={scope && localPreview?transcribeVideo:undefined} onRequestGeneration={scope?undefined:openStudio}
         onAlign={localPreview?alignVideo:undefined}
         onGenerateMask={localPreview?generateSubjectMask:undefined}

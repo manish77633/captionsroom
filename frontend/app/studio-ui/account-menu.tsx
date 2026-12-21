@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ChevronDown, LayoutDashboard, LogOut, Settings, UserRound } from 'lucide-react';
+import { ChevronDown, FolderOpen, LayoutDashboard, LogOut, Settings, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import './account-menu.css';
 
@@ -15,7 +15,7 @@ export function Avatar({name='',picture}:{name?:string;picture?:string}){
   </span>;
 }
 
-export function AccountMenu({account,onLogout,signingOut}:{account:{name:string;email:string;role:string;picture?:string;googleAccount?:boolean};onLogout?:()=>void;signingOut?:boolean}){
+export function AccountMenu({account,onLogout,signingOut,showProjects}:{account:{name:string;email:string;role:string;picture?:string;googleAccount?:boolean};onLogout?:()=>void;signingOut?:boolean;showProjects?:boolean}){
   const menu=useRef<HTMLDetailsElement>(null);
   const close=()=>{if(menu.current)menu.current.open=false;};
   useEffect(()=>{
@@ -37,6 +37,7 @@ export function AccountMenu({account,onLogout,signingOut}:{account:{name:string;
         <Avatar name={account.name} picture={account.picture}/>
         <div><strong>{account.name}</strong><p>{account.email}</p>{account.googleAccount && <small>Google account</small>}</div>
       </div>
+      {showProjects && <Link href="/studio" onClick={close}><FolderOpen size={16}/> Projects</Link>}
       <Link href="/profile" onClick={close}><UserRound size={16}/> Profile</Link>
       <Link href={account.role==='admin'?'/admin':'/dashboard'} onClick={close}><LayoutDashboard size={16}/> Dashboard</Link>
       <Link href="/account" onClick={close}><Settings size={16}/> Account settings</Link>

@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 
-export function PaneDivider({label, axis, direction=1, value, min, max, onResize}:{
+export function PaneDivider({label, axis, direction=1, className, value, min, max, onResize}:{
   label:string;
   axis:'x'|'y';
   direction?:1|-1;
+  className?:string;
   value:number;
   min:number;
   max:number;
@@ -23,7 +24,7 @@ export function PaneDivider({label, axis, direction=1, value, min, max, onResize
     element?.addEventListener('wheel',gesture,{passive:false});
     return ()=>element?.removeEventListener('wheel',gesture);
   },[axis,min,max,onResize,value]);
-  return <div ref={divider} className="pane-divider" role="separator" tabIndex={0} aria-label={label}
+  return <div ref={divider} className={className?'pane-divider '+className:'pane-divider'} role="separator" tabIndex={0} aria-label={label}
     aria-orientation={axis==='x'?'vertical':'horizontal'}
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.min(max,value)}
     onPointerDown={event=>{

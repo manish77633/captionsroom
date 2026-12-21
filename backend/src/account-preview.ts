@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import {createApp,envSchema} from './app.js';
 import {billingEnv} from './billing.js';
-import {User, Session, Project, Processing} from '../../shared/db.js';
+import {User, Session, Project, Processing, ExportPurchase} from '../../shared/db.js';
 
 const mockMode=process.env.CAPTIONROOM_ADAPTER_MODE==='mock';
 const mockMongo=process.env.MOCK_MONGODB_URI ?? 'mongodb://127.0.0.1:27017';
@@ -33,6 +33,8 @@ const env=envSchema.parse({
   MONGODB_URI:mockMode?mockMongo:process.env.MONGODB_URI,
   FRONTEND_URL:process.env.ACCOUNT_PREVIEW_FRONTEND_URL ?? 'http://localhost:3000',
   PORT:process.env.ACCOUNT_PREVIEW_PORT,
+  SMTP_URL:mockMode?undefined:process.env.SMTP_URL,
+  MAIL_FROM:mockMode?undefined:process.env.MAIL_FROM,
   GOOGLE_CLIENT_ID:process.env.GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET:process.env.GOOGLE_CLIENT_SECRET,
   REDIS_URL:'redis://127.0.0.1:6379',
@@ -44,7 +46,7 @@ const env=envSchema.parse({
   JWT_REFRESH_SECRET:randomBytes(48).toString('base64url'),
 });
 await mongoose.connect(env.MONGODB_URI,{dbName:process.env.ACCOUNT_PREVIEW_DB ?? 'captionroom_local_account_preview',serverSelectionTimeoutMS:6000});
-await Promise.all([User.init(),Session.init(),Project.init(),Processing.init()]);
+await Promise.all([User.init(),Session.init(),Project.init(),Processing.init(),ExportPurchase.init()]);
 await User.updateOne({email:adminEmail},{$set:{
   name:'Preview Administrator', role:'admin', disabled:false, hash:await bcrypt.hash(adminPassword,12),
 }},{upsert:true});

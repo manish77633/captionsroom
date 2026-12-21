@@ -1,5 +1,7 @@
 # Progress
 
+- Preserved the FFmpeg baseline on local branch `codex/ffmpeg-baseline-2026-12-21` and saved the [browser-first implementation plan](BROWSER-FIRST-IMPLEMENTATION-PLAN.md). This is a planning milestone; implementation and hosting acceptance remain pending.
+
 - Restored the Safe View guide above the preview video and made preset selection turn it on. Edge verified the toggle, guide stacking, preset selection and opacity at desktop and mobile widths.
 
 - Rebuilt the local Turbopack dev cache after an old browser tab referenced the removed ChevronUp chunk. A fresh Edge session opened the preview and word inspector without runtime errors.
@@ -543,3 +545,34 @@
 - Started Next.js on port 3000, the MongoDB-backed account preview API on port 5000, and the local FFmpeg renderer on port 5001. The home page, editor preview, proxied API and renderer health endpoints, and direct account API health endpoint returned HTTP 200.
 - The full API configuration needs valid JWT signing secrets and a frontend URL. The worker started with local media and temp paths but its queues reported connection errors. Local Redis was absent, so cloud job processing remains pending.
 - Updated local main to 81930b0 and restarted the account preview API. Added Save draft to local editors with a selected video, including signed-in account preview, using the existing persistence handler. Playwright verified the button on an uploaded local clip. The separate mobile Tutorials test could not find its expected heading. Vitest reported 102 passed and two skipped.
+
+## Signup email verification
+
+- Added SMTP verification, a resend cooldown, and backend upload and transcription checks. Optional Turnstile protects password signup when configured.
+- All 23 backend API tests passed, including verification link issuance, token redemption and reuse rejection, and media route gating. The configured SMTP hostname is a placeholder and failed DNS lookup. Inbox delivery and live Turnstile validation remain pending.
+
+- Studio and Account settings show verification send and resend controls with pending, SMTP accepted, and error states. The preview API restarted and its proxied health check and all 23 API tests passed. Inbox delivery and visual browser acceptance remain unverified.
+
+- Removed sticky positioning from the Templates scope controls so they scroll with the template cards. The focused Edge check verified that the controls scroll out of view, the Templates tab stays visible, and applying a project template still updates preview and subtitle export.
+
+- Restored the local subtitle renderer on port 5001 after requests failed with a refused connection. Proxied health and provider configuration checks passed, and live transcription of the bundled Hindi demo returned HTTP 200 with 23 captions. The user's clip was not used in the check.
+
+- Removed the Back to projects banner from the account editor to give the editing panes more height. Two focused Edge checks passed for editor scrolling, narrow layouts, and account preview generation controls.
+
+- Moved active template controls beneath the selected card row. Added scope-aware defaults reset and compact edit, reset, and remove icons. Three focused Edge checks passed, including restoring Rising Words defaults and keeping the icon buttons on one row at 390 px.
+
+- Added Admin Templates ordering for built-in presets and motion templates. Drag handles and move arrows update the draft, and saving publishes the order to the editor. The 24 API tests passed. Edge verified drag, mobile arrows, and gallery order using a simulated save response. The default monitor volume is 30%, verified in the browser.
+
+- Replaced the caption Curve button's rotation arrow with an arc icon. Edge verified that the button opens the Line arc control.
+
+## Mobile editor and administrator account controls
+
+- Added a touch and keyboard resize handle between the mobile preview and the lower panels, kept the header controls on one row at 320 px, moved Export to the preview toolbar, and added a live curve slider. Edge verified touch resize, header spacing at 320 and 390 px, live curve rendering, and the mobile Export icon. Both focused editor layout tests passed.
+- Added administrator-only manual Creator and Studio access, with server-side use in media and generation limits. Admin deletion requires an email confirmation and removes account records and owned storage. It waits for active jobs, unexpired upload links and nonterminal subscriptions. TypeScript, ESLint and 28 backend tests passed. Edge exercised the admin forms with intercepted writes. R2 cleanup used a mocked client and no live account was deleted.
+
+## Free MP4 checkout
+
+- Added a server-verified ₹9 Razorpay order per Free MP4 export. Captured orders bind to the signed-in owner and can only fund one export at a time. Paid plans and subtitle downloads do not use this charge. The development renderer rejects unsigned MP4 requests.
+- Added a mobile subscription review and branded Razorpay Standard Checkout. The 27 API tests passed, including exact amount verification and replay rejection. Edge passed mobile subscription and MP4 checkout with simulated provider responses. Live payment and merchant dashboard branding remain unverified.
+
+- Subscription and resume buttons now open the branded Razorpay checkout directly. The hosted link appears only if the embedded checkout fails to open. Edge verified the one-click flow at 390 px with simulated checkout.

@@ -1,15 +1,23 @@
 'use client';
 import Link from 'next/link';
+import Script from 'next/script';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { motion } from 'motion/react';
 import { Eye, EyeOff } from 'lucide-react';
-import { useEffect,useState } from 'react';
+import { useEffect,useRef,useState } from 'react';
 import { Brand } from './brand';
 import { tabApiUrl } from './tab-session';
 import { ApiError,api,message } from './api';
 import {safeReturnPath} from '../../shared/auth-destination';
+
+type Turnstile = {
+  render:(element:HTMLElement,options:{sitekey:string;action:string})=>string;
+  remove:(id:string)=>void;
+  reset:(id:string)=>void;
+};
+const turnstile=()=>(window as Window & {turnstile?:Turnstile}).turnstile;
 
 const forms={
   login:{title:'Welcome back',button:'Log in',endpoint:'login'},
@@ -19,6 +27,10 @@ const forms={
 };
 export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:string;returnTo?:string}){
   const {register,handleSubmit,formState:{isSubmitting}}=useForm<{name:string;email:string;password:string}>();
+  const challengeContainer=useRef<HTMLDivElement>(null);
+  const widget=useRef<string|undefined>(undefined);
+  const sitekey=mode==='signup'?process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY:undefined;
+  useEffect(()=>()=>{if(widget.current){turnstile()?.remove(widget.current);widget.current=undefined;}},[]);
   const [status,setStatus]=useState('');
   const [error,setError]=useState('');
   const [google,setGoogle]=useState('');
@@ -60,10 +72,14 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
     {returnTo==='/studio' && (mode==='login' || mode==='signup') && <p className="quiet">Log in or create an account to use your own video and generate subtitles.</p>}
     {googleError && <p role="alert" className="error">{googleError}</p>}
     {google && <a className="button" href={google}>Continue with Google</a>}
-    <form onSubmit={handleSubmit(async values=>{
+    <form onSubmit={handleSubmit(async (values,event)=>{
       setError('');setStatus('');
+      const formElement=event?.target;
+      const response=formElement instanceof HTMLFormElement && new FormData(formElement).get('cf-turnstile-response');
+      const challenge=typeof response==='string' && response?response:undefined;
+      if(sitekey && !challenge){setError('Complete the signup security check');return;}
       try {
-        const result=await api<{role?:string;redirectTo?:string}>('/auth/'+form.endpoint,'POST',{...values,token,returnTo});
+        const result=await api<{role?:string;redirectTo?:string}>('/auth/'+form.endpoint,'POST',{...values,token,returnTo,challenge});
         if(mode==='forgot-password') setStatus('If an account exists, a reset link will arrive by email.');
         else {
           await queryClient.cancelQueries();
@@ -71,6 +87,7 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
           router.replace(mode==='reset-password'?'/login':safeReturnPath(result.redirectTo,result.role)??(result.role==='admin'?'/admin':'/dashboard'));
         }
       } catch(e){
+        if(widget.current) turnstile()?.reset(widget.current);
         if(e instanceof ApiError && (e.message==='Service unavailable' || e.status===502 || e.status===503 || e.status===504)) {
           setError(mode==='signup'?'Registration is temporarily unavailable because the account server is offline.':'The account server is temporarily unavailable. Try again shortly.');
         } else setError(message(e));
@@ -88,6 +105,13 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
         </div>
       </div>}
       {error && <p role="alert" className="error">{error}</p>}{status && <p role="status">{status}</p>}
+      {sitekey && <>
+        <div ref={challengeContainer}/>
+        <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" onReady={()=>{
+          if(challengeContainer.current && !widget.current)
+            widget.current=turnstile()?.render(challengeContainer.current,{sitekey,action:'signup'});
+        }}/>
+      </>}
       <button className="accent" disabled={isSubmitting}>{isSubmitting?'Working…':form.button}</button>
     </form>
     {mode==='login' && <Link href="/forgot-password">Forgot password?</Link>}

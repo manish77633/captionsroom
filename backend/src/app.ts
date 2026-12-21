@@ -13,17 +13,18 @@ import { rateLimit } from 'express-rate-limit';
 import pino from 'pino';
 import { z } from 'zod';
 import { Queue } from 'bullmq';
-import { Types } from 'mongoose';
+import { Types,type QueryFilter } from 'mongoose';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import nodemailer from 'nodemailer';
+import {lookup} from 'node:dns/promises';
 import { onboardingList, replaceRetiredOnboardingMedia, starterVideos } from "../../shared/onboarding.js";
-import { User, Session, Project, Processing, OnboardingCatalog, Subscription, SubscriptionPayment } from '../../shared/db.js';
+import { User, Session, Project, Processing, OnboardingCatalog, TemplateOrderConfig, ExportPurchase, Subscription, SubscriptionPayment } from '../../shared/db.js';
 import { storageEnv, redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import {accountStorageUsage as usage,acquireAccountQuota,releaseAccountQuota} from '../../shared/account-storage.js';
 import {billingPlans,freeMonthlyGenerationMinutes} from '../../shared/billing.js';
-import {clipDurationError,exportAllowed,exportPolicies} from '../../shared/export-policy.js';
+import {clipDurationError,exportAllowed,exportPolicies,mp4ExportPricePaise} from '../../shared/export-policy.js';
 import { captionSchema, defaultStyle, editorSchema, language, exportSettings, queues, styleSchema, type QueueName } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import {
@@ -32,6 +33,8 @@ import {
 } from './uploads.js';
 import { addProcessingJob, scheduleProjectCleanup, startMaintenance, type JobQueues } from './maintenance.js';
 import { billingEnv, createBilling } from './billing.js';
+import {resolveTemplateOrder,templateOrderSchema} from '../../shared/template-order.js';
+import {purgeAccountMedia} from './account-purge.js';
 import { AuditEvent } from './audit-event.js';
 import { safeReturnPath } from '../../shared/auth-destination.js';
 import {localRenderAccessHeader,readLocalRenderAccess} from './local-render-access.js';
@@ -44,6 +47,7 @@ export const envSchema = storageEnv.extend({
   PORT:z.coerce.number().int().min(1).default(5000),
   MAX_UPLOAD_SIZE_MB:z.coerce.number().int().min(1).max(1024).default(256),
   SIGNED_URL_EXPIRY_SECONDS:z.coerce.number().int().min(60).max(3600).default(900),
+  TURNSTILE_SECRET_KEY:z.string().optional(),
   SMTP_URL:z.string().optional(), MAIL_FROM:z.string().optional(),
   MONTHLY_GENERATION_MINUTES:z.coerce.number().int().positive().default(freeMonthlyGenerationMinutes),
   GOOGLE_CLIENT_ID:z.string().trim().optional(), GOOGLE_CLIENT_SECRET:z.string().trim().optional(),
@@ -57,6 +61,20 @@ class HttpError extends Error {
 const fail = (status:number,message:string):never => {throw new HttpError(status,message);};
 const id = (value:unknown) => z.string().regex(/^[a-f0-9]{24}$/).parse(value);
 const email = z.email().max(254).transform(v=>v.toLowerCase());
+async function smtpTransport(connection:string){
+  const url=new URL(connection);
+  if(url.protocol==='smtps:' && url.hostname==='smtp.gmail.com' && (url.port==='' || url.port==='465')){
+    const {address}=await lookup(url.hostname,{family:4});
+    return nodemailer.createTransport({host:address,port:465,secure:true,tls:{servername:url.hostname},
+      auth:{user:decodeURIComponent(url.username),pass:decodeURIComponent(url.password)},
+      connectionTimeout:8000,greetingTimeout:8000,socketTimeout:10000});
+  }
+  url.searchParams.set('connectionTimeout','8000');
+  url.searchParams.set('greetingTimeout','8000');
+  url.searchParams.set('socketTimeout','10000');
+  return nodemailer.createTransport(url.toString());
+}
+const disposableDomains=new Set(['mailinator.com','guerrillamail.com','tempmail.com','10minutemail.com','yopmail.com','trashmail.com','sharklasers.com']);
 const password = z.string().min(10).max(72).refine(value => Buffer.byteLength(value) <= 72);
 const name = z.string().trim().min(1).max(100);
 const profileFields=z.object({
@@ -86,10 +104,19 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(accountPreview && origin==='http://localhost:3000') acceptedOrigins.add('http://127.0.0.1:3000');
   const bucket = env.R2_BUCKET_NAME;
   const billing = createBilling(env);
-  const webTier=(user:string,role?:string,now=new Date())=>role==='admin' ? 'web-studio' as const : billing.webTier(user,now,env.NODE_ENV==='production');
-  async function mediaLimits(user:string,role?:string){
-    const tier=await webTier(user,role);
-    return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS)};
+  type PlanAccount={role?:string;adminWebPlan?:string|null};
+  const effectiveWebTier=(account:PlanAccount,paid:'free'|'web-creator'|'web-studio')=>
+    account.role==='admin' || account.adminWebPlan==='web-studio' || paid==='web-studio'?'web-studio' as const
+      : account.adminWebPlan==='web-creator' || paid==='web-creator'?'web-creator' as const:'free' as const;
+  const webTier=async(user:string,account:PlanAccount,now=new Date())=>
+    effectiveWebTier(account,account.role==='admin'||account.adminWebPlan==='web-studio'
+      ?'free':await billing.webTier(user,now,env.NODE_ENV==='production'));
+  const exportFeeEnabled=!mockMode && (env.NODE_ENV==='production' || (env.NODE_ENV==='development' && billing.configured));
+  const exportCheckoutAvailable=billing.configured && (env.NODE_ENV!=='production' || billing.mode==='live');
+  async function mediaLimits(user:string,account:PlanAccount){
+    const tier=await webTier(user,account);
+    return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS),
+      ...(tier==='free' && exportFeeEnabled?{mp4PricePaise:mp4ExportPricePaise}:{})};
   }
   function requireClipDuration(duration:number,limit:number){
     const error=clipDurationError(duration,limit);
@@ -171,7 +198,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         .catch(()=>log.warn('Account quota lock could not be released'));
     }
   }
-  async function generationUsage(user:string, credits: readonly {month?:Date|null;minutes?:number|null}[] = [], role?:string, now=new Date()) {
+  async function generationUsage(user:string, credits: readonly {month?:Date|null;minutes?:number|null}[] = [], account:PlanAccount={}, now=new Date()) {
     const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
     const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
     const [month]=await Processing.aggregate<{usedSeconds:number;reservedSeconds:number;completed:number}>([
@@ -181,20 +208,20 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         reservedSeconds:{$sum:{$cond:[{$and:['$active',{$not:[{$gt:['$apiCalls',0]}]}]},{$ifNull:['$generationSeconds',0]},0]}},
         completed:{$sum:{$cond:[{$eq:['$status','completed']},1,0]}}}},
     ]);
-    return generationAllowance(user,credits,role,now,month?.usedSeconds,month?.reservedSeconds,month?.completed);
+    return generationAllowance(user,credits,account,now,month?.usedSeconds,month?.reservedSeconds,month?.completed);
   }
-  async function generationAllowance(user:string, credits:readonly {month?:Date|null;minutes?:number|null}[],role:string|undefined,now:Date,
+  async function generationAllowance(user:string, credits:readonly {month?:Date|null;minutes?:number|null}[],account:PlanAccount,now:Date,
     usedSeconds=0,reservedSeconds=0,completed=0) {
     const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
     const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
     const bonus = (credits ?? []).filter(credit=>credit.month?.getTime()===start.getTime()).reduce((sum,credit)=>sum+(credit.minutes ?? 0),0);
-    const tier=await webTier(user,role,now);
+    const tier=await webTier(user,account,now);
     const limitSeconds=((tier==='free'?env.MONTHLY_GENERATION_MINUTES:billingPlans[tier].minutes)+bonus)*60;
     return {usedSeconds,reservedSeconds,completed,limitSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds-reservedSeconds),resetsAt:end.toISOString()};
   }
-  async function enqueue(res:Response, project:string, kind:QueueName,snapshot:unknown,generationSeconds?:number) {
+  async function enqueue(res:Response, project:string, kind:QueueName,snapshot:unknown,generationSeconds?:number,exportPurchase?:string) {
     let job;
-    const create=()=>Processing.create({owner:owner(res),project,kind,snapshot,generationSeconds});
+    const create=()=>Processing.create({owner:owner(res),project,kind,snapshot,generationSeconds,exportPurchase});
     try {
       job=kind==='cleanup' ? await create() : await withQuota(res,async()=>{
         await jobLimit(res);
@@ -202,7 +229,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         if(generationSeconds!==undefined){
           const user=owner(res);
           if(await Processing.exists({owner:user,kind:'transcription',active:true})) return fail(409,'A subtitle generation is already in progress');
-          if(generationSeconds>(await generationUsage(user,res.locals.user.generationCredits,res.locals.user.role)).remainingSeconds) return fail(429,'Monthly subtitle generation allowance exceeded');
+          if(generationSeconds>(await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds) return fail(429,'Monthly subtitle generation allowance exceeded');
         }
         return create();
       });
@@ -287,6 +314,34 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       email:env.SMTP_URL&&env.MAIL_FROM?'REAL':'MOCK',
     }});
   });
+  const emailVerificationRequired=!mockMode && (env.NODE_ENV==='production' || Boolean(env.SMTP_URL && env.MAIL_FROM));
+  const needsVerification=(user:{role?:string;googleSubject?:string|null;emailVerifiedAt?:Date|null})=>
+    emailVerificationRequired && user.role!=='admin' && !user.googleSubject && !user.emailVerifiedAt;
+  const requireVerifiedEmail=(res:Response)=>{
+    if(needsVerification(res.locals.user)) fail(403,'Verify your email in Account settings to continue.');
+  };
+  const signupLimit=rateLimit({windowMs:15*60000,limit:10,message:{error:'Too many signup attempts'}});
+  const verificationLimit=rateLimit({windowMs:15*60000,limit:10,message:{error:'Too many email verification attempts'}});
+  async function sendVerification(userId:string){
+    if(!env.SMTP_URL || !env.MAIL_FROM) return fail(503,'Verification email is unavailable');
+    const token=randomBytes(32).toString('hex');
+    const tokenHash=hash(token), now=new Date();
+    const user=await User.findOneAndUpdate({_id:userId,disabled:false,emailVerifiedAt:null,
+      $or:[{emailVerificationSentAt:null},{emailVerificationSentAt:{$lte:new Date(now.getTime()-60000)}}]},
+      {$set:{emailVerificationHash:tokenHash,emailVerificationSentAt:now,emailVerificationExpires:new Date(now.getTime()+30*60000)},
+        $unset:{emailVerificationDeliveredAt:1}});
+    if(!user) return fail(429,'Wait a minute before requesting another verification email');
+    try {
+      await (await smtpTransport(env.SMTP_URL)).sendMail({from:env.MAIL_FROM,to:user.email,
+        subject:'Verify your Captionroom email',text:'Confirm your email within 30 minutes: '+origin+'/verify-email?token='+token});
+    } catch {
+      await User.updateOne({_id:userId,emailVerificationHash:tokenHash},
+        {$unset:{emailVerificationHash:1,emailVerificationSentAt:1,emailVerificationExpires:1}});
+      return fail(503,'Verification email could not be sent. Try again from Account settings.');
+    }
+    await User.updateOne({_id:userId,emailVerificationHash:tokenHash},
+      {$set:{emailVerificationDeliveredAt:new Date()}});
+  }
   const slow = rateLimit({windowMs:15*60000,limit:30,message:{error:'Too many authentication attempts'}});
   const googleEnabled=Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
   const googleMock=mockMode&&!googleEnabled;
@@ -342,7 +397,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       if(!user){
         if(await User.exists({email:profile.email})) return unsuccessful('existing-account');
         try {
-          user=await User.create({googleSubject:profile.sub,email:profile.email,
+          user=await User.create({googleSubject:profile.sub,email:profile.email,emailVerifiedAt:new Date(),
             name:profile.name?.trim().slice(0,100)||profile.email.slice(0,100),picture:profile.picture});
         } catch(error) {
           if((error as {code?:number}).code!==11000) throw error;
@@ -372,12 +427,35 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     await User.updateOne({_id:user._id},{lastSeen:new Date()});
     res.json({name:user.name,role:user.role,redirectTo:destination(returnTo,user.role)});
   });
-  routes.post('/auth/signup',slow,async(req,res)=>{
-    const {returnTo,...fields} = z.object({email,name,password,returnTo:z.string().max(512).optional()}).parse(req.body);
+  routes.post('/auth/signup',signupLimit,async(req,res)=>{
+    const {returnTo,challenge,...fields} = z.object({email,name,password,returnTo:z.string().max(512).optional(),
+      challenge:z.string().max(2048).optional()}).parse(req.body);
+    if(emailVerificationRequired && (!env.SMTP_URL || !env.MAIL_FROM)) return fail(503,'Verification email is unavailable');
+    if(env.TURNSTILE_SECRET_KEY){
+      if(!challenge) return fail(400,'Complete the signup security check');
+      const result=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
+        method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:challenge}),
+        signal:AbortSignal.timeout(6000),
+      }).then(async response=>response.ok?response.json():null).catch(()=>null);
+      if(!result) return fail(503,'Signup security check is unavailable');
+      if(result.success!==true || result.action!=='signup' || result.hostname!==new URL(origin).hostname)
+        return fail(400,'Complete the signup security check again');
+    }
+    if(disposableDomains.has(fields.email.split('@')[1])) return fail(400,'Use a permanent email address');
     if (await User.exists({email:fields.email})) return fail(409,'That email is already registered');
     const user=await User.create({email:fields.email,name:fields.name,hash:await bcrypt.hash(fields.password,12),lastSeen:new Date()});
     await replaceSession(req,res,String(user._id),user.sessionVersion);
-    res.status(201).json({name:user.name,redirectTo:destination(returnTo,'user')});
+    const verificationRequired=needsVerification(user);
+    if(verificationRequired) await sendVerification(String(user._id)).catch(()=>log.warn('Signup verification email was not sent'));
+    res.status(201).json({name:user.name,redirectTo:verificationRequired?'/account':destination(returnTo,'user')});
+  });
+  routes.post('/auth/verify-email',verificationLimit,async(req,res)=>{
+    const {token}=z.object({token:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+    const user=await User.findOneAndUpdate({emailVerificationHash:hash(token),emailVerificationExpires:{$gt:new Date()},
+      emailVerifiedAt:null,disabled:false},
+      {$set:{emailVerifiedAt:new Date()},$unset:{emailVerificationHash:1,emailVerificationExpires:1,emailVerificationSentAt:1,emailVerificationDeliveredAt:1}});
+    if(!user) return fail(400,'This verification link is invalid, expired, or already used');
+    res.json({ok:true});
   });
   routes.post('/auth/login',slow,async(req,res)=>{
     const fields=z.object({email,password:z.string().max(72),returnTo:z.string().max(512).optional()}).parse(req.body);
@@ -411,7 +489,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!env.SMTP_URL || !env.MAIL_FROM) return fail(503,'Password recovery email is unavailable');
     const token=randomBytes(32).toString('hex');
     const user=await User.findOneAndUpdate({email:address,disabled:false,hash:{$type:'string'}},{resetHash:hash(token),resetExpiry:new Date(Date.now()+1800000)});
-    if(user) await nodemailer.createTransport(env.SMTP_URL).sendMail({from:env.MAIL_FROM,to:address,subject:'Reset your Captionroom password',
+    if(user) await (await smtpTransport(env.SMTP_URL)).sendMail({from:env.MAIL_FROM,to:address,subject:'Reset your Captionroom password',
       text:'Reset your password within 30 minutes: '+origin+'/reset-password?token='+token});
     res.json({});
   });
@@ -439,7 +517,19 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const catalog=await readCatalog();
     res.set('Cache-Control','no-store').json(catalog.videos.filter(video=>video.published));
   });
+  const readTemplateOrder=async()=>{
+    const saved=await TemplateOrderConfig.findById('gallery').select('revision presets motion').lean();
+    return {revision:saved?.revision??0,...resolveTemplateOrder(saved)};
+  };
+  routes.get('/template-order',async(_req,res)=>{
+    res.set('Cache-Control','no-store').json(await readTemplateOrder());
+  });
   routes.use(auth);
+  routes.post('/account/verification',verificationLimit,async(_req,res)=>{
+    if(!needsVerification(res.locals.user)) return fail(409,'Email verification is not required for this account');
+    await sendVerification(owner(res));
+    res.json({ok:true});
+  });
   if(accountPreview) routes.use((req,_res,next)=>{
     if(/^\/projects\/[^/]+\/(upload|transcribe|exports)(\/|$)|^\/jobs\/[^/]+\/cancel(\/|$)/.test(req.path))
       return fail(503,'Cloud video processing is unavailable in the local account preview');
@@ -453,7 +543,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   });
   routes.post('/billing/checkout',async(req,res)=>{
     const {plan}=z.object({plan:billing.planKey}).parse(req.body);
-    if(!billing.available(plan)) return fail(503,'Checkout is unavailable for this plan');
+    if(!billing.available(plan) || (env.NODE_ENV==='production' && billingPlans[plan].product==='web' && billing.mode!=='live'))
+      return fail(503,'Checkout is unavailable for this plan');
     const checkout=await withQuota(res,()=>billing.checkout(owner(res),plan));
     if(!checkout) return fail(409,'An existing subscription or checkout is already in progress for this product');
     res.json(checkout);
@@ -470,10 +561,11 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   }
   routes.get('/account',async(_req,res)=>{
     const user=res.locals.user;
-    res.json({name:user.name,email:user.email,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await publicAccountUsage(owner(res)),
+    res.json({name:user.name,email:user.email,verificationRequired:needsVerification(user),
+      verificationEmailSentAt:user.emailVerificationExpires>Date.now()?user.emailVerificationDeliveredAt:undefined,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await publicAccountUsage(owner(res)),
       storageLimit:user.storageLimit,jobLimit:user.jobLimit,maxUploadBytes:env.MAX_UPLOAD_SIZE_MB*1024**2,
-      mediaLimits:await mediaLimits(owner(res),res.locals.user.role),
-      ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user.role)});
+      mediaLimits:await mediaLimits(owner(res),res.locals.user),
+      ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user)});
   });
   const activityQuery=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),
     kind:z.enum(['transcription','render']).default('transcription'),
@@ -500,7 +592,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }))};
   }
   routes.get('/account/activity',async(req,res)=>res.json(await accountActivity(owner(res),req.query)));
-  routes.get('/account/usage',async(_req,res)=>res.json({...await publicAccountUsage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user.role)}));
+  routes.get('/account/usage',async(_req,res)=>res.json({...await publicAccountUsage(owner(res)),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user)}));
   routes.patch('/account',async(req,res)=>{
     const fields=z.object({name,profile:profileFields.optional()}).parse(req.body);
     const update={name:fields.name,...Object.fromEntries(Object.entries(fields.profile ?? {}).map(([key,value])=>['profile.'+key,value]))};
@@ -549,7 +641,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.status(201).json({id:String(p._id)});
   });
   routes.get('/projects/:id',async(req,res)=>res.json({
-    ...await mediaProject(await findProject(req,res)),mediaLimits:await mediaLimits(owner(res),res.locals.user.role),
+    ...await mediaProject(await findProject(req,res)),mediaLimits:await mediaLimits(owner(res),res.locals.user),
   }));
   routes.post('/projects/:id/archive',async(req,res)=>{
     const p=await findProject(req,res);
@@ -603,13 +695,14 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }).parse(req.body);
     if(!mediaKey.startsWith(String(p._id)+':') || editor.captions.some(cue=>cue.end>duration))
       return fail(400,'Caption timing or video identity is invalid');
-    requireClipDuration(duration,(await mediaLimits(owner(res),res.locals.user.role)).clipSeconds);
+    requireClipDuration(duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
     const updated=await Project.updateOne({_id:p._id,owner:p.owner,revision,deleted:false},
       {$set:{editor,localMediaKey:mediaKey},$inc:{revision:1}});
     if(!updated.modifiedCount) return fail(409,'This project was changed in another tab. Reload before saving.');
     res.json({revision:revision+1});
   });
   routes.post('/projects/:id/upload',async(req,res)=>{
+    requireVerifiedEmail(res);
     const p=await findProject(req,res);
     if(p.source) return fail(409,'This project already contains a video');
     const data=z.object({mime,bytes:z.number().int().positive().max(env.MAX_UPLOAD_SIZE_MB*1024**2)}).parse(req.body);
@@ -654,6 +747,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json({});
   });
   routes.post('/projects/:id/upload/complete',async(req,res)=>{
+    requireVerifiedEmail(res);
     const p=await findProject(req,res);
     const {uploadToken,parts}=completionSchema.parse(req.body || {});
     await jobLimit(res);
@@ -681,9 +775,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         .catch(()=>log.warn('Could not remove a temporary upload object'));
       if(!result.modifiedCount) return fail(409,'Upload changed. Refresh the project.');
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
-    res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res),res.locals.user.role)));
+    res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res),res.locals.user)));
   });
   if(accountPreview) routes.post('/projects/:id/local-transcribe',async(req,res)=>{
+    requireVerifiedEmail(res);
     const project=await findProject(req,res);
     if(!req.is('application/octet-stream')) return fail(415,'Send the video as application/octet-stream');
     const preferences=language.parse(req.query);
@@ -693,8 +788,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const result=await withQuota(res,async()=>{
       const user=owner(res);
       await jobLimit(res);
-      const {clipSeconds}=await mediaLimits(user,res.locals.user.role);
-      const remaining=(await generationUsage(user,res.locals.user.generationCredits,res.locals.user.role)).remainingSeconds;
+      const {clipSeconds}=await mediaLimits(user,res.locals.user);
+      const remaining=(await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds;
       if(remaining<1) return fail(429,'Monthly subtitle generation allowance exceeded');
       const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local transcription service is unavailable'));
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
@@ -719,22 +814,71 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json(result);
   });
   routes.post('/projects/:id/transcribe',async(req,res)=>{
+    requireVerifiedEmail(res);
     const p=await findProject(req,res);
     if(!p.duration || !p.audio) return fail(409,'A processed video with audio is required');
-    requireClipDuration(p.duration,(await mediaLimits(owner(res),res.locals.user.role)).clipSeconds);
+    requireClipDuration(p.duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
     res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision},Math.ceil(p.duration)));
+  });
+  async function requireExportPayment(ownerId:string,price:number|undefined,purchaseId:string|undefined){
+    if(!price) return;
+    if(!purchaseId || !await ExportPurchase.exists({_id:purchaseId,owner:ownerId,mode:billing.mode,open:true,paidAt:{$type:'date'}}))
+      return fail(402,'Pay ₹9 to export an MP4 on Free.');
+    if(await Processing.exists({exportPurchase:purchaseId})) return fail(409,'This payment already has an export.');
+    return purchaseId;
+  }
+  routes.post('/projects/:id/export-checkout',async(req,res)=>{
+    const project=await findProject(req,res);
+    const ownerId=owner(res);
+    const {mp4PricePaise,clipSeconds}=await mediaLimits(ownerId,res.locals.user);
+    if(!mp4PricePaise) return res.json({required:false});
+    if(!exportCheckoutAvailable) return fail(503,'MP4 checkout is unavailable. Try again later.');
+    if(!accountPreview && (!project.source || !project.duration)) return fail(409,'Video is still processing');
+    if(project.duration) requireClipDuration(project.duration,clipSeconds);
+    const {bytes,pendingBytes}=await usage(ownerId);
+    if(bytes+pendingBytes>=res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
+    const {purchaseId}=z.object({purchaseId:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.body);
+    const result=await withQuota(res,async()=>{
+      const filter={owner:ownerId,mode:billing.mode,open:true};
+      const open=await ExportPurchase.findOne(purchaseId?{...filter,_id:purchaseId}:filter);
+      if(purchaseId && !open) return fail(409,'This export payment is no longer available. Start a new export.');
+      if(open){
+        const job=await Processing.findOne({exportPurchase:open._id}).select('status active');
+        if(job && (job.active || !['failed','cancelled'].includes(job.status))){
+          if(job.active || purchaseId) return fail(409,'This payment already has an export. Check Export history.');
+          await ExportPurchase.updateOne({_id:open._id},{$set:{open:false}});
+        } else {
+          if(job) await Processing.updateOne({_id:job._id,active:false,status:{$in:['failed','cancelled']}},
+            {$unset:{exportPurchase:1}});
+          const paid=open.paidAt || await billing.readExportOrder(open.orderId,String(open._id))
+            .catch(()=>fail(503,'Could not confirm the Razorpay payment. Try again.'));
+          if(paid){
+            if(!open.paidAt) await ExportPurchase.updateOne({_id:open._id},{$set:{paidAt:new Date()}});
+            return {required:true,paid:true,id:String(open._id)};
+          }
+          return {required:true,paid:false,id:String(open._id),orderId:open.orderId,key:billing.publicKey};
+        }
+      }
+      const purchase=new Types.ObjectId();
+      const orderId=await billing.createExportOrder(String(purchase)).catch(()=>fail(503,'Could not open Razorpay checkout. Try again.'));
+      await ExportPurchase.create({_id:purchase,...filter,orderId});
+      return {required:true,paid:false,id:String(purchase),orderId,key:billing.publicKey};
+    });
+    res.json(result);
   });
   routes.post('/projects/:id/exports',async(req,res)=>{
     const p=await findProject(req,res);
     if(!p.duration || !p.source) return fail(409,'Video is still processing');
-    const {revision,...settings}=exportSettings.extend({revision:z.number().int().nonnegative()}).parse(req.body);
-    const {tier,clipSeconds}=await mediaLimits(owner(res),res.locals.user.role);
+    const {revision,purchaseId,...settings}=exportSettings.extend({revision:z.number().int().nonnegative(),
+      purchaseId:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.body);
+    const {tier,clipSeconds,mp4PricePaise}=await mediaLimits(owner(res),res.locals.user);
     requireClipDuration(p.duration,clipSeconds);
     if(!exportAllowed(tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
     if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
     const {bytes,pendingBytes}=await usage(owner(res));
     if(bytes+pendingBytes >= res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
-    res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,tier,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration,fpsSource:p.fps}));
+    const purchase=await requireExportPayment(owner(res),mp4PricePaise,purchaseId);
+    res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,tier,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration,fpsSource:p.fps},undefined,purchase));
   });
   if(accountPreview) routes.post('/projects/:id/local-exports',async(req,res)=>{
     const project=await findProject(req,res);
@@ -742,7 +886,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!contentType || !req.is('multipart/form-data')) return fail(415,'Send video and render settings as multipart form data');
     const renderId=z.uuid().parse(req.get('X-Render-Id'));
     const ownerId=owner(res);
-    const {tier,clipSeconds}=await mediaLimits(ownerId,res.locals.user.role);
+    const {tier,clipSeconds,mp4PricePaise}=await mediaLimits(ownerId,res.locals.user);
+    const purchase=await requireExportPayment(ownerId,mp4PricePaise,req.query.purchaseId===undefined?undefined:id(req.query.purchaseId));
     const filename=z.string().min(1).max(180).parse(req.query.name)
       .replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_');
     const jobId=new Types.ObjectId();
@@ -754,11 +899,12 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     let saved=false;
     try{
       const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
+      const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local render service is unavailable'));
       const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(730_000)]);
       const options:RequestInit & {duplex:'half'}={
         method:'POST',duplex:'half',body:Readable.toWeb(req) as ReadableStream,
         headers:{'Content-Type':contentType,'X-Render-Id':renderId,Origin:req.get('Origin')!,
-          'X-Export-Tier':tier,'X-Clip-Limit-Seconds':String(clipSeconds)},
+          [localRenderAccessHeader]:renderAccess,'X-Export-Tier':tier,'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal,
       };
       const upstream=await fetch('http://127.0.0.1:'+port+'/api/local-preview/render',options)
@@ -781,7 +927,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         const {bytes:used,pendingBytes}=await usage(ownerId);
         if(used+pendingBytes+bytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
         await Processing.create({_id:jobId,project:project._id,owner:ownerId,kind:'render',status:'completed',
-          active:false,progress:100,bytes,localExportName:filename});
+          active:false,progress:100,bytes,localExportName:filename,exportPurchase:purchase});
       });
       saved=true;
       res.download(path,filename);
@@ -852,6 +998,21 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     }
     res.json({});
   });
+  routes.put('/admin/template-order',admin,async(req,res)=>{
+    const {revision,...order}=templateOrderSchema.extend({revision:z.number().int().nonnegative()}).parse(req.body);
+    const previous=await readTemplateOrder();
+    const conflict=()=>fail(409,'Template order changed. Reload it before saving.');
+    if(previous.revision!==revision) return conflict();
+    const result=await TemplateOrderConfig.updateOne({_id:'gallery',revision},{
+      $set:{...order,revision:revision+1},
+      $push:{adminChanges:{actor:owner(res),action:'Template order updated',before:previous,after:order,at:new Date()}},
+    },{upsert:revision===0}).catch(error=>{
+      if(error.code===11000) return conflict();
+      throw error;
+    });
+    if(!result.modifiedCount && !result.upsertedCount) return conflict();
+    res.json({...order,revision:revision+1});
+  });
   routes.get('/admin/onboarding',admin,async(_req,res)=>res.json(await readCatalog()));
   routes.put('/admin/onboarding',admin,async(req,res)=>{
     const {revision,videos}=z.object({revision:z.number().int().nonnegative(),videos:onboardingList}).parse(req.body);
@@ -872,7 +1033,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!result.modifiedCount && !result.upsertedCount) return fail(409,'The catalog changed. Reload it before saving.');
     res.json({revision:revision+1,videos});
   });
-  const userFields='name email role disabled lastSeen jobLimit storageLimit generationCredits createdAt';
+  const userFields='name email role disabled lastSeen jobLimit storageLimit generationCredits createdAt adminWebPlan deletionStartedAt';
   routes.get('/admin/users/:id/activity',admin,async(req,res)=>{
     const target=id(req.params.id);
     if(!await User.exists({_id:target})) return fail(404,'User unavailable');
@@ -883,7 +1044,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const user=await User.findById(target).select(userFields+' profile').lean() ?? fail(404,'User unavailable');
     const {generationCredits,...account}=user;
     const [generation,storage,projects,jobs,subscriptions,payments]=await Promise.all([
-      generationUsage(target,generationCredits,user.role),usage(target),
+      generationUsage(target,generationCredits,user),usage(target),
       Project.find({owner:target,deleted:false}).select('name duration bytes updatedAt createdAt archivedAt').sort({updatedAt:-1}).limit(25).lean(),
       Processing.find({owner:target,kind:{$ne:'cleanup'}}).select('kind status progress error createdAt updatedAt project generationSeconds apiCalls')
         .sort({createdAt:-1}).limit(50).lean(),
@@ -926,12 +1087,12 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const retry=await withQuota(res,async()=>{
       const existing=await Processing.findOne({retryOf:original}).select('_id').lean();
       if(existing) return {record:existing,created:false};
-      const user=await User.findOne({_id:target,disabled:false}).select('jobLimit role').lean();
+      const user=await User.findOne({_id:target,disabled:false}).select('jobLimit role adminWebPlan').lean();
       if(!user || !await Project.exists({_id:job.project,owner:target,deleted:false,source:{$type:'string'}}))
         return fail(409,'The account or original video is unavailable');
       if(await Processing.countDocuments({owner:target,active:true,kind:{$ne:'cleanup'}})>=(user.jobLimit ?? 2))
         return fail(409,'The account is using all its processing slots');
-      const limits=await mediaLimits(target,user.role);
+      const limits=await mediaLimits(target,user);
       if(kind==='render'){
         const settings=exportSettings.parse(job.snapshot);
         requireClipDuration(Number(job.snapshot.duration),limits.clipSeconds);
@@ -968,6 +1129,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       {$project:{target:'$email',entry:'$adminChanges'}},
       {$unionWith:{coll:OnboardingCatalog.collection.name,pipeline:[
         {$unwind:'$adminChanges'},{$project:{target:{$literal:'Onboarding videos'},entry:'$adminChanges'}},
+      ]}},
+      {$unionWith:{coll:TemplateOrderConfig.collection.name,pipeline:[
+        {$unwind:'$adminChanges'},{$project:{target:{$literal:'Template order'},entry:'$adminChanges'}},
       ]}},
       {$unionWith:{coll:Processing.collection.name,pipeline:[
         {$match:{adminChange:{$exists:true}}},{$project:{target:{$toString:'$_id'},entry:'$adminChange'}},
@@ -1011,10 +1175,16 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const joined=z.coerce.number().int().min(1).max(365).optional().parse(req.query.joined);
     const now=new Date();
     const paidWeb={mode:'live',plan:{$in:['web-creator','web-studio']},paidThrough:{$gt:now}};
-    const filteredOwners=plan ? await Subscription.distinct('owner',plan==='free'?paidWeb:{...paidWeb,plan}) : [];
-    const filter={...(search?{$or:[{name:{$regex:literal,$options:'i'}},{email:{$regex:literal,$options:'i'}}]}:{}),
-      ...(status?{disabled:status==='disabled'}:{}),...(joined?{createdAt:{$gte:new Date(Date.now()-joined*86400000)}}:{}),
-      ...(plan?{_id:plan==='free'?{$nin:filteredOwners}:{$in:filteredOwners}}:{})};
+    const [paidCreators,paidStudios]=plan?await Promise.all([
+      Subscription.distinct('owner',{...paidWeb,plan:'web-creator'}),
+      Subscription.distinct('owner',{...paidWeb,plan:'web-studio'}),
+    ]):[[],[]];
+    const planFilter:QueryFilter<InstanceType<typeof User>>=plan==='web-studio'?{$or:[{role:'admin'},{adminWebPlan:'web-studio'},{_id:{$in:paidStudios}}]}
+      :plan==='web-creator'?{role:{$ne:'admin'},adminWebPlan:{$ne:'web-studio'},_id:{$nin:paidStudios},
+        $or:[{adminWebPlan:'web-creator'},{_id:{$in:paidCreators}}]}
+      :plan==='free'?{role:{$ne:'admin'},adminWebPlan:null,_id:{$nin:[...paidCreators,...paidStudios]}}:{};
+    const filter={...(status?{disabled:status==='disabled'}:{}),...(joined?{createdAt:{$gte:new Date(Date.now()-joined*86400000)}}:{}),
+      $and:[planFilter,...(search?[{$or:[{name:{$regex:literal,$options:'i'}},{email:{$regex:literal,$options:'i'}}]}]:[])]};
     const month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
     const [users,activeUsers,projects,videos,usage,list,worker,matchingUsers,recentJobs,generation,signups,paidAccounts,exports,largestAccounts,cloud]=await Promise.all([
       User.countDocuments(),User.countDocuments({lastSeen:{$gte:new Date(Date.now()-86400000*30)},disabled:false}),
@@ -1055,22 +1225,86 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
           {$not:[{$gt:['$apiCalls',0]}]}]},{$ifNull:['$generationSeconds',0]},0]}},
         active:{$sum:{$cond:['$active',1,0]}}}},
     ]),Subscription.find({...paidWeb,owner:{$in:owners}}).select('plan owner').lean()]);
-    const planByOwner=new Map<string,string>();
+    const planByOwner=new Map<string,'web-creator'|'web-studio'>();
     for(const row of plans) {
       const key=String(row.owner);
-      if(!planByOwner.has(key)||row.plan==='web-studio') planByOwner.set(key,row.plan);
+      if(row.plan==='web-studio' || (row.plan==='web-creator' && !planByOwner.has(key))) planByOwner.set(key,row.plan);
     }
     const byOwner=new Map(activity.map(row=>[String(row._id),row]));
     res.json({users,activeUsers,projects,videos,...usage,matchingUsers,recentJobs,worker:worker?.length ?? null,signups,paidAccounts:paidAccounts.length,exports,largestAccounts,cloud,accountPreview,
       generation:generation[0]??{completed:0,failed:0,seconds:0},
       list:await Promise.all(list.map(async ({generationCredits,...user})=>({...user,
         activity:byOwner.get(String(user._id))??{generated:0,exported:0,seconds:0,active:0},
-        plan:user.role==='admin'?'web-studio':planByOwner.get(String(user._id)) ?? 'Free',
-        generation:await generationAllowance(String(user._id),generationCredits,user.role,now,
+        plan:effectiveWebTier(user,planByOwner.get(String(user._id)) ?? 'free'),
+        generation:await generationAllowance(String(user._id),generationCredits,user,now,
           byOwner.get(String(user._id))?.seconds,byOwner.get(String(user._id))?.reserved,byOwner.get(String(user._id))?.generated),
       })))});
   });
   routes.get('/admin/usage',admin,async(_req,res)=>res.json(await adminUsage()));
+  routes.put('/admin/users/:id/plan',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    if(target===owner(res)) return fail(400,'Choose another account');
+    const {plan,reason}=z.object({plan:z.enum(['web-creator','web-studio']).nullable(),reason:auditReason}).strict().parse(req.body);
+    const result=await User.updateOne({_id:target,role:{$ne:'admin'},deletionStartedAt:null},{
+      ...(plan?{$set:{adminWebPlan:plan}}:{$unset:{adminWebPlan:1}}),
+      $push:{adminChanges:{actor:owner(res),action:'Manual web plan updated',reason,after:{plan},at:new Date()}},
+    });
+    if(!result.matchedCount) return fail(404,'Account unavailable for plan changes');
+    res.json({ok:true});
+  });
+  routes.delete('/admin/users/:id',admin,async(req,res)=>{
+    const target=id(req.params.id);
+    if(target===owner(res)) return fail(400,'You cannot delete the account you are using');
+    const {email:confirmation}=z.object({email}).strict().parse(req.body);
+    const now=new Date(), lease=randomUUID();
+    const account=await User.findOneAndUpdate({_id:target,email:confirmation,
+      $or:[{quotaLeaseUntil:null},{quotaLeaseUntil:{$lt:now}}]},
+      {$set:{quotaLeaseUntil:new Date(now.getTime()+180_000),quotaLeaseToken:lease}},{timestamps:false});
+    if(!account) return fail(409,'Confirm the account email and wait for any current request to finish');
+    try {
+      const [running,upload,subscription]=await Promise.all([
+        Processing.exists({owner:target,active:true}),
+        Project.exists({owner:target,uploadExpires:{$gt:now}}),
+        Subscription.exists({owner:target,status:{$nin:['cancelled','completed','expired']}}),
+      ]);
+      if(running || upload) return fail(409,'Wait for active jobs and upload links to finish or expire before deleting');
+      if(subscription) return fail(409,'Cancel active subscriptions before deleting this account');
+      const [projects,exports]=await Promise.all([
+        Project.find({owner:target}).select('_id source preview thumbnail uploadKey').lean(),
+        Processing.find({owner:target,kind:'render'}).select('_id result localExportName').lean(),
+      ]);
+      if(accountPreview && (projects.some(p=>p.source||p.preview||p.thumbnail||p.uploadKey)||exports.some(job=>job.result)))
+        return fail(409,'Delete this account through its cloud backend to remove Cloudflare media');
+      const disabled=await User.updateOne({_id:target,quotaLeaseToken:lease},
+        {$set:{disabled:true,deletionStartedAt:account.deletionStartedAt??now},$inc:{sessionVersion:1}});
+      if(!disabled.matchedCount) return fail(409,'The account changed. Refresh and try again.');
+      try {
+        if(!accountPreview) await purgeAccountMedia(s3,bucket,target,AbortSignal.timeout(90_000));
+        for(const job of exports) if(job.localExportName) await rm(join(localExportDirectory,job._id+'.mp4'),{force:true});
+      } catch(error) {
+        if(error instanceof HttpError) throw error;
+        log.error({error:(error as Error).name},'Account media removal failed');
+        return fail(503,'Media cleanup did not finish. The account is disabled. Retry deletion.');
+      }
+      const targets=[target,...projects.map(p=>String(p._id))];
+      await Subscription.deleteMany({owner:target});
+      await Promise.all([
+        Session.deleteMany({user:target}),SubscriptionPayment.deleteMany({owner:target}),ExportPurchase.deleteMany({owner:target}),
+        AuditEvent.deleteMany({$or:[{actor:target},{target:{$in:targets}}]}),
+        User.updateMany({'adminChanges.actor':target},{$pull:{adminChanges:{actor:target}}}),
+        TemplateOrderConfig.updateMany({'adminChanges.actor':target},{$pull:{adminChanges:{actor:target}}}),
+        OnboardingCatalog.updateMany({'adminChanges.actor':target},{$pull:{adminChanges:{actor:target}}}),
+        Processing.updateMany({'adminChange.actor':target},{$unset:{adminChange:1}}),
+      ]);
+      await Processing.deleteMany({owner:target});
+      await Project.deleteMany({owner:target});
+      const deleted=await User.deleteOne({_id:target,quotaLeaseToken:lease});
+      if(!deleted.deletedCount) return fail(409,'The account changed. Retry deletion.');
+      res.json({ok:true});
+    } finally {
+      await releaseAccountQuota(target,lease).catch(()=>log.warn('Account deletion lock could not be released'));
+    }
+  });
   routes.patch('/admin/users/:id',admin,async(req,res)=>{
     const target=id(req.params.id);
     if(target===owner(res)) return fail(400,'Use another administrator to change your access');
@@ -1078,7 +1312,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       jobLimit:z.number().int().min(0).max(10).optional()}).parse(req.body);
     if(!Object.keys(patch).length) return fail(400,'Choose an account setting to update');
     const previous=await User.findById(target).select('disabled storageLimit jobLimit updatedAt').lean() ?? fail(404,'User unavailable');
-    const result=await User.updateOne({_id:target,updatedAt:previous.updatedAt},{
+    const result=await User.updateOne({_id:target,updatedAt:previous.updatedAt,deletionStartedAt:null},{
       $set:patch,...(patch.disabled?{$inc:{sessionVersion:1}}:{}),$push:{adminChanges:{actor:owner(res),action:'Account settings updated',reason,
         before:Object.fromEntries(Object.keys(patch).map(key=>[key,previous[key as keyof typeof patch]])),after:patch,at:new Date()}},
     });

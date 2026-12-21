@@ -3,13 +3,13 @@
 import {formatGenerationMinutes} from '../studio-ui/generation';
 
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {ArrowLeft,ArrowRight,ChevronLeft,ChevronRight,Search} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ChevronLeft,ChevronRight,Search,Trash2} from 'lucide-react';
 import {useState,type FormEvent,type ReactNode} from 'react';
 import {ActivityHistory} from '../activity/history';
 import {api,message} from '../api';
 
 type Generation={usedSeconds:number;reservedSeconds:number;limitSeconds:number;remainingSeconds:number;completed:number;resetsAt:string};
-type Account={_id:string;name:string;email:string;role:string;disabled:boolean;jobLimit:number;storageLimit:number;lastSeen?:string;createdAt?:string;profile?:Record<string,string>};
+type Account={_id:string;name:string;email:string;role:string;disabled:boolean;adminWebPlan?:'web-creator'|'web-studio';deletionStartedAt?:string;jobLimit:number;storageLimit:number;lastSeen?:string;createdAt?:string;profile?:Record<string,string>};
 type UserRow=Account&{generation:Generation;activity:{active:number;exported:number};plan?:string};
 type Job={_id:string;kind:string;status:string;progress:number;error?:string;createdAt:string;updatedAt:string;owner?:{email:string};project?:{name:string}};
 type Subscription={_id:string;owner?:{email:string};plan:string;status:string;mode:string;paidThrough?:string;cancelScheduled?:boolean};
@@ -77,7 +77,9 @@ export function Storage({report}:{report:Report}) {
     </section>
   </>;
 }
+const planName=(plan?:string)=>plan==='web-studio'?'Studio':plan==='web-creator'?'Creator':'Free';
 export function UsersView({email,selected,onSelect}:{email:string;selected:string;onSelect:(id?:string)=>void}) {
+  const [removed,setRemoved]=useState(false);
   const [search,setSearch]=useState('');
   const [status,setStatus]=useState('');
   const [plan,setPlan]=useState('');
@@ -88,8 +90,9 @@ export function UsersView({email,selected,onSelect}:{email:string;selected:strin
   if(plan) params.set('plan',plan);
   if(days) params.set('joined',days);
   const query=useQuery({queryKey:['admin','users',params.toString()],queryFn:()=>api<Report>('/admin?'+params),enabled:!selected,retry:false,refetchInterval:20000});
-  if(selected) return <UserDetailView key={selected} id={selected} email={email} back={()=>onSelect()}/>;
+  if(selected) return <UserDetailView key={selected} id={selected} email={email} back={()=>onSelect()} onDeleted={()=>{setRemoved(true);onSelect();}}/>;
   return <section className="owner-panel">
+    {removed && <p role="status">User and stored account data deleted.</p>}
     <div className="owner-filters"><label><Search size={15}/> Search users<input type="search" maxLength={100} value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Name or email"/></label>
       <label>Status<select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}><option value="">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
       <label>Web plan<select value={plan} onChange={event=>{setPlan(event.target.value);setPage(1);}}><option value="">All plans</option><option value="free">Free</option><option value="web-creator">Creator</option><option value="web-studio">Studio</option></select></label>
@@ -97,18 +100,29 @@ export function UsersView({email,selected,onSelect}:{email:string;selected:strin
     </div>
     {query.data?<><p>{query.data.matchingUsers} matching accounts</p>
       <Table columns={['Account','Status','Plan','Generations','Used / left','Active jobs','Last sign-in','Details']} rows={query.data.list.map(user=>({id:user._id,cells:[
-        <div key="account">{user.name}<small>{user.email}</small></div>,<Status key="status" value={user.disabled?'disabled':'enabled'}/>,user.plan??'Free',
+        <div key="account">{user.name}<small>{user.email}</small></div>,<Status key="status" value={user.disabled?'disabled':'enabled'}/>,planName(user.plan),
         user.generation?.completed??'—',user.generation?minutes(user.generation.usedSeconds)+' / '+minutes(user.generation.remainingSeconds):'—',
         user.activity?.active??0,date(user.lastSeen),<button key="detail" type="button" aria-label={'Open '+user.email} onClick={()=>onSelect(user._id)}><ArrowRight size={16}/></button>]}))}/>
       <Pager page={page} setPage={setPage} more={page*25<query.data.matchingUsers}/>
     </>:<Load error={query.error} label="accounts"/>}
   </section>;
 }
-function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) {
+function UserDetailView({id,email,back,onDeleted}:{id:string;email:string;back:()=>void;onDeleted:()=>void}) {
   const client=useQueryClient();
   const query=useQuery({queryKey:['admin','user',id],queryFn:()=>api<UserDetail>('/admin/users/'+id),retry:false,refetchInterval:10000});
   const change=useMutation({mutationFn:({path,method,body}:{path?:string;method:string;body:object})=>api('/admin/users/'+id+(path??''),method,body),
     onSuccess:()=>client.invalidateQueries({queryKey:['admin']})});
+  const [deleteEmail,setDeleteEmail]=useState('');
+  const [confirmDeletion,setConfirmDeletion]=useState(false);
+  const remove=useMutation({
+    mutationFn:(confirmation:string)=>api('/admin/users/'+id,'DELETE',{email:confirmation}),
+    onSuccess:()=>{
+      client.removeQueries({queryKey:['admin','user',id]});
+      void client.invalidateQueries({queryKey:['admin']});
+      onDeleted();
+    },
+    onError:()=>void client.invalidateQueries({queryKey:['admin','user',id]}),
+  });
   const [creditKey,setCreditKey]=useState('');
   const [creditRequest,setCreditRequest]=useState('');
   const [revision,setRevision]=useState(0);
@@ -117,15 +131,17 @@ function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) 
     const value=detail?.user.profile?.[field]?.trim();
     return value?[[label,value]]:[];
   });
-  function submit(event:FormEvent<HTMLFormElement>,kind:'limits'|'credits'|'sessions'|'access') {
+  function submit(event:FormEvent<HTMLFormElement>,kind:'limits'|'credits'|'sessions'|'access'|'plan') {
     event.preventDefault();
-    if(!detail||change.isPending) return;
+    if(!detail||change.isPending||remove.isPending) return;
     const form=event.currentTarget, fields=new FormData(form);
     const reason=String(fields.get('reason')??'').trim();
     const account=detail.user;
     if(kind==='limits') change.mutate({method:'PATCH',body:{reason,jobLimit:Number(fields.get('jobs')),
       storageLimit:Math.round(Number(fields.get('storage'))*1048576)}},{onSuccess:()=>setRevision(value=>value+1)});
     else if(kind==='access') change.mutate({method:'PATCH',body:{reason,disabled:!account.disabled}},{onSuccess:()=>form.reset()});
+    else if(kind==='plan') change.mutate({path:'/plan',method:'PUT',body:{reason,plan:fields.get('plan')||null}},
+      {onSuccess:()=>setRevision(value=>value+1)});
     else if(kind==='sessions') change.mutate({path:'/revoke-sessions',method:'POST',body:{reason}},{onSuccess:()=>form.reset()});
     else {
       const minutes=Number(fields.get('minutes'));
@@ -139,7 +155,7 @@ function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) 
     <div className="owner-actions"><button type="button" onClick={back}><ArrowLeft size={16}/> All users</button></div>
     {!detail?<Load error={query.error} label="user details"/>:<>
       <section className="owner-panel"><h2>{detail.user.name}</h2><p>{detail.user.email} · {detail.user.role}</p>
-        <Stats values={[[ 'Account',detail.user.disabled?'Disabled':'Enabled'],['Joined',date(detail.user.createdAt)],['Last sign-in',date(detail.user.lastSeen)],
+        <Stats values={[[ 'Account',detail.user.deletionStartedAt?'Deletion pending':detail.user.disabled?'Disabled':'Enabled'],['Joined',date(detail.user.createdAt)],['Last sign-in',date(detail.user.lastSeen)],
           ['Active jobs',detail.storage.activeJobs],['Successful generations',detail.generation.completed],['Used',minutes(detail.generation.usedSeconds)],
           ['Reserved',minutes(detail.generation.reservedSeconds)],['Remaining',minutes(detail.generation.remainingSeconds)],
           ['Monthly allowance',minutes(detail.generation.limitSeconds)],['Next reset',date(detail.generation.resetsAt)],
@@ -149,8 +165,16 @@ function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) 
       <section className="owner-panel"><ActivityHistory path={'/admin/users/'+id+'/activity'}/></section>
       {change.error&&<p role="alert">{message(change.error)}</p>}
       {change.isSuccess&&<p role="status">Account action saved.</p>}
-      <section className="owner-panel"><h2>Account controls</h2>
+      {!detail.user.deletionStartedAt && <section className="owner-panel"><h2>Account controls</h2>
         <div className="owner-control-grid">
+          {detail.user.email!==email && detail.user.role!=='admin' && <form key={'plan-'+revision} className="owner-form" onSubmit={event=>submit(event,'plan')}>
+            <h3>Manual web plan</h3>
+            <p>Grant Creator or Studio access without starting a paid subscription.</p>
+            <label>Manual plan<select name="plan" defaultValue={detail.user.adminWebPlan??''}>
+              <option value="">No manual upgrade</option><option value="web-creator">Creator</option><option value="web-studio">Studio</option>
+            </select></label>
+            <Reason/><button type="submit" className="desk-primary" disabled={change.isPending||remove.isPending}>Save plan</button>
+          </form>}
           {detail.user.email!==email&&<form key={revision} className="owner-form" onSubmit={event=>submit(event,'limits')}>
             <h3>Limits</h3>
             <label>Simultaneous processing jobs<input name="jobs" type="number" min="0" max="10" defaultValue={detail.user.jobLimit} required/></label>
@@ -168,7 +192,28 @@ function UserDetailView({id,email,back}:{id:string;email:string;back:()=>void}) 
               <button type="submit" disabled={change.isPending}>Sign out all sessions</button></form>
           </>}
         </div>
-      </section>
+      </section>}
+      {detail.user.email!==email && <section className="owner-panel owner-account-deletion">
+        <h2>Delete account</h2>
+        <p>Permanently remove this account, its projects, stored media, exports and activity. Videos kept in the user’s browser must be cleared there.</p>
+        {(detail.user.deletionStartedAt || confirmDeletion)
+          ? <form className="owner-form" onSubmit={event=>{
+            event.preventDefault();
+            if(deleteEmail.trim().toLowerCase()===detail.user.email.toLowerCase()) remove.mutate(deleteEmail.trim());
+          }}>
+            <label>Type {detail.user.email} to confirm<input type="email" autoComplete="off" value={deleteEmail}
+              onChange={event=>setDeleteEmail(event.target.value)} required disabled={remove.isPending}/></label>
+            <div className="owner-actions">
+              <button type="submit" className="owner-delete-button" disabled={remove.isPending || change.isPending || deleteEmail.trim().toLowerCase()!==detail.user.email.toLowerCase()}>
+                <Trash2 size={15}/>{remove.isPending?'Deleting…':detail.user.deletionStartedAt?'Retry deletion':'Delete permanently'}
+              </button>
+              {!detail.user.deletionStartedAt && <button type="button" disabled={remove.isPending}
+                onClick={()=>{setConfirmDeletion(false);setDeleteEmail('');remove.reset();}}>Cancel</button>}
+            </div>
+          </form>
+          : <div><button type="button" className="owner-delete-button" onClick={()=>setConfirmDeletion(true)}><Trash2 size={15}/> Delete user</button></div>}
+        {remove.error && <p role="alert">{message(remove.error)}</p>}
+      </section>}
       <section className="owner-panel"><h2>Recent projects</h2><Table columns={['Project','Status','Duration','Size','Updated']} rows={detail.projects.map(row=>({id:row._id,cells:[row.name,row.archivedAt?'Saved draft':'Active',row.duration?minutes(row.duration):'—',size(row.bytes??0),date(row.updatedAt)]}))}/></section>
       <section className="owner-panel"><h2>Processing timeline</h2><JobTable jobs={detail.jobs}/></section>
       <BillingTables subscriptions={detail.subscriptions} payments={detail.payments}/>

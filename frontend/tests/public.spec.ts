@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import { expect,test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -133,7 +134,10 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   test.setTimeout(60_000);
   test.skip(!process.env.PLAYWRIGHT_EXISTING_URL || !probe || !ffmpeg,'Requires the local FFmpeg renderer and FFprobe.');
   await page.route('**/api/tab/*/projects/'+fixtureProjectId+'/local-exports?*',async route=>{
-    const response=await route.fetch({url:new URL('/api/local-preview/render',route.request().url()).href});
+    const port=process.env.LOCAL_PREVIEW_PORT??'5001';
+    const token=readFileSync(new URL('../../storage/local-render-access-'+port,import.meta.url),'utf8');
+    const response=await route.fetch({url:new URL('/api/local-preview/render',route.request().url()).href,
+      headers:{...route.request().headers(),'x-captionroom-render-access':token}});
     await route.fulfill({response});
   });
   await openAccountPreview(page);

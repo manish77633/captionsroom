@@ -6,7 +6,8 @@ export type ExportQuality=typeof exportQualities[number];
 export type ExportFrameRate=typeof exportFrameRates[number];
 export type ExportTier='free'|'web-creator'|'web-studio';
 export type ExportOptions={resolution:ExportResolution;quality:ExportQuality;fps:ExportFrameRate};
-export type MediaLimits={tier:ExportTier;clipSeconds:number};
+export const mp4ExportPricePaise=900;
+export type MediaLimits={tier:ExportTier;clipSeconds:number;mp4PricePaise?:number};
 
 type ExportPolicy={
   clipSeconds:number; maxShortEdge:number; maxFps:number;

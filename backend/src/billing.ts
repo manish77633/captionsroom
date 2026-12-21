@@ -1,6 +1,7 @@
 import {createHmac, timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
 import {Subscription, SubscriptionPayment} from '../../shared/db.js';
+import {mp4ExportPricePaise} from '../../shared/export-policy.js';
 import {billingPlans, type BillingPlan} from '../../shared/billing.js';
 
 export const billingEnv = z.object({
@@ -21,6 +22,9 @@ const hostedUrl = z.url().refine(value => {
   const url=new URL(value);
   return url.protocol==='https:' && ['rzp.io','razorpay.com','rzp.in'].includes(url.hostname);
 });
+const exportOrderId=z.string().regex(/^order_[a-zA-Z0-9]+$/);
+const exportOrder=z.object({id:exportOrderId,receipt:z.string(),amount:z.literal(mp4ExportPricePaise),currency:z.literal('INR'),
+  amount_paid:z.number().int().nonnegative(),status:z.enum(['created','attempted','paid'])});
 const subscriptionEntity = z.object({
   id:providerId, plan_id:z.string(), status:z.enum(['created','authenticated','active','pending','halted','cancelled','completed','expired','paused','resumed']),
   current_end:z.number().int().positive().nullish(), has_scheduled_changes:z.boolean().optional(),
@@ -47,7 +51,7 @@ export function createBilling(env: BillingEnv) {
     'plugin-creator':env.RAZORPAY_PLUGIN_CREATOR_PLAN_ID,
     'plugin-studio':env.RAZORPAY_PLUGIN_STUDIO_PLAN_ID,
   };
-  const mode = env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test';
+  const mode:'live'|'test' = env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test';
   const configured = Boolean(/^rzp_(test|live)_/.test(env.RAZORPAY_KEY_ID ?? '') && env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET);
   const available = (key: BillingPlan) => configured && /^plan_[a-zA-Z0-9]+$/.test(plans[key] ?? '')
     && (billingPlans[key].product === 'web' || mode==='test');
@@ -67,6 +71,18 @@ export function createBilling(env: BillingEnv) {
 
   return {
     configured,
+    mode,
+    publicKey:configured?env.RAZORPAY_KEY_ID:undefined,
+    async createExportOrder(reference:string){
+      const order=exportOrder.parse(await request('/orders',{amount:mp4ExportPricePaise,currency:'INR',receipt:reference,partial_payment:false}));
+      if(order.receipt!==reference || order.status!=='created') throw new Error('Unexpected export order');
+      return order.id;
+    },
+    async readExportOrder(id:string,reference:string){
+      const order=exportOrder.parse(await request('/orders/'+exportOrderId.parse(id)));
+      if(order.id!==id || order.receipt!==reference) throw new Error('Unexpected export order reference');
+      return order.status==='paid' && order.amount_paid===mp4ExportPricePaise;
+    },
     catalog,
     planKey,
     providerId,
@@ -104,7 +120,7 @@ export function createBilling(env: BillingEnv) {
           existing = await Subscription.findOne({...conditions(owner),plan:{$in:keys}}).sort({createdAt:-1});
         }
       }
-      if (existing) return existing.plan===key && existing.status==='created' ? {url:existing.checkoutUrl} : null;
+      if (existing) return existing.plan===key && existing.status==='created' ? {url:existing.checkoutUrl,key:env.RAZORPAY_KEY_ID,subscriptionId:existing.providerId} : null;
       const ref = plans[key]!;
       z.object({period:z.literal('monthly'),interval:z.literal(1),item:z.object({
         currency:z.literal('INR'),amount:z.literal(plan.rupees*100),
@@ -116,7 +132,7 @@ export function createBilling(env: BillingEnv) {
       if (remote.plan_id!==ref || !remote.short_url) throw new Error('Razorpay checkout details are incomplete');
       // The hosted URL is returned only after its owner mapping is persisted.
       await Subscription.create({owner,mode,providerId:remote.id,plan:key,providerPlanId:ref,checkoutUrl:remote.short_url,status:remote.status});
-      return {url:remote.short_url};
+      return {url:remote.short_url,key:env.RAZORPAY_KEY_ID,subscriptionId:remote.id};
     },
     async cancel(owner: string, id: string) {
       const row = await Subscription.findOne({owner,mode,providerId:id,status:{$nin:terminal}});
@@ -143,7 +159,8 @@ export function createBilling(env: BillingEnv) {
           owner:row.owner,mode,providerId:payment.id,subscriptionId:row.providerId,plan:row.plan, amount:payment.amount,
           currency:payment.currency,paidAt:new Date(payment.created_at*1000),invoiceId:payment.invoice_id ?? undefined,
         }},{upsert:true});
-        await Subscription.updateOne({_id:row._id},{$max:{paidThrough:new Date(entity.current_end*1000)}});
+        const updated=await Subscription.updateOne({_id:row._id},{$max:{paidThrough:new Date(entity.current_end*1000)}});
+        if(updated.matchedCount===0) await SubscriptionPayment.deleteOne({owner:row.owner,providerId:payment.id});
       }
       await Subscription.updateOne({_id:row._id,eventTime:{$lte:envelope.created_at},status:{$nin:terminal}},{$set:{
         status:entity.status,eventTime:envelope.created_at,...(entity.has_scheduled_changes===undefined ? {} : {cancelScheduled:entity.has_scheduled_changes}),

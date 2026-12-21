@@ -55,7 +55,12 @@ test('whole-project template replaces older line templates in preview and subtit
   await page.locator('.caption-time-link').nth(1).click();
   await expect(page.getByLabel('Apply styles to')).toHaveValue('all');
   await page.getByRole('button',{name:'Shadow plate',exact:true}).click();
+  const inspectorBody=page.locator('.inspector-body');
+  await inspectorBody.evaluate(body=>{body.scrollTop=0;});
   await expect(page.getByLabel('Apply styles to')).toBeInViewport({ratio:1});
+  await inspectorBody.evaluate(body=>{body.scrollTop=body.scrollHeight;});
+  await expect(page.getByLabel('Apply styles to')).not.toBeInViewport();
+  await expect(page.getByRole('button',{name:'Templates',exact:true})).toBeInViewport();
   const readSaved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!) as Editor,key);
   await expect.poll(async()=>(await readSaved()).builtInTemplate).toBe('Shadow plate');
   const saved=await readSaved();
@@ -269,7 +274,26 @@ test('Rising Words exposes block layout, gradient and motion settings',async({pa
   await settings.getByLabel('Spotlight').check();
   await settings.getByLabel('Fill type').selectOption('solid');
   await expect(settings.getByLabel('Colour 2')).toHaveCount(0);
+  const templateSettings=page.getByRole('region',{name:'Rising Words, 2 lines settings',exact:true});
+  const card=await page.getByRole('button',{name:'Rising Words, 2 lines',exact:true}).boundingBox();
+  const settingsBox=await templateSettings.boundingBox();
+  expect(settingsBox!.y).toBeGreaterThanOrEqual(card!.y+card!.height);
+  await templateSettings.getByRole('button',{name:'Reset template settings'}).click();
+  await expect(settings.getByLabel('Lines per block')).toHaveValue('2');
+  await expect(settings.getByLabel('Fill type')).toHaveValue('gradient');
+  await expect(settings.getByLabel('Spotlight')).not.toBeChecked();
+  await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(2);
   await expect(captions).toHaveCount(count);
+  await page.setViewportSize({width:390,height:740});
+  await page.getByRole('group',{name:'Workspace panel'}).getByRole('button',{name:'Inspector',exact:true}).click();
+  const actions=templateSettings.locator('.template-settings-actions');
+  const buttons=await actions.getByRole('button').evaluateAll(items=>items.map(item=>{
+    const {top,width}=item.getBoundingClientRect();
+    return {top,width};
+  }));
+  expect(buttons).toHaveLength(3);
+  expect(new Set(buttons.map(button=>button.top)).size).toBe(1);
+  expect(buttons.every(button=>button.width<=36)).toBe(true);
 });
 
 test('Liquid Glass exposes the frosted box and editable word timing',async({page})=>{
@@ -289,6 +313,7 @@ test('Liquid Glass exposes the frosted box and editable word timing',async({page
   await expect(caption).toHaveCSS('backdrop-filter','blur(8px) saturate(1.4)');
   await page.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
   await page.getByRole('textbox',{name:'Caption text'}).fill('age jo batane vala hoon woh');
+  await page.locator('.caption-time-link').first().click();
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await settings.getByRole('button',{name:'ALL CAPS'}).click();
   await settings.getByLabel('Font size slider').fill('14');
@@ -303,6 +328,7 @@ test('preview repeats until paused and both timeline modes expose move and trim 
   await page.goto('/preview');
   const video=page.locator('.frame video');
   await expect(video).toHaveJSProperty('loop',true);
+  await expect(video).toHaveJSProperty('volume',.3);
   await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.paused)).toBe(false);
   await video.evaluate((element:HTMLVideoElement)=>{element.currentTime=element.duration-.1;});
   await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeLessThan(3);
@@ -331,6 +357,11 @@ test('the video fills the center pane and fullscreen keeps the captions visible 
   const preview=page.locator('.monitor');
   const timeline=page.locator('.timeline');
   const inspector=page.locator('.inspector');
+  await expect.poll(()=>page.locator('.editgrid').evaluate(grid=>{
+    const css=getComputedStyle(grid);
+    const available=grid.clientWidth-parseFloat(css.paddingInlineStart)-parseFloat(css.paddingInlineEnd);
+    return Number.parseFloat(css.getPropertyValue('--captions-width'))===Math.round(available*.52);
+  })).toBe(true);
   const [center,left,right]=await Promise.all([preview.boundingBox(),timeline.boundingBox(),inspector.boundingBox()]);
   expect(left!.x+left!.width).toBeLessThan(center!.x);
   expect(center!.x+center!.width).toBeLessThan(right!.x);
@@ -348,10 +379,6 @@ test('the video fills the center pane and fullscreen keeps the captions visible 
   await expect(page.getByRole('button',{name:'Exit fullscreen',exact:true})).toBeVisible();
   await expect(page.locator('.frame .video-caption')).toBeVisible();
   await page.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
-  await page.getByRole('button',{name:'Generate',exact:true}).click();
-  await expect(page.getByLabel('Spoken language')).toBeVisible();
-  await page.getByRole('button',{name:'Generate',exact:true}).click();
-  await expect(page.getByLabel('Spoken language')).not.toBeVisible();
   await page.getByRole('separator',{name:'Resize editing rail'}).press('End');
   await expect.poll(async()=>Math.round((await preview.boundingBox())!.width)).toBeLessThanOrEqual(172);
   const zoom=await page.locator('.timeline-ruler').evaluate(node=>node.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-100,bubbles:true,cancelable:true})));
@@ -410,14 +437,24 @@ test('editor panels scroll independently and fit narrow viewports',async({page})
   expect(await left.boundingBox()).toEqual(before);
   expect(await page.evaluate(()=>({top:scrollY,height:document.documentElement.scrollHeight}))).toEqual({top:0,height:768});
   await expect(monitor.getByRole('button',{name:'Fullscreen preview'})).toBeInViewport();
-  await expect(inspector.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
+  await expect(monitor.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
   await expect(page.locator('.timeline-audio-lane')).toBeInViewport();
   await page.setViewportSize({width:390,height:740});
   const picker=page.getByRole('group',{name:'Workspace panel'});
   await picker.getByRole('button',{name:'Captions',exact:true}).click();
   await expect(page.locator('.compact-caption').first()).toBeInViewport();
   await picker.getByRole('button',{name:'Inspector',exact:true}).click();
-  await expect(inspector.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
+  const divider=page.getByRole('separator',{name:'Resize mobile preview'});
+  const handle=await divider.boundingBox();
+  const originalHeight=(await monitor.boundingBox())!.height;
+  await page.mouse.move(handle!.x+handle!.width/2,handle!.y+handle!.height/2);
+  await page.mouse.down();
+  await page.mouse.move(handle!.x+handle!.width/2,handle!.y+handle!.height/2-45,{steps:5});
+  await page.mouse.up();
+  expect((await monitor.boundingBox())!.height).toBeLessThan(originalHeight-30);
+  await divider.press('ArrowDown');
+  expect((await monitor.boundingBox())!.height).toBeGreaterThan(originalHeight-40);
+  await expect(monitor.getByRole('button',{name:'Export',exact:true})).toBeInViewport();
   await expect(monitor).toBeInViewport();
   expect(await page.evaluate(()=>document.documentElement.scrollHeight)).toBe(740);
 });

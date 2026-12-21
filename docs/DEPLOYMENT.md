@@ -2,6 +2,8 @@
 
 ## Hostinger
 
+For planned browser-first deployment without a dedicated VPS, see the [implementation plan](BROWSER-FIRST-IMPLEMENTATION-PLAN.md).
+
 Hostinger Web Hosting can serve the Next.js frontend. Its managed Node.js environment cannot run the persistent media worker, Redis, or Docker Compose. For the full stack on Hostinger, use a Linux VPS or connect the hosted frontend to separately deployed API and worker services.
 
 Hostinger hPanel provides MySQL. The API and worker currently use MongoDB through Mongoose. Moving application data to hPanel MySQL requires a persistence migration and integration tests for accounts, sessions, projects, quotas, and jobs before deployment. Redis, private object storage, Gemini, and FFmpeg are separate dependencies.
@@ -82,5 +84,7 @@ Use the ignored `backend/.env` file for local development and `npm run preview:a
 Register the public HTTPS backend URL ending in /api/billing/razorpay/webhook in Razorpay. Subscribe to subscription.authenticated, subscription.activated, subscription.charged, subscription.pending, subscription.halted, subscription.cancelled, subscription.completed, subscription.paused, subscription.resumed and subscription.updated. Use the same webhook secret in the backend and Razorpay. Confirm a captured test charge appears in Billing History, updates the signed-in user's web transcription allowance, and leaves a second account unchanged. Test cancel-at-period-end and webhook redelivery before switching web plans to Live keys. Keep Test and Live deployments on separate databases.
 
 Plugin checkout is limited to Test keys while installers and licensing are coming soon. The web catalog uses a 12-cycle monthly subscription. Active web entitlements raise the calendar-month transcription allowance to 120 or 300 minutes, subject to the configured base allowance. Refunds and disputes require merchant reconciliation. Confirm the amounts and tax treatment with the business before enabling live purchases. Razorpay hosts payment collection and any available receipt, and the studio stores payment references and amounts.
+
+Free MP4 export uses a ₹9 one-time Razorpay Order. Configure automatic capture so the API can confirm the order as paid before accepting a render. Use Test keys locally and Live keys in production. Creator and Studio retain their included MP4 exports. Standard Checkout opens with Captionroom branding. The merchant identity on the hosted fallback page is managed in Razorpay.
 
 [Razorpay subscription setup](https://razorpay.com/docs/api/payments/subscriptions/create-subscription) · [Subscription webhook events](https://razorpay.com/docs/webhooks/subscriptions)

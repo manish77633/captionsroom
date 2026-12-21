@@ -1,15 +1,18 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { usePathname,useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import { ApiError, api, message } from '../api';
 import { StudioShell } from './shell';
+import { EmailVerification } from './email-verification';
 import type {MediaLimits} from '../../../shared/export-policy';
 
 export type StudioAccount = {
   accountPreview?: boolean;
+  verificationRequired?: boolean;
+  verificationEmailSentAt?: string;
   previewOwner?: string;
   mediaLimits?:MediaLimits;
   name: string; email: string; role: string; picture?:string; createdAt?:string; lastSeen?:string; googleAccount?: boolean;
@@ -21,6 +24,7 @@ export function AccountStudio({ children, admin = false, publicContent }: {
   children: (account: StudioAccount) => ReactNode; admin?: boolean; publicContent?: ReactNode;
 }) {
   const router = useRouter();
+  const pathname=usePathname();
   const client = useQueryClient();
   const [logoutError, setLogoutError] = useState('');
   const account = useQuery({
@@ -54,6 +58,8 @@ export function AccountStudio({ children, admin = false, publicContent }: {
     </StudioShell>;
   }
   return <StudioShell account={account.data} onLogout={() => void logout()}>
+    {account.data.verificationRequired && pathname!=='/account' &&
+      <EmailVerification account={account.data}/>}
     {logoutError && <p role="alert">{logoutError}</p>}
     {admin && account.data.role !== 'admin'
       ? <section className="desk-panel desk-empty"><h1>Administrator access required</h1><Link href="/studio">Back to studio</Link></section>

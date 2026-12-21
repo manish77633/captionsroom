@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ArrowUpRight, Captions, Check, Clapperboard, CreditCard, Diamond, LayoutGrid, MonitorPlay, Plug, Receipt, Rocket, Zap, type LucideIcon } from 'lucide-react';
 import { billingPlans,freeMonthlyGenerationMinutes,type BillingPlan } from '../../../shared/billing';
-import {exportPolicies} from '../../../shared/export-policy';
+import {exportPolicies,mp4ExportPricePaise} from '../../../shared/export-policy';
+import {openRazorpay} from '../razorpay-checkout';
 import { api, message } from '../api';
 import { AccountStudio, type StudioAccount } from '../studio-ui/account-studio';
 
@@ -64,7 +65,7 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
         <div className="desk-price-features"><strong>What’s included</strong><ul>
           <li><Check size={15}/> {freeMonthlyGenerationMinutes} minutes of transcription per month</li>
           <li><Check size={15}/> Up to {exportPolicies.free.clipSeconds} seconds per video</li>
-          <li><Check size={15}/> 720p MP4 up to 30 fps</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li>
+          <li><Check size={15}/> 720p MP4 up to 30 fps · ₹{mp4ExportPricePaise/100}/export</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li>
         </ul></div>
       </article>}
       {catalog.filter(plan => plan.product===tab).map(plan => {
@@ -94,6 +95,8 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
 
 function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
   const queryClient=useQueryClient();
+  const [checkoutNotice,setCheckoutNotice]=useState('');
+  const [fallbackUrl,setFallbackUrl]=useState<string>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const query=useQuery({queryKey:['billing'],queryFn:() => api<Billing>('/billing'),refetchInterval:15000,retry:false});
@@ -109,9 +112,31 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
     } catch (problem) {setError(message(problem));}
     finally {setBusy(false);}
   }
+  function checkout(plan:BillingPlan){
+    void action(async()=>{
+      setFallbackUrl(undefined);
+      setCheckoutNotice('Opening Razorpay checkout…');
+      try {
+        const result=await api<{url:string;key:string;subscriptionId:string}>('/billing/checkout','POST',{plan});
+        const detail=billingPlans[plan];
+        const finished=await openRazorpay({key:result.key,subscription_id:result.subscriptionId,
+          description:detail.name+' · '+money(detail.rupees)+'/month'}).catch(problem=>{
+          setFallbackUrl(result.url);
+          throw problem;
+        });
+        if(finished) setCheckoutNotice('Payment submitted. Your plan updates after Razorpay confirms it.');
+        else setCheckoutNotice('');
+      } catch(problem){
+        setCheckoutNotice('');
+        throw problem;
+      }
+    });
+  }
   return <div className="desk-container">
     <h1>Subscription</h1><p>Compare plans, view account limits, and manage billing.</p>
     <BillingTabs tab={tab} />
+    {checkoutNotice && <p role="status">{checkoutNotice}</p>}
+    {fallbackUrl && <p><a className="desk-button" href={fallbackUrl}>Open hosted checkout</a></p>}
     {query.isPending && <p role="status">Loading billing…</p>}
     {(error || query.error) && <p role="alert">{error || message(query.error)}</p>}
     {tab==='overview' && <>
@@ -124,7 +149,7 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
         <h3>{billingPlans[sub.plan].name}</h3><p>{sub.cancelScheduled ? 'Ends at the close of the paid period' : sub.status}</p>
         {sub.paidThrough && <p>Paid through {new Date(sub.paidThrough).toLocaleDateString()}</p>}
         <div className="desk-actions">
-          {sub.status==='created' && <a href={sub.checkoutUrl} className="desk-button desk-primary">Resume Razorpay checkout</a>}
+          {sub.status==='created' && <button type="button" className="desk-button desk-primary" disabled={busy} onClick={()=>checkout(sub.plan)}>Resume checkout</button>}
           {!sub.cancelScheduled && !['cancelled','completed','expired'].includes(sub.status) &&
             <button type="button" disabled={busy} onClick={() => {
               if (window.confirm('Cancel this subscription? Any paid time remains available through the end of its period.'))
@@ -134,10 +159,7 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
       </section>)}
     </>}
     {(tab==='web'||tab==='plugin') && <PlanCatalog tab={tab} catalog={data?.catalog??publicCatalog} busy={busy}
-      onSubscribe={plan => void action(async () => {
-        const {url} = await api<{url:string}>('/billing/checkout','POST',{plan});
-        window.location.assign(url);
-      })} />}
+      onSubscribe={checkout} />}
     {tab==='payment' && <section className="desk-payment">
       <h2>Payment Methods</h2>
       <div className="desk-panel desk-empty"><span className="desk-icon"><CreditCard /></span><h3>Managed in Razorpay Checkout</h3>
