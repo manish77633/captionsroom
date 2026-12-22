@@ -92,6 +92,31 @@ function roundedPath(ctx:OffscreenCanvasRenderingContext2D,x:number,y:number,w:n
   ctx.roundRect(x,y,w,h,r);
 }
 
+async function pickVideoEncoderOptions(width:number,height:number,fps:number):Promise<{
+  hardwareAcceleration:HardwareAcceleration;
+  fullCodecString?:string;
+}>{
+  const is4k60=width*height>=3840*1600 && fps>30;
+  const highLoad=width*height>=1920*1080 || fps>=50;
+  if(!highLoad || typeof VideoEncoder==='undefined' || typeof VideoEncoder.isConfigSupported!=='function'){
+    return {hardwareAcceleration:'no-preference'};
+  }
+  const accelOrder:HardwareAcceleration[]=['prefer-hardware','no-preference','prefer-software'];
+  const codecs=is4k60?['avc1.640034','avc1.4d0034','avc1.640033']:['avc1.64002a'];
+  const bitrate=Math.round(Math.min(60_000_000,Math.max(4_000_000,width*height*fps*0.08)));
+  for(const hardwareAcceleration of accelOrder){
+    for(const codec of codecs){
+      try {
+        const res=await VideoEncoder.isConfigSupported({codec,width,height,framerate:fps,bitrate,hardwareAcceleration});
+        if(res.supported){
+          return is4k60?{hardwareAcceleration,fullCodecString:codec}:{hardwareAcceleration};
+        }
+      } catch { /* Probe next candidate. */ }
+    }
+  }
+  return {hardwareAcceleration:'no-preference'};
+}
+
 async function render(request:BrowserExportRequest){
   using input=new Input({source:new BlobSource(request.file),formats:ALL_FORMATS});
   const [picture,audio]=await Promise.all([input.getPrimaryVideoTrack(),input.getPrimaryAudioTrack()]);
@@ -145,11 +170,38 @@ async function render(request:BrowserExportRequest){
   if(!context) throw new Error('The browser could not create the caption canvas.');
   if(filter!=='none' && !('filter' in context)) throw new Error('This browser cannot export video filters.');
 
+  const targetFps=Math.max(1,frameRate??(sourceFps||30));
+  const encoderOptions=await pickVideoEncoderOptions(width,height,targetFps);
+  const glassScale=Math.min(width,height)>=1080?.25:.5;
+  let glassCanvas:OffscreenCanvas|undefined;
+  let glassCtx:OffscreenCanvasRenderingContext2D|null|undefined;
+
   // Reusable canvases for clip crop/feather/transform matching videoClipStyle.
+  const hasClipMask=Boolean(clip && (clip.left || clip.right || clip.top || clip.bottom || clip.softness || clip.rounded));
   const clipCanvas=transformed?new OffscreenCanvas(width,height):undefined;
   const clipCtx=clipCanvas?.getContext('2d')??undefined;
-  const clipMaskCanvas=transformed?new OffscreenCanvas(width,height):undefined;
+  const clipMaskCanvas=transformed && hasClipMask?new OffscreenCanvas(width,height):undefined;
   const clipMaskCtx=clipMaskCanvas?.getContext('2d')??undefined;
+  if(clip && hasClipMask && clipMaskCtx){
+    const {x:mx,y:my,w:mw,h:mh,radius,feather}=clipMask(clip,width,height);
+    clipMaskCtx.clearRect(0,0,width,height);
+    clipMaskCtx.save();
+    roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
+    clipMaskCtx.clip();
+    if(feather>0){
+      const inset=Math.min(feather/2,mw/4,mh/4);
+      clipMaskCtx.filter=`blur(${(feather/2).toFixed(2)}px)`;
+      clipMaskCtx.fillStyle='#fff';
+      roundedPath(clipMaskCtx,mx+inset,my+inset,Math.max(1,mw-2*inset),Math.max(1,mh-2*inset),Math.max(0,radius-inset));
+      clipMaskCtx.fill();
+      clipMaskCtx.filter='none';
+    } else {
+      clipMaskCtx.fillStyle='#fff';
+      roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
+      clipMaskCtx.fill();
+    }
+    clipMaskCtx.restore();
+  }
 
   // Load any uploaded custom fonts directly into the worker.
   const customFontFamilies=new Set<string>();
@@ -163,7 +215,18 @@ async function render(request:BrowserExportRequest){
     }
   }
 
-  // Preload image B-Roll bitmaps and open lazy decoders for video B-Roll clips.
+  // Preload image B-Roll bitmaps and open lazy decoders sized to actual PiP/cutaway dimensions.
+  const brollSizes=new Map<string,{w:number;h:number}>();
+  for(const cue of editor.captions){
+    const broll=cue.broll;
+    if(!broll || broll.kind!=='video') continue;
+    const isCutaway=broll.mode==='cutaway';
+    const scale=isCutaway?1:Math.max(.1,Math.min(1,broll.scale??.38));
+    const bw=Math.max(2,Math.min(width,Math.round((width*scale)/2)*2));
+    const bh=Math.max(2,Math.min(height,Math.round((height*scale)/2)*2));
+    const prev=brollSizes.get(broll.id);
+    if(!prev || bw>prev.w || bh>prev.h) brollSizes.set(broll.id,{w:Math.max(prev?.w??0,bw),h:Math.max(prev?.h??0,bh)});
+  }
   const brollBitmaps=new Map<string,ImageBitmap>();
   const brollVideos=new Map<string,{input:Input;sink:CanvasSink;lastTime:number;lastCanvas?:CanvasImageSource & {width:number;height:number}}>();
   for(const asset of brollAssets){
@@ -174,7 +237,8 @@ async function render(request:BrowserExportRequest){
         const brInput=new Input({source:new BlobSource(asset.blob),formats:ALL_FORMATS});
         const brTrack=await brInput.getPrimaryVideoTrack();
         if(brTrack && (await brTrack.canDecode())){
-          brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width,height}),lastTime:-1});
+          const target=brollSizes.get(asset.id)??{w:width,h:height};
+          brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width:target.w,height:target.h}),lastTime:-1});
         } else {
           brInput[Symbol.dispose]?.();
         }
@@ -239,8 +303,18 @@ async function render(request:BrowserExportRequest){
   const allCues=[...behindCues,...frontCues];
 
   const faces=new Map<string,FontFace>();
+  const facePrefixes=new Map<string,string>();
+  const fontStrings=new Map<string,string>();
+  const textWidths=new Map<string,number>();
   const registerFace=(family:string,weight:number,italic:boolean)=>{
-    if(customFontFamilies.has(family)) return `${italic?'italic ':''}${weight} `;
+    const rawKey=`${family}/${weight}/${italic}`;
+    const cachedPrefix=facePrefixes.get(rawKey);
+    if(cachedPrefix!==undefined) return cachedPrefix;
+    if(customFontFamilies.has(family)){
+      const prefix=`${italic?'italic ':''}${weight} `;
+      facePrefixes.set(rawKey,prefix);
+      return prefix;
+    }
     const actualWeight=closestWeight(family,weight);
     const hasItalic=italic && !NO_ITALIC_FAMILIES.has(family);
     const stem=family.replaceAll(' ','');
@@ -254,11 +328,29 @@ async function render(request:BrowserExportRequest){
       const ff=new FontFace(family,`url(/caption-fonts/${file})`,{weight:String(actualWeight),style:hasItalic?'italic':'normal'});
       faces.set(key,ff);
     }
-    return `${hasItalic?'italic ':''}${actualWeight} `;
+    const prefix=`${hasItalic?'italic ':''}${actualWeight} `;
+    facePrefixes.set(rawKey,prefix);
+    return prefix;
   };
   const cssFont=(family:string,weight:number,italic:boolean,size:number)=>{
+    const cacheKey=`${family}/${weight}/${italic}/${size}`;
+    const cached=fontStrings.get(cacheKey);
+    if(cached!==undefined) return cached;
     const prefix=registerFace(family,weight,italic);
-    return `${prefix}${size}px "${family}", "Noto Sans Devanagari", ${EMOJI_FALLBACK}`;
+    const value=`${prefix}${size}px "${family}", "Noto Sans Devanagari", ${EMOJI_FALLBACK}`;
+    fontStrings.set(cacheKey,value);
+    return value;
+  };
+  const measureWidth=(runFont:string,text:string,letterSpacing:number)=>{
+    const key=`${runFont}\n${letterSpacing}\n${text}`;
+    const cached=textWidths.get(key);
+    if(cached!==undefined) return cached;
+    context.font=runFont;
+    context.letterSpacing=`${letterSpacing}px`;
+    const measured=context.measureText(text).width;
+    if(textWidths.size>2048) textWidths.clear();
+    textWidths.set(key,measured);
+    return measured;
   };
 
   // Pre-register every font face used by project, per-line, and per-word overrides.
@@ -306,9 +398,9 @@ async function render(request:BrowserExportRequest){
     if(opacity<=0.002) return;
 
     const anchor=style.alignment==='center'?.5:style.alignment==='right'?1:0;
+    const baseRunFont=cssFont(style.font,rising&&style.bold&&!style.fontWeight?700:captionFontWeight(style),style.italic,fontSize);
+    const gap=measureWidth(baseRunFont,' ',letterSpacing);
     const measuredLines=paint.lines.map((line,rowIndex)=>{
-      context.font=cssFont(style.font,rising&&style.bold&&!style.fontWeight?700:captionFontWeight(style),style.italic,fontSize);
-      const gap=context.measureText(' ').width;
       let advance=0;
       const runs=line.map((run,colIndex)=>{
         const active=run.index===current;
@@ -322,8 +414,7 @@ async function render(request:BrowserExportRequest){
         const wordFontSize=fontSize*wordScale;
         const runFont=cssFont(runFamily,weight,typo.italic,wordFontSize);
         const text=active?emphasizedText(run.text,style):run.text;
-        context.font=runFont;
-        const w=context.measureText(text).width;
+        const w=measureWidth(runFont,text,letterSpacing);
         const pose=wordPose(style.arc??0,wordOverride?.tilt??0,colIndex,line.length,fontSize);
         const entry=rising?editorialWordMotion(words[run.index],time,style.transitionDuration,rising):undefined;
         const positioned={...run,text,active,width:w,offset:advance,pose,wordFontSize,runFont,effect,typo,wordOverride,entry};
@@ -360,9 +451,31 @@ async function render(request:BrowserExportRequest){
       context.clip();
       const margin=glass.blur*3;
       const dx=left-margin,dy=top-margin,dw=w+2*margin,dh=h+2*margin;
-      context.filter=`blur(${glass.blur}px) saturate(1.4)`;
-      context.drawImage(canvas,x+paint.offsetX+dx*paint.scale,y+paint.offset+dy*paint.scale,
-        dw*paint.scale,dh*paint.scale,dx,dy,dw,dh);
+      const sx=x+paint.offsetX+dx*paint.scale;
+      const sy=y+paint.offset+dy*paint.scale;
+      const sw=dw*paint.scale;
+      const sh=dh*paint.scale;
+      const cx0=Math.max(0,Math.floor(sx)),cy0=Math.max(0,Math.floor(sy));
+      const cx1=Math.min(width,Math.ceil(sx+sw)),cy1=Math.min(height,Math.ceil(sy+sh));
+      const cw=cx1-cx0,ch=cy1-cy0;
+      if(cw>0 && ch>0){
+        const bw=Math.max(2,Math.round(cw*glassScale));
+        const bh=Math.max(2,Math.round(ch*glassScale));
+        if(!glassCanvas || glassCanvas.width<bw || glassCanvas.height<bh){
+          glassCanvas=new OffscreenCanvas(Math.max(glassCanvas?.width??0,bw),Math.max(glassCanvas?.height??0,bh));
+          glassCtx=glassCanvas.getContext('2d');
+        }
+        if(glassCtx){
+          glassCtx.save();
+          glassCtx.clearRect(0,0,bw,bh);
+          glassCtx.filter=`blur(${(glass.blur*glassScale).toFixed(2)}px) saturate(1.4)`;
+          glassCtx.drawImage(canvas,cx0,cy0,cw,ch,0,0,bw,bh);
+          glassCtx.restore();
+          context.drawImage(glassCanvas,0,0,bw,bh,
+            (cx0-(x+paint.offsetX))/paint.scale,(cy0-(y+paint.offset))/paint.scale,
+            cw/paint.scale,ch/paint.scale);
+        }
+      }
       context.restore();
       const sheen=context.createLinearGradient(0,top,0,top+h);
       sheen.addColorStop(0,color(1.45));
@@ -570,25 +683,7 @@ async function render(request:BrowserExportRequest){
       context.fillRect(0,0,width,height);
       clipCtx.clearRect(0,0,width,height);
       sample.draw(clipCtx,0,0,width,height);
-      const {x:mx,y:my,w:mw,h:mh,radius,feather}=clipMask(clip,width,height);
-      if(clip.left || clip.right || clip.top || clip.bottom || feather || radius){
-        clipMaskCtx.clearRect(0,0,width,height);
-        clipMaskCtx.save();
-        roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
-        clipMaskCtx.clip();
-        if(feather>0){
-          const inset=Math.min(feather/2,mw/4,mh/4);
-          clipMaskCtx.filter=`blur(${(feather/2).toFixed(2)}px)`;
-          clipMaskCtx.fillStyle='#fff';
-          roundedPath(clipMaskCtx,mx+inset,my+inset,Math.max(1,mw-2*inset),Math.max(1,mh-2*inset),Math.max(0,radius-inset));
-          clipMaskCtx.fill();
-          clipMaskCtx.filter='none';
-        } else {
-          clipMaskCtx.fillStyle='#fff';
-          roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
-          clipMaskCtx.fill();
-        }
-        clipMaskCtx.restore();
+      if(hasClipMask && clipMaskCanvas){
         clipCtx.save();
         clipCtx.globalCompositeOperation='destination-in';
         clipCtx.drawImage(clipMaskCanvas,0,0,width,height);
@@ -669,7 +764,14 @@ async function render(request:BrowserExportRequest){
   const needsManualPipeline=needsCustomAudio || Math.abs(speed-1)>.005;
   try {
     if(needsManualPipeline){
-      const videoSource=new CanvasSource(canvas,{codec:'avc',quality:exportQuality[settings.quality]});
+      const videoSource=new CanvasSource(canvas,{
+        codec:'avc',
+        quality:exportQuality[settings.quality],
+        keyFrameInterval:2,
+        latencyMode:'quality',
+        hardwareAcceleration:encoderOptions.hardwareAcceleration,
+        ...(encoderOptions.fullCodecString?{fullCodecString:encoderOptions.fullCodecString}:{}),
+      });
       output.addVideoTrack(videoSource,{frameRate});
       const audioSource=mute?undefined:new AudioSampleSource({codec:'aac',quality:new Quality('high')});
       if(audioSource) output.addAudioTrack(audioSource);
@@ -709,6 +811,7 @@ async function render(request:BrowserExportRequest){
               aSample.close();
             }
             let pcm=concatChannels(chunks,numCh);
+            chunks.length=0;
             if(replacementAudio){
               const targetLen=Math.max(1,Math.round(duration*sr));
               pcm=pcm.map(buf=>{
@@ -744,7 +847,9 @@ async function render(request:BrowserExportRequest){
       await output.finalize();
     } else {
       const conversion=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
-        video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,allowTransformationMetadata:false,
+        video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,
+          keyFrameInterval:2,hardwareAcceleration:encoderOptions.hardwareAcceleration,
+          allowTransformationMetadata:false,
           process:renderFrame,
         },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
       if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){

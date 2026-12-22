@@ -80,4 +80,17 @@ describe('browserExportIssue', () => {
       subjectMask: new Blob([new Uint8Array([1])], { type: 'video/mp4' }),
     })).toBeUndefined();
   });
+
+  it('enforces 4K 60fps access for Creator and Studio only and blocks Free accounts', () => {
+    const editor = editorSchema.parse({ style: templates.Classic, captions: [baseCaption] });
+    const uhd60High = { resolution: '4k' as const, quality: 'high' as const, fps: '60' as const };
+    const uhd60Max = { resolution: '4k' as const, quality: 'maximum' as const, fps: '60' as const };
+    const free = { tier: 'free' as const, clipSeconds: 60 };
+    const studio = { tier: 'web-studio' as const, clipSeconds: 900 };
+
+    expect(browserExportIssue(editor, uhd60High, free)).toMatch(/Creator or Studio/i);
+    expect(browserExportIssue(editor, uhd60High, creator)).toBeUndefined();
+    expect(browserExportIssue(editor, uhd60Max, creator)).toMatch(/plan does not include/i);
+    expect(browserExportIssue(editor, uhd60Max, studio)).toBeUndefined();
+  });
 });

@@ -20,7 +20,7 @@ import {BrowserCaptionExportError,compatibleBrowserCaptions} from './browser-exp
 const sampleSource=demoMedia.video;
 const localPreview=process.env.NODE_ENV==='development';
 const browserModeEnabled=localPreview && process.env.NEXT_PUBLIC_BROWSER_MP4_PROTOTYPE==='1';
-const browserBetaLimits:MediaLimits={tier:'web-creator',clipSeconds:exportPolicies.free.clipSeconds};
+const browserBetaLimits:MediaLimits={tier:'free',clipSeconds:exportPolicies.free.clipSeconds};
 
 async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
   const response=await fetch(sampleSource,{signal});
@@ -81,7 +81,7 @@ type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
 export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,browserBeta}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits;legacyRenderer?:boolean;browserBeta?:boolean}){
   const browserOnly=Boolean(browserBeta || (browserModeEnabled && !legacyRenderer));
   const storageScope=scope ?? (browserBeta?'captionroom-browser-beta':undefined);
-  const limits=browserBeta?browserBetaLimits:mediaLimits;
+  const limits=!scope && browserBeta?browserBetaLimits:mediaLimits;
   const client=useQueryClient();
   const router=useRouter();
   const [selection,setSelection]=useState<{file:File;media:PreviewMedia;key?:string;editor?:Editor}>();
@@ -259,7 +259,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
       if(browserOnly){
         if(!selectedFile) throw new Error('Import a local video before exporting.');
         const {browserExport,browserExportIssue}=await import('./browser-export/client');
-        const current=browserBeta?browserBetaLimits:(await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal})).mediaLimits;
+        const current=!scope && browserBeta?browserBetaLimits:(await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal})).mediaLimits;
         if(!current) throw new Error('Could not verify your export plan.');
         const exportEditor=settings.simpleCaptions?compatibleBrowserCaptions(editor):editor;
         const issue=browserExportIssue(exportEditor,settings,current,replacementAudio,settings.simpleCaptions?undefined:extras);

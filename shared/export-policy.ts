@@ -15,7 +15,7 @@ type ExportPolicy={
 };
 export const exportPolicies:Record<ExportTier,ExportPolicy>={
   free:{clipSeconds:60,maxShortEdge:720,maxFps:30,resolutions:['original','720'],qualities:['standard'],frameRates:['source','30']},
-  'web-creator':{clipSeconds:300,maxShortEdge:1080,maxFps:60,resolutions:['original','720','1080'],qualities:['standard','high'],frameRates:exportFrameRates},
+  'web-creator':{clipSeconds:300,maxShortEdge:2160,maxFps:60,resolutions:exportResolutions,qualities:['standard','high'],frameRates:exportFrameRates},
   'web-studio':{clipSeconds:900,maxShortEdge:2160,maxFps:60,resolutions:exportResolutions,qualities:exportQualities,frameRates:exportFrameRates},
 };
 

@@ -8,12 +8,14 @@ import mysql, {type ResultSetHeader, type RowDataPacket} from 'mysql2/promise';
 import nodemailer from 'nodemailer';
 import {z} from 'zod';
 import {safeReturnPath} from '../../shared/auth-destination.js';
-import {browserProjectLimits,mysqlProjects} from './mysql-projects.js';
+import {mysqlProjects} from './mysql-projects.js';
 import {mysqlGeneration,mysqlGenerationLimit,mysqlGenerationUsage} from './mysql-generation.js';
-import {mysqlBilling} from './mysql-billing.js';
+import {mysqlBilling,mysqlMediaLimits} from './mysql-billing.js';
+import {mysqlAdmin,syncEnvAdmin} from './mysql-admin.js';
 import {mysqlGoogle} from './mysql-google.js';
 import {API_PERMISSIONS_POLICY, apiHelmetOptions, DUMMY_PASSWORD_HASH, hasControlChars} from './security.js';
 
+const optionalNonEmpty=(value:unknown)=>typeof value==='string' && !value.trim()?undefined:value;
 const env=z.object({
   DATABASE_URL:z.url().refine(value=>new URL(value).protocol==='mysql:'),
   FRONTEND_URL:z.url(), SMTP_URL:z.url(), MAIL_FROM:z.string().min(1),
@@ -23,6 +25,8 @@ const env=z.object({
   GOOGLE_CLIENT_ID:z.string().trim().optional(), GOOGLE_CLIENT_SECRET:z.string().trim().optional(),
   GOOGLE_AUTH_ENABLED:z.enum(['0','1']).default('0'),
   MONTHLY_GENERATION_MINUTES:z.coerce.number().int().min(0).max(300).default(5),
+  ADMIN_EMAIL:z.preprocess(optionalNonEmpty,z.email().max(254).transform(value=>value.toLowerCase()).optional()),
+  ADMIN_PASSWORD:z.preprocess(optionalNonEmpty,z.string().min(8).max(72).refine(value=>Buffer.byteLength(value)<=72).optional()),
 }).parse(process.env);
 const config=new URL(env.DATABASE_URL);
 const pool=mysql.createPool({
@@ -43,7 +47,7 @@ const credentials=z.object({email,password,returnTo:z.string().max(512).optional
 const displayName=z.string().trim().min(1).max(100).refine(value=>!hasControlChars(value),'Invalid characters in name');
 
 interface AccountRow extends RowDataPacket {
-  id:string; email:string; name:string; password_hash?:string; role:string; session_version:number;
+  id:string; email:string; name:string; password_hash?:string; role:string; admin_web_plan:string|null; session_version:number;
   google_subject:string|null; picture:string|null;
   email_verified_at:Date|null; email_verification_delivered_at:Date|null;
   created_at:Date; last_seen_at:Date|null; storage_limit:number; job_limit:number;
@@ -117,7 +121,7 @@ async function openSession(req:Request,res:Response,user:Pick<AccountRow,'id'|'s
 async function signedIn(req:Request,res:Response){
   const token=req.cookies[cookieName];
   if(typeof token!=='string') return;
-  const [rows]=await pool.execute<AccountRow[]>(`SELECT u.id,u.email,u.name,u.role,u.session_version,u.email_verified_at,u.google_subject,u.picture,
+  const [rows]=await pool.execute<AccountRow[]>(`SELECT u.id,u.email,u.name,u.role,u.admin_web_plan,u.session_version,u.email_verified_at,u.google_subject,u.picture,
     u.email_verification_delivered_at,u.created_at,u.last_seen_at,u.storage_limit,u.job_limit
     FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.tab <=> ?
     AND s.expires_at>UTC_TIMESTAMP(3) AND u.disabled=FALSE AND s.version=u.session_version`,
@@ -172,7 +176,7 @@ routes.post('/auth/login',authRate,async(req,res)=>{
   }
   await openSession(req,res,user);
   await pool.execute('UPDATE users SET last_seen_at=UTC_TIMESTAMP(3) WHERE id=?',[user.id]);
-  res.json({name:user.name,role:user.role,redirectTo:safeReturnPath(fields.returnTo,user.role)??'/account'});
+  res.json({name:user.name,role:user.role,redirectTo:safeReturnPath(fields.returnTo,user.role)??(user.role==='admin'?'/admin':'/account')});
 });
 routes.post('/auth/logout',async(req,res)=>{
   const token=req.cookies[cookieName];
@@ -207,7 +211,7 @@ routes.get('/account',async(req,res)=>{
     name:user.name,email:user.email,role:user.role,picture:user.picture??undefined,googleAccount:Boolean(user.google_subject),
     createdAt:user.created_at,lastSeen:user.last_seen_at,
     verificationRequired:!user.email_verified_at,verificationEmailSentAt:user.email_verification_delivered_at,
-    accountPreview:true,previewOwner:user.id,mediaLimits:browserProjectLimits,
+    accountPreview:true,previewOwner:user.id,mediaLimits:await mysqlMediaLimits(pool,user),
     generation:await mysqlGenerationUsage(pool,user.id,await mysqlGenerationLimit(pool,user.id,env.MONTHLY_GENERATION_MINUTES)),
     storageLimit:user.storage_limit,jobLimit:user.job_limit,templates:[],bytes:0,sourceBytes:0,
     previewBytes:0,exportBytes:0,pendingBytes:0,jobs:0,activeJobs:0,
@@ -219,8 +223,13 @@ const requireAccount:express.RequestHandler=async(req,res,next)=>{
   res.locals.account=account;
   next();
 };
-routes.use('/projects',requireAccount,mysqlGeneration(pool,env.DEEPGRAM_API_KEY,env.MONTHLY_GENERATION_MINUTES),mysqlProjects(pool));
+const requireAdmin:express.RequestHandler=(_req,res,next)=>{
+  if(res.locals.account?.role!=='admin'){res.status(403).json({error:'Administrator access required'});return;}
+  next();
+};
+routes.use('/projects',requireAccount,mysqlGeneration(pool,env.DEEPGRAM_API_KEY,env.MONTHLY_GENERATION_MINUTES),mysqlProjects(pool,account=>mysqlMediaLimits(pool,account)));
 routes.use('/billing',requireAccount,billing.routes);
+routes.use('/admin',requireAccount,requireAdmin,mysqlAdmin(pool,{freeMinutes:env.MONTHLY_GENERATION_MINUTES,env:process.env}));
 routes.use((_req,res)=>res.status(404).json({error:'This feature is unavailable on the MySQL account service'}));
 app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   if(error instanceof z.ZodError){res.status(400).json({error:'Check the information you entered'});return;}
@@ -231,4 +240,7 @@ app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   res.status(503).json({error:'Account service temporarily unavailable'});
 });
 
+await syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
+  console.error('Captionroom MySQL API: failed to sync admin account:',(error as {code?:string}).code??'error');
+});
 app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));

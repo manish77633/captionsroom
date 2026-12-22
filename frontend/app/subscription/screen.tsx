@@ -83,7 +83,7 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
           <div className="desk-price-features"><strong>{web?'What’s included':'Planned features'}</strong><ul>
             <li><Check size={15}/><span><b>{plan.minutes} minutes</b> of transcription per month</span></li>
             {web ? <><li><Check size={15}/> Up to {exportPolicies[studio?'web-studio':'web-creator'].clipSeconds/60} minutes per video</li>
-              <li><Check size={15}/> {studio?'4K':'1080p'} MP4 up to 60 fps</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li></>
+              <li><Check size={15}/> 4K MP4 up to 60 fps</li><li><Check size={15}/> SRT, VTT and ASS subtitle exports</li></>
               : <li><Check size={15}/> Access through a plugin license</li>}
           </ul></div>
         </article>;

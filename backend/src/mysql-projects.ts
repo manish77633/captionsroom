@@ -18,7 +18,7 @@ const summary=(row:ProjectRow)=>({
   localMedia:Boolean(row.media_key),playback:null,thumbnail:null,status:row.media_key?'Ready':'Awaiting video',
 });
 
-export function mysqlProjects(pool:Pool){
+export function mysqlProjects(pool:Pool,resolveLimits:(account:{id:string;role:string;admin_web_plan?:string|null})=>Promise<MediaLimits>=async()=>browserProjectLimits){
   const routes=Router();
   routes.get('/',async(req,res)=>{
     const owner:string=res.locals.account.id;
@@ -53,13 +53,15 @@ export function mysqlProjects(pool:Pool){
     const project=rows[0];
     if(!project){res.status(404).json({error:'Project unavailable'});return;}
     const editor=editorSchema.parse(typeof project.editor==='string'?JSON.parse(project.editor):project.editor);
+    const mediaLimits=await resolveLimits(res.locals.account);
     res.json({...summary(project),editor,revision:project.revision,localMediaKey:project.media_key??undefined,
-      video:null,uploaded:Boolean(project.media_key),accountPreview:true,browserProject:true,mediaLimits:browserProjectLimits});
+      video:null,uploaded:Boolean(project.media_key),accountPreview:true,browserProject:true,mediaLimits});
   });
   routes.put('/:id/local-editor',async(req,res)=>{
     const projectId=id.parse(req.params.id);
+    const mediaLimits=await resolveLimits(res.locals.account);
     const fields=z.object({revision:z.number().int().nonnegative(),editor:editorSchema,
-      mediaKey:z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/),duration:z.number().positive().max(browserProjectLimits.clipSeconds)}).strict().parse(req.body);
+      mediaKey:z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/),duration:z.number().positive().max(mediaLimits.clipSeconds)}).strict().parse(req.body);
     if(!fields.mediaKey.startsWith(projectId+':') || fields.editor.captions.some(cue=>cue.end>fields.duration+.001)){
       res.status(400).json({error:'Caption timing or video identity is invalid'});return;
     }

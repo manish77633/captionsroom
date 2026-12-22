@@ -4,6 +4,7 @@ import {rateLimit} from 'express-rate-limit';
 import type {Pool,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
 import {billingPlans,type BillingPlan} from '../../shared/billing.js';
+import {exportPolicies,type ExportTier,type MediaLimits} from '../../shared/export-policy.js';
 import {isRazorpayHostedUrl,isReasonableEpoch} from './security.js';
 
 const planKey=z.enum(['web-creator','web-studio']);
@@ -27,6 +28,20 @@ export async function mysqlPaidTier(pool:Pool,owner:string):Promise<'free'|'web-
     WHERE owner_id=? AND paid_through>UTC_TIMESTAMP(3) AND plan IN ('web-creator','web-studio')
     ORDER BY plan='web-studio' DESC LIMIT 1`,[owner]);
   return rows[0]?.plan??'free';
+}
+
+export function resolveAccountTier(role:string,paidTier:ExportTier,adminWebPlan?:string|null):ExportTier{
+  if(role==='admin') return 'web-studio';
+  if(paidTier==='web-studio' || adminWebPlan==='web-studio') return 'web-studio';
+  if(paidTier==='web-creator' || adminWebPlan==='web-creator') return 'web-creator';
+  return 'free';
+}
+
+export async function mysqlMediaLimits(pool:Pool,user:{id:string;role:string;admin_web_plan?:string|null}):Promise<MediaLimits>{
+  if(user.role==='admin') return {tier:'web-studio',clipSeconds:exportPolicies['web-studio'].clipSeconds};
+  const paid=await mysqlPaidTier(pool,user.id);
+  const tier=resolveAccountTier(user.role,paid,user.admin_web_plan);
+  return {tier,clipSeconds:exportPolicies[tier].clipSeconds};
 }
 
 export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
