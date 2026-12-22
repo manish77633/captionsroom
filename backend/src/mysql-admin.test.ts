@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import type {Pool} from 'mysql2/promise';
 import {exportAllowed} from '../../shared/export-policy.js';
 import {resolveAccountTier} from './mysql-billing.js';
+import {mysqlGenerationLimit} from './mysql-generation.js';
 import {syncEnvAdmin} from './mysql-admin.js';
 
 describe('resolveAccountTier',()=>{
@@ -19,6 +20,14 @@ describe('resolveAccountTier',()=>{
     expect(exportAllowed('web-creator',{resolution:'4k',quality:'high',fps:'60'})).toBe(true);
     expect(exportAllowed('web-creator',{resolution:'4k',quality:'maximum',fps:'60'})).toBe(false);
     expect(exportAllowed('web-studio',{resolution:'4k',quality:'maximum',fps:'60'})).toBe(true);
+  });
+
+  it('includes admin_web_plan and current-month bonus credits in mysqlGenerationLimit',async()=>{
+    const month=new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),1)).toISOString().slice(0,10);
+    const execute=vi.fn()
+      .mockResolvedValueOnce([[{role:'user',admin_web_plan:'web-studio',generation_credits:JSON.stringify([{month,minutes:15}])}]] )
+      .mockResolvedValueOnce([[]]);
+    expect(await mysqlGenerationLimit({execute} as unknown as Pool,'a'.repeat(24),5)).toBe((300+15)*60);
   });
 });
 

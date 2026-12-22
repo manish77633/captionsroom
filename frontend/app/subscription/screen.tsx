@@ -16,7 +16,7 @@ const tabs = [
 ] as const;
 type Tab = typeof tabs[number][0];
 type Billing = {
-  catalog: ({key:BillingPlan;available:boolean}&typeof billingPlans[BillingPlan])[];
+  catalog: ({key:BillingPlan;available:boolean;mode?:'live'|'test'}&typeof billingPlans[BillingPlan])[];
   subscriptions:{providerId:string;plan:BillingPlan;status:string;checkoutUrl:string;paidThrough?:string;cancelScheduled?:boolean}[];
   payments:{providerId:string;amount:number;currency:string;paidAt:string;plan:BillingPlan;hasReceipt:boolean}[];
 };
@@ -47,8 +47,8 @@ function PlanMark({Icon}: {Icon:LucideIcon}) {
   </div>;
 }
 
-function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
-  tab:'web'|'plugin'; catalog:Billing['catalog']; busy?:boolean; signedOut?:boolean; onSubscribe?:(plan:BillingPlan)=>void;
+function PlanCatalog({tab,catalog,busy,signedOut,currentTier,onSubscribe}: {
+  tab:'web'|'plugin'; catalog:Billing['catalog']; busy?:boolean; signedOut?:boolean; currentTier?:string; onSubscribe?:(plan:BillingPlan)=>void;
 }) {
   const web=tab==='web';
   return <section className="desk-pricing">
@@ -76,10 +76,11 @@ function PlanCatalog({tab,catalog,busy,signedOut,onSubscribe}: {
           <PlanMark Icon={Icon}/>
           <div className="desk-price-title"><h3>{plan.name}</h3><p>{studio?'For higher transcription volume.':creator?'For recurring edit work.':'For occasional plugin projects.'}</p></div>
           <div className="desk-price-line"><strong className="desk-price">{money(plan.rupees)}</strong><span>/ month</span></div>
-          {plan.available ? <button type="button" className={creator?'desk-primary':undefined} disabled={busy} onClick={() => onSubscribe?.(plan.key)}>
-            {web?'Subscribe with Razorpay':'Open test checkout'} <ArrowUpRight size={15}/></button>
-            : web && signedOut ? <Link className="desk-button" href="/login">Sign in to continue <ArrowUpRight size={15}/></Link>
-              : <span className="desk-price-status">{web?'Checkout unavailable':'Coming soon'}</span>}
+          {currentTier===plan.key ? <span className="desk-price-status">Current plan</span>
+            : plan.available ? <button type="button" className={creator?'desk-primary':undefined} disabled={busy} onClick={() => onSubscribe?.(plan.key)}>
+              {plan.mode==='test'?'Open test checkout':web?'Subscribe with Razorpay':'Open test checkout'} <ArrowUpRight size={15}/></button>
+              : web && signedOut ? <Link className="desk-button" href="/login">Sign in to continue <ArrowUpRight size={15}/></Link>
+                : <span className="desk-price-status">{web?'Checkout unavailable':'Coming soon'}</span>}
           <div className="desk-price-features"><strong>{web?'What’s included':'Planned features'}</strong><ul>
             <li><Check size={15}/><span><b>{plan.minutes} minutes</b> of transcription per month</span></li>
             {web ? <><li><Check size={15}/> Up to {exportPolicies[studio?'web-studio':'web-creator'].clipSeconds/60} minutes per video</li>
@@ -159,7 +160,7 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
       </section>)}
     </>}
     {(tab==='web'||tab==='plugin') && <PlanCatalog tab={tab} catalog={data?.catalog??publicCatalog} busy={busy}
-      onSubscribe={checkout} />}
+      currentTier={currentTier} onSubscribe={checkout} />}
     {tab==='payment' && <section className="desk-payment">
       <h2>Payment Methods</h2>
       <div className="desk-panel desk-empty"><span className="desk-icon"><CreditCard /></span><h3>Managed in Razorpay Checkout</h3>

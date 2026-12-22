@@ -11,7 +11,7 @@ import {safeReturnPath} from '../../shared/auth-destination.js';
 import {mysqlProjects} from './mysql-projects.js';
 import {mysqlGeneration,mysqlGenerationLimit,mysqlGenerationUsage} from './mysql-generation.js';
 import {mysqlBilling,mysqlMediaLimits} from './mysql-billing.js';
-import {mysqlAdmin,syncEnvAdmin} from './mysql-admin.js';
+import {ensureMysqlSettingsTable,mysqlAdmin,readMysqlTemplateOrder,syncEnvAdmin} from './mysql-admin.js';
 import {mysqlGoogle} from './mysql-google.js';
 import {API_PERMISSIONS_POLICY, apiHelmetOptions, DUMMY_PASSWORD_HASH, hasControlChars} from './security.js';
 
@@ -224,6 +224,9 @@ const requireAccount:express.RequestHandler=async(req,res,next)=>{
   res.locals.account=account;
   next();
 };
+routes.get('/template-order',async(_req,res)=>{
+  res.set('Cache-Control','no-store').json(await readMysqlTemplateOrder(pool));
+});
 const requireAdmin:express.RequestHandler=(_req,res,next)=>{
   if(res.locals.account?.role!=='admin'){res.status(403).json({error:'Administrator access required'});return;}
   next();
@@ -241,7 +244,12 @@ app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   res.status(503).json({error:'Account service temporarily unavailable'});
 });
 
-const adminSyncReady=syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
-  console.error('Captionroom MySQL API: failed to sync admin account:',(error as {code?:string}).code??'error');
-});
+const adminSyncReady=Promise.all([
+  syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
+    console.error('Captionroom MySQL API: failed to sync admin account:',(error as {code?:string}).code??'error');
+  }),
+  ensureMysqlSettingsTable(pool).catch(error=>{
+    console.error('Captionroom MySQL API: failed to ensure mysql_settings:',(error as {code?:string}).code??'error');
+  }),
+]);
 app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));

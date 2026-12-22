@@ -68,6 +68,8 @@
 .owner-template-order li[data-drop-target] {border-color:var(--owner-mint);}
 .owner-template-grip {display:grid;place-items:center;min-width:1.5rem;cursor:grab;color:var(--owner-quiet);}
 .owner-template-name {flex:1;min-width:0;overflow-wrap:anywhere;}
+.owner-template-kind {color:var(--owner-quiet);font-size:11px;margin-left:.35rem;}
+.owner-template-section-select {flex:none;width:165px;}
 .owner-template-arrows {display:flex;flex:none;gap:.25rem;}
 .desk .owner-template-arrows button {width:2.25rem;min-height:2.25rem;padding:0;}
 

@@ -4,12 +4,14 @@ import {formatGenerationMinutes as minutes} from '../studio-ui/generation';
 
 import Link from 'next/link';
 import {FolderOpen,UserRound} from 'lucide-react';
+import {billingPlans} from '../../../shared/billing';
 import {ActivityHistory} from '../activity/history';
 import {AccountStudio,type StudioAccount} from '../studio-ui/account-studio';
 import './dashboard.css';
 
 
 const storage=(bytes:number)=>(bytes/1048576).toFixed(1)+' MiB';
+const planLabel=(tier?:string)=>tier==='web-studio'?billingPlans['web-studio'].name:tier==='web-creator'?billingPlans['web-creator'].name:'Free';
 
 export default function Dashboard() {
   return <AccountStudio>{account=><UserDashboard account={account}/>}</AccountStudio>;
@@ -18,7 +20,7 @@ function UserDashboard({account}:{account:StudioAccount}) {
   const {generation}=account;
   return <div className="desk-container my-dashboard">
     <header className="desk-section-head">
-      <div><h1>My dashboard</h1><p>{account.name} · {account.email}</p></div>
+      <div><h1>My dashboard</h1><p>{account.name} · {account.email} · {planLabel(account.mediaLimits?.tier)}</p></div>
       <div className="my-dashboard-actions">
         <Link className="desk-button" href="/profile"><UserRound size={16} strokeWidth={1.5}/> Edit profile</Link>
         <Link className="desk-button desk-primary" href="/studio"><FolderOpen size={16} strokeWidth={1.5}/> Open projects</Link>

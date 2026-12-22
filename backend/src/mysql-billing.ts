@@ -47,9 +47,11 @@ export async function mysqlMediaLimits(pool:Pool,user:{id:string;role:string;adm
 export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
   const plans={'web-creator':env.RAZORPAY_WEB_CREATOR_PLAN_ID,'web-studio':env.RAZORPAY_WEB_STUDIO_PLAN_ID};
   const webhookSecret=env.RAZORPAY_WEBHOOK_SECRET;
-  const configured=Boolean(env.RAZORPAY_KEY_ID?.startsWith('rzp_live_')&&env.RAZORPAY_KEY_SECRET&&webhookSecret);
+  const keyId=env.RAZORPAY_KEY_ID??'';
+  const mode:'live'|'test'|undefined=keyId.startsWith('rzp_live_')?'live':keyId.startsWith('rzp_test_')?'test':undefined;
+  const configured=Boolean(mode&&env.RAZORPAY_KEY_SECRET&&webhookSecret);
   const available=(key:BillingPlan)=> configured && (key==='web-creator'||key==='web-studio') && /^plan_[a-zA-Z0-9]+$/.test(plans[key]??'');
-  const catalog=(Object.keys(billingPlans) as BillingPlan[]).map(key=>({key,...billingPlans[key],available:available(key)}));
+  const catalog=(Object.keys(billingPlans) as BillingPlan[]).map(key=>({key,...billingPlans[key],available:available(key),mode}));
   const routes=Router();
   const webhooks=Router();
   const billingActionRate=rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many billing requests. Try again shortly.'}});
@@ -74,7 +76,7 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
   });
   routes.post('/checkout',billingActionRate,async(req,res)=>{
     const {plan}=z.object({plan:planKey}).strict().parse(req.body);
-    if(!available(plan)){res.status(503).json({error:'Live Razorpay checkout is unavailable'});return;}
+    if(!available(plan)){res.status(503).json({error:'Razorpay checkout is unavailable'});return;}
     if(!res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email before starting checkout'});return;}
     const owner=res.locals.account.id;
     const connection=await pool.getConnection();
@@ -115,7 +117,7 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
     }
   });
   routes.post('/cancel',billingActionRate,async(req,res)=>{
-    if(!configured){res.status(503).json({error:'Live Razorpay checkout is unavailable'});return;}
+    if(!configured){res.status(503).json({error:'Razorpay checkout is unavailable'});return;}
     const {id}=z.object({id:subId}).strict().parse(req.body);
     const [rows]=await pool.execute<SubRow[]>(`SELECT ${subscriptionColumns} FROM mysql_subscriptions WHERE provider_id=? AND owner_id=?`,
       [id,res.locals.account.id]);

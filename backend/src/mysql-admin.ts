@@ -4,6 +4,7 @@ import {Router} from 'express';
 import type {Pool,ResultSetHeader,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
 import {billingPlans} from '../../shared/billing.js';
+import {resolveTemplateOrder,templateOrderSchema} from '../../shared/template-order.js';
 import {resolveAccountTier} from './mysql-billing.js';
 import {mysqlGenerationUsage} from './mysql-generation.js';
 import {hasControlChars} from './security.js';
@@ -62,6 +63,24 @@ async function appendAudit(pool:Pool,targetId:string,entry:AdminChange){
   const existing=parseJson<AdminChange[]>(rows[0]?.admin_changes,[]);
   const next=[...existing,entry].slice(-100);
   await pool.execute('UPDATE users SET admin_changes=? WHERE id=?',[JSON.stringify(next),targetId]);
+}
+
+export async function ensureMysqlSettingsTable(pool:Pool){
+  await pool.execute(`CREATE TABLE IF NOT EXISTS mysql_settings (
+    id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    value JSON NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+}
+
+export async function readMysqlTemplateOrder(pool:Pool){
+  await ensureMysqlSettingsTable(pool);
+  const [rows]=await pool.execute<(RowDataPacket & {value:unknown;revision:number})[]>(
+    "SELECT value,revision FROM mysql_settings WHERE id='gallery'");
+  const row=rows[0];
+  const saved=row?parseJson<Parameters<typeof resolveTemplateOrder>[0]>(row.value,null):null;
+  return {revision:Number(row?.revision??0),...resolveTemplateOrder(saved)};
 }
 
 export async function syncEnvAdmin(pool:Pool,rawEmail?:string,rawPassword?:string){
@@ -382,6 +401,45 @@ export function mysqlAdmin(pool:Pool,options:{freeMinutes:number;env:NodeJS.Proc
       more:subs.length>25 || pays.length>25,
       configured:razorpayConfigured,
     });
+  });
+
+  routes.put('/template-order',async(req,res)=>{
+    await ensureMysqlSettingsTable(pool);
+    const {revision,...order}=templateOrderSchema.extend({revision:z.number().int().nonnegative()}).strict().parse(req.body);
+    const previous=await readMysqlTemplateOrder(pool);
+    if(previous.revision!==revision){
+      res.status(409).json({error:'Template order changed. Reload it before saving.'});return;
+    }
+    const serialized=JSON.stringify(order);
+    if(revision===0){
+      try {
+        await pool.execute(
+          "INSERT INTO mysql_settings (id,value,revision) VALUES ('gallery',?,1)",
+          [serialized]);
+      } catch(error) {
+        if((error as {code?:string}).code==='ER_DUP_ENTRY'){
+          res.status(409).json({error:'Template order changed. Reload it before saving.'});return;
+        }
+        throw error;
+      }
+    } else {
+      const [updated]=await pool.execute<ResultSetHeader>(
+        "UPDATE mysql_settings SET value=?,revision=revision+1 WHERE id='gallery' AND revision=?",
+        [serialized,revision]);
+      if(!updated.affectedRows){
+        res.status(409).json({error:'Template order changed. Reload it before saving.'});return;
+      }
+    }
+    await appendAudit(pool,res.locals.account.id,{
+      action:'template-order.updated',
+      reason:'Updated template order and sections',
+      at:new Date().toISOString(),
+      actor:res.locals.account.id,
+      actorEmail:res.locals.account.email,
+      before:previous,
+      after:{...order,revision:revision+1},
+    });
+    res.json({...order,revision:revision+1});
   });
 
   routes.get('/audit',async(req,res)=>{

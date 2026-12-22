@@ -6,12 +6,28 @@ import {z} from 'zod';
 import {language} from '../../shared/editor.js';
 import {DeepgramProvider} from '../../worker/src/deepgram.js';
 import {browserProjectLimits} from './mysql-projects.js';
-import {mysqlPaidTier} from './mysql-billing.js';
+import {mysqlPaidTier,resolveAccountTier} from './mysql-billing.js';
 import {billingPlans} from '../../shared/billing.js';
 
+function bonusMinutesThisMonth(raw:unknown,month=monthAt().start){
+  const list=typeof raw==='string'?(()=>{try{return JSON.parse(raw) as unknown;}catch{return [];}})():raw;
+  if(!Array.isArray(list)) return 0;
+  return list.reduce((sum,entry)=>{
+    const item=entry as {month?:unknown;minutes?:unknown};
+    return item?.month===month?sum+(Number(item.minutes)||0):sum;
+  },0);
+}
+
 export async function mysqlGenerationLimit(pool:Pool,owner:string,freeMinutes:number){
-  const tier=await mysqlPaidTier(pool,owner);
-  return (tier==='free'?freeMinutes:Math.max(freeMinutes,billingPlans[tier].minutes))*60;
+  const [[userRow],paidTier]=await Promise.all([
+    pool.execute<(RowDataPacket & {role:string;admin_web_plan:string|null;generation_credits:unknown})[]>(
+      'SELECT role,admin_web_plan,generation_credits FROM users WHERE id=?',[owner]),
+    mysqlPaidTier(pool,owner),
+  ]);
+  const user=userRow[0];
+  const tier=resolveAccountTier(user?.role??'user',paidTier,user?.admin_web_plan);
+  const bonus=bonusMinutesThisMonth(user?.generation_credits);
+  return ((tier==='free'?freeMinutes:Math.max(freeMinutes,billingPlans[tier].minutes))+bonus)*60;
 }
 
 function monthAt(now=new Date()){

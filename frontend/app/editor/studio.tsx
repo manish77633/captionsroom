@@ -43,7 +43,8 @@ import { LiquidGlassControls } from './liquid-glass-controls';
 import { TransitionInspector } from './transition-inspector';
 import './inspector.css';
 import './studio-viewport.css';
-import {defaultTemplateOrder,templateOrderQueryKey,type TemplateOrder} from '../../../shared/template-order';
+import {defaultTemplateOrder,resolveGallerySections,templateOrderQueryKey,type TemplateOrder} from '../../../shared/template-order';
+import {getTemplate} from '../../../shared/templates';
 import {TemplateCard,TemplateGallery,TemplateSettingsHeader} from './template-gallery';
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from './preview-controls';
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
@@ -488,8 +489,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const inspectorStyle=style.templateId?captionPresentation(editor.style,styleSample,videoWidth,videoHeight).style:style;
   const personalPresets=preview?localPresets:account.data?.templates ?? [];
   const templateOrder=useQuery({queryKey:templateOrderQueryKey,queryFn:()=>api<TemplateOrder>('/template-order'),
-    enabled:!browserBeta && panel==='templates',retry:false});
-  const galleryOrder=templateOrder.data??defaultTemplateOrder;
+    enabled:panel==='templates',retry:false});
+  const galleryOrder:TemplateOrder=templateOrder.data??defaultTemplateOrder;
+  const gallerySections=resolveGallerySections(galleryOrder);
   const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.map(name=>({name,style:templates[name]})))
     .filter(t=>templateSource!=='built-in' || !advancedOnly || Object.hasOwn(advancedMotionTemplates,t.name))
     .filter(({style:s})=>{
@@ -2154,11 +2156,34 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 if(file) void action(()=>importPreset(file),false);
               }}/>
             </div>
-            {visiblePresets.length ? <div className="live-template-grid" aria-label="Caption presets">
-              {visiblePresets.map((preset,index)=>{
+            {(()=>{
+              const filtering=Boolean(advancedOnly || templateEffect || templateSearch.trim());
+              const renderPresetAdjustments=(presetStyle:Style)=><>
+                {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
+                {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
+                {!style.risingWords && !style.glass && <>
+                  <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
+                  onChange={event=>writeStyle({color:event.target.value,...(presetStyle.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
+                {presetStyle.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:presetStyle.color,highlightColor:presetStyle.highlightColor})}>Reset primary color</button>}
+                {presetStyle.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.highlightColor??style.color}
+                  onChange={event=>writeStyle({highlightColor:event.target.value})}/></label>}
+                {presetStyle.appearance==='softReveal' && presetStyle.decoration!=='inkLoop' && <>
+                  <div className="row" role="group" aria-label="Preset emphasis mode">
+                    <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
+                    <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
+                  </div>
+                  <label className="row spaced">Glow<input type="checkbox" role="switch" checked={Boolean(style.glow)}
+                    onChange={event=>writeStyle({glow:event.target.checked?(presetStyle.glow??2):0})}/></label>
+                  {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??presetStyle.glowColor??style.color}
+                    onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
+                </>}
+                </>}
+              </>;
+              const renderPresetGrid=(items:PersonalPreset[])=>items.length ? <div className="live-template-grid" aria-label="Caption presets">
+              {items.map((preset,index)=>{
                 const selected=preset===selectedPreset;
-                const rowEnd=index%2===1 || index===visiblePresets.length-1;
-                const showSettings=rowEnd && selectedPreset && (selected || visiblePresets[index-1]===selectedPreset && index%2===1);
+                const rowEnd=index%2===1 || index===items.length-1;
+                const showSettings=rowEnd && selectedPreset && (selected || items[index-1]===selectedPreset && index%2===1);
                 return <Fragment key={preset.name}>
                   <TemplateCard name={preset.name} selected={selected} style={selected?style:preset.style}
                     onSelect={()=>applyPreset(preset.name,preset.style)}/>
@@ -2166,32 +2191,73 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                     <TemplateSettingsHeader name={selectedPreset.name} onEdit={()=>setPanel('style')}
                       onReset={()=>applyPreset(selectedPreset.name,selectedPreset.style)}
                       onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
-                    {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
-                    {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
-                    {!style.risingWords && !style.glass && <>
-                      <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
-                      onChange={event=>writeStyle({color:event.target.value,...(selectedPreset.style.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
-                    {selectedPreset.style.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:selectedPreset.style.color,highlightColor:selectedPreset.style.highlightColor})}>Reset primary color</button>}
-                    {selectedPreset.style.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.highlightColor??style.color}
-                      onChange={event=>writeStyle({highlightColor:event.target.value})}/></label>}
-                    {selectedPreset.style.appearance==='softReveal' && selectedPreset.style.decoration!=='inkLoop' && <>
-                      <div className="row" role="group" aria-label="Preset emphasis mode">
-                        <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
-                        <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
-                      </div>
-                      <label className="row spaced">Glow<input type="checkbox" role="switch" checked={Boolean(style.glow)}
-                        onChange={event=>writeStyle({glow:event.target.checked?(selectedPreset.style.glow??2):0})}/></label>
-                      {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??selectedPreset.style.glowColor??style.color}
-                        onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
-                    </>}
-                    </>}
+                    {renderPresetAdjustments(selectedPreset.style)}
                   </section>}
                 </Fragment>;
               })}
-            </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>}
-            {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
-              order={galleryOrder.motion} active={style.templateId} onEdit={()=>setPanel('style')}
-              onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
+            </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>;
+
+              if(templateSource==='saved' || filtering){
+                return <>
+                  {renderPresetGrid(visiblePresets)}
+                  {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
+                    order={galleryOrder.motion} active={style.templateId} onEdit={()=>setPanel('style')}
+                    onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
+                </>;
+              }
+
+              const hasCustomLayout=Boolean(galleryOrder.layout || galleryOrder.sectionOrder);
+              if(!hasCustomLayout){
+                return <>
+                  {renderPresetGrid(visiblePresets)}
+                  <TemplateGallery style={style} order={galleryOrder.motion} active={style.templateId}
+                    onEdit={()=>setPanel('style')} onReset={applyMotionPreset} onSelect={applyMotionPreset}/>
+                </>;
+              }
+
+              return gallerySections.sectionOrder.map(sectionId=>{
+                const entries=gallerySections[sectionId];
+                if(!entries.length) return null;
+                const isMotionSection=sectionId==='motion';
+                const activeBuiltIn=scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate;
+                return (
+                  <section key={sectionId} className="live-template-gallery" aria-label={isMotionSection?'Motion templates':'Built-in presets'}>
+                    <div className="row spaced">
+                      <h3>{isMotionSection?'Motion templates':'Built-in presets'}</h3>
+                      {isMotionSection && <button type="button" aria-pressed={!style.templateId} onClick={()=>applyMotionPreset(null)}>Original grouping</button>}
+                    </div>
+                    <div className="live-template-grid">
+                      {entries.map((entry,index)=>{
+                        const isSelected=entry.kind==='preset'?activeBuiltIn===entry.id:style.templateId===entry.id;
+                        const rowEnd=index%2===1 || index===entries.length-1;
+                        const prev=index%2===1?entries[index-1]:undefined;
+                        const prevSelected=prev?(prev.kind==='preset'?activeBuiltIn===prev.id:style.templateId===prev.id):false;
+                        const selectedEntry=rowEnd?(isSelected?entry:prevSelected?prev:undefined):undefined;
+                        const motionSpec=entry.kind==='motion'?getTemplate(entry.id):undefined;
+                        const cardName=entry.kind==='preset'?entry.id:motionSpec?.name??entry.id;
+                        const cardStyle=isSelected?style:entry.kind==='preset'?templates[entry.id]:{...defaultStyle,templateId:entry.id};
+                        const selectedPresetStyle=selectedEntry?.kind==='preset'?templates[selectedEntry.id]:undefined;
+                        const selectedMotionName=selectedEntry?.kind==='motion'?getTemplate(selectedEntry.id)?.name??selectedEntry.id:undefined;
+                        return <Fragment key={entry.key}>
+                          <TemplateCard name={cardName} selected={isSelected} style={cardStyle}
+                            onSelect={()=>entry.kind==='preset'?applyPreset(entry.id,templates[entry.id]):applyMotionPreset(entry.id)}/>
+                          {selectedEntry && <section className="preset-adjustments template-card-settings"
+                            aria-label={(selectedEntry.kind==='preset'?selectedEntry.id:selectedMotionName)+' settings'}>
+                            {selectedEntry.kind==='preset' && selectedPresetStyle ? <>
+                              <TemplateSettingsHeader name={selectedEntry.id} onEdit={()=>setPanel('style')}
+                                onReset={()=>applyPreset(selectedEntry.id,selectedPresetStyle)}
+                                onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
+                              {renderPresetAdjustments(selectedPresetStyle)}
+                            </> : selectedEntry.kind==='motion' ? <TemplateSettingsHeader name={selectedMotionName??selectedEntry.id} onEdit={()=>setPanel('style')}
+                              onReset={()=>applyMotionPreset(selectedEntry.id)}/> : null}
+                          </section>}
+                        </Fragment>;
+                      })}
+                    </div>
+                  </section>
+                );
+              });
+            })()}
           </>}
           {panel==='jobs' && <>
             {!currentJobs.length && <p className="hint">Uploads, transcripts and exports appear here.</p>}
