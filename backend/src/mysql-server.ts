@@ -167,6 +167,7 @@ routes.post('/auth/signup',signupRate,async(req,res)=>{
 });
 routes.post('/auth/login',authRate,async(req,res)=>{
   const fields=credentials.parse(req.body);
+  if(env.ADMIN_EMAIL && fields.email===env.ADMIN_EMAIL) await adminSyncReady;
   const [users]=await pool.execute<AccountRow[]>(
     'SELECT id,name,role,password_hash,session_version FROM users WHERE email=? AND disabled=FALSE',[fields.email]);
   const user=users[0];
@@ -240,8 +241,7 @@ app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   res.status(503).json({error:'Account service temporarily unavailable'});
 });
 
-void syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
+const adminSyncReady=syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
   console.error('Captionroom MySQL API: failed to sync admin account:',(error as {code?:string}).code??'error');
-}).finally(()=>{
-  app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));
 });
+app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));
