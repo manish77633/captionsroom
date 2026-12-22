@@ -38,6 +38,7 @@ import {purgeAccountMedia} from './account-purge.js';
 import { AuditEvent } from './audit-event.js';
 import { safeReturnPath } from '../../shared/auth-destination.js';
 import {localRenderAccessHeader,readLocalRenderAccess} from './local-render-access.js';
+import {API_PERMISSIONS_POLICY, apiHelmetOptions, decodeReturnTo, DUMMY_PASSWORD_HASH, safeEqualStrings} from './security.js';
 const localMediaKeySchema=z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/);
 const localExportDirectory=resolve('storage/account-preview/exports');
 
@@ -269,8 +270,16 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   }
   app.disable('x-powered-by');
   app.set('trust proxy',env.TRUST_PROXY_HOPS || false);
-  app.use(helmet());
-  app.post('/api/billing/razorpay/webhook',express.raw({type:'application/json',limit:'128kb'}),async(req,res)=>{
+  app.use(helmet(apiHelmetOptions));
+  app.use('/api',(_req,res,next)=>{
+    res.set('Permissions-Policy',API_PERMISSIONS_POLICY);
+    next();
+  });
+  const billingLimit=rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many billing requests. Try again shortly.'}});
+  const webhookLimit=rateLimit({windowMs:60_000,limit:120,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many webhook requests'}});
+  const refreshLimit=rateLimit({windowMs:15*60_000,limit:60,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many session refresh requests'}});
+  const transcribeLimit=rateLimit({windowMs:15*60_000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many subtitle generation requests. Try again shortly.'}});
+  app.post('/api/billing/razorpay/webhook',webhookLimit,express.raw({type:'application/json',limit:'128kb'}),async(req,res)=>{
     if(!billing.configured) return fail(503,'Billing is unavailable');
     if(!Buffer.isBuffer(req.body) || !await billing.webhook(req.body,req.get('X-Razorpay-Signature') ?? ''))
       return fail(400,'Invalid webhook signature');
@@ -377,7 +386,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const googleRedirect=oauthOrigin+'/api/auth/google/callback';
     res.clearCookie(proof,googleCookie);
     const unsuccessful=(reason:string)=>res.redirect(oauthOrigin+'/login?google='+reason);
-    if(!googleEnabled || !state || !verifier || presented!==state || typeof req.query.code!=='string')
+    if(!googleEnabled || !state || !verifier || !safeEqualStrings(presented,state) || typeof req.query.code!=='string')
       return unsuccessful('failed');
     try {
       const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',signal:AbortSignal.timeout(8000),
@@ -412,7 +421,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         res.locals.authPath='/api/tab/'+scoped[1];
       }
       await issue(res,String(user._id),user.sessionVersion);
-      return res.redirect(oauthOrigin+destination(decodeURIComponent(returnTo),user.role));
+      return res.redirect(oauthOrigin+destination(decodeReturnTo(returnTo),user.role));
     } catch {
       log.warn('Google sign-in could not be completed');
       return unsuccessful('failed');
@@ -460,12 +469,13 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   routes.post('/auth/login',slow,async(req,res)=>{
     const fields=z.object({email,password:z.string().max(72),returnTo:z.string().max(512).optional()}).parse(req.body);
     const user=await User.findOne({email:fields.email,disabled:false}).select('+hash');
-    if(!user?.hash || !await bcrypt.compare(fields.password,user.hash)) return fail(401,'Email or password is incorrect');
+    const passwordValid=await bcrypt.compare(fields.password,user?.hash??DUMMY_PASSWORD_HASH);
+    if(!user?.hash || !passwordValid) return fail(401,'Email or password is incorrect');
     await replaceSession(req,res,String(user._id),user.sessionVersion);
     await User.updateOne({_id:user._id},{lastSeen:new Date()});
     res.json({name:user.name,role:user.role,redirectTo:destination(fields.returnTo,user.role)});
   });
-  routes.post('/auth/refresh',async(req,res)=>{
+  routes.post('/auth/refresh',refreshLimit,async(req,res)=>{
     const refresh=randomBytes(48).toString('base64url');
     const current=refreshMatch(req,res);
     const previous=await Session.findOneAndUpdate({...current,expires:{$gt:new Date()}},{$set:{
@@ -541,7 +551,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!url) return fail(404,'Receipt unavailable');
     res.json({url});
   });
-  routes.post('/billing/checkout',async(req,res)=>{
+  routes.post('/billing/checkout',billingLimit,async(req,res)=>{
     const {plan}=z.object({plan:billing.planKey}).parse(req.body);
     if(!billing.available(plan) || (env.NODE_ENV==='production' && billingPlans[plan].product==='web' && billing.mode!=='live'))
       return fail(503,'Checkout is unavailable for this plan');
@@ -549,7 +559,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!checkout) return fail(409,'An existing subscription or checkout is already in progress for this product');
     res.json(checkout);
   });
-  routes.post('/billing/cancel',async(req,res)=>{
+  routes.post('/billing/cancel',billingLimit,async(req,res)=>{
     if(!billing.configured) return fail(503,'Billing is unavailable');
     const {id}=z.object({id:billing.providerId}).parse(req.body);
     if(!await withQuota(res,()=>billing.cancel(owner(res),id))) return fail(404,'Subscription unavailable');
@@ -777,7 +787,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
     res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res),res.locals.user)));
   });
-  if(accountPreview) routes.post('/projects/:id/local-transcribe',async(req,res)=>{
+  if(accountPreview) routes.post('/projects/:id/local-transcribe',transcribeLimit,async(req,res)=>{
     requireVerifiedEmail(res);
     const project=await findProject(req,res);
     const contentType=req.is(['audio/ogg','audio/wav','application/octet-stream']);
@@ -814,7 +824,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     },owner(res),180_000);
     res.json(result);
   });
-  routes.post('/projects/:id/transcribe',async(req,res)=>{
+  routes.post('/projects/:id/transcribe',transcribeLimit,async(req,res)=>{
     requireVerifiedEmail(res);
     const p=await findProject(req,res);
     if(!p.duration || !p.audio) return fail(409,'A processed video with audio is required');
@@ -828,7 +838,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(await Processing.exists({exportPurchase:purchaseId})) return fail(409,'This payment already has an export.');
     return purchaseId;
   }
-  routes.post('/projects/:id/export-checkout',async(req,res)=>{
+  routes.post('/projects/:id/export-checkout',billingLimit,async(req,res)=>{
     const project=await findProject(req,res);
     const ownerId=owner(res);
     const {mp4PricePaise,clipSeconds}=await mediaLimits(ownerId,res.locals.user);

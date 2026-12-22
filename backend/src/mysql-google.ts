@@ -3,6 +3,7 @@ import {Router, type Request, type Response, type RequestHandler} from 'express'
 import type {Pool,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
 import {safeReturnPath} from '../../shared/auth-destination.js';
+import {decodeReturnTo, safeEqualStrings} from './security.js';
 
 type GoogleUser=RowDataPacket & {id:string;role:string;disabled:boolean;session_version:number};
 
@@ -41,7 +42,7 @@ export function mysqlGoogle(pool:Pool,options:{
     const name='cr_mysql_google_'+match[2];
     const [stored,verifier,returnTo='']=String(req.cookies[name]??'').split(':');
     res.clearCookie(name,proofCookie);
-    if(stored!==state||!/^[A-Za-z0-9_-]{43}$/.test(verifier??'')||typeof req.query.code!=='string'){
+    if(!stored||!safeEqualStrings(stored,state)||!/^[A-Za-z0-9_-]{43}$/.test(verifier??'')||typeof req.query.code!=='string'){
       rejected();return;
     }
     try{
@@ -79,7 +80,7 @@ export function mysqlGoogle(pool:Pool,options:{
         res.locals.cookiePath='/api/tab/'+match[1];
       }
       await openSession(req,res,user);
-      res.redirect(origin+(safeReturnPath(decodeURIComponent(returnTo),user.role)??'/account'));
+      res.redirect(origin+(safeReturnPath(decodeReturnTo(returnTo),user.role)??'/account'));
     }catch{
       console.error('Captionroom Google sign-in failed');
       rejected();

@@ -1,21 +1,20 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import express,{Router} from 'express';
+import {rateLimit} from 'express-rate-limit';
 import type {Pool,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
 import {billingPlans,type BillingPlan} from '../../shared/billing.js';
+import {isRazorpayHostedUrl,isReasonableEpoch} from './security.js';
 
 const planKey=z.enum(['web-creator','web-studio']);
 const subId=z.string().regex(/^sub_[a-zA-Z0-9]+$/);
 const paymentId=z.string().regex(/^pay_[a-zA-Z0-9]+$/);
-const hostedUrl=z.url().refine(value=>{
-  const url=new URL(value);
-  return url.protocol==='https:'&&['rzp.io','razorpay.com','rzp.in'].includes(url.hostname);
-});
+const hostedUrl=z.url().refine(isRazorpayHostedUrl);
 const subscription=z.object({
   id:subId,plan_id:z.string(),status:z.enum(['created','authenticated','active','pending','halted','cancelled','completed','expired','paused','resumed']),
   current_end:z.number().int().positive().nullish(),short_url:hostedUrl.nullish(),has_scheduled_changes:z.boolean().optional(),
 });
-const payment=z.object({id:paymentId,amount:z.number().int().positive(),currency:z.literal('INR'),status:z.literal('captured'),
+const payment=z.object({id:paymentId,subscription_id:subId.nullish(),amount:z.number().int().positive(),currency:z.literal('INR'),status:z.literal('captured'),
   created_at:z.number().int().positive(),invoice_id:z.string().regex(/^inv_[a-zA-Z0-9]+$/).nullish()});
 type SubRow=RowDataPacket & {providerId:string;plan:z.infer<typeof planKey>;status:string;checkoutUrl:string;paidThrough:Date|null;owner_id:string};
 const active="(status NOT IN ('cancelled','completed','expired') OR paid_through>UTC_TIMESTAMP(3))";
@@ -38,6 +37,8 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
   const catalog=(Object.keys(billingPlans) as BillingPlan[]).map(key=>({key,...billingPlans[key],available:available(key)}));
   const routes=Router();
   const webhooks=Router();
+  const billingActionRate=rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many billing requests. Try again shortly.'}});
+  const webhookRate=rateLimit({windowMs:60_000,limit:120,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many webhook requests'}});
   async function request(path:string,body?:object){
     const response=await fetch('https://api.razorpay.com/v1'+path,{
       method:body?'POST':'GET',headers:{Authorization:'Basic '+Buffer.from(env.RAZORPAY_KEY_ID+':'+env.RAZORPAY_KEY_SECRET).toString('base64'),
@@ -56,8 +57,8 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
     ]);
     res.json({catalog,subscriptions,payments});
   });
-  routes.post('/checkout',async(req,res)=>{
-    const {plan}=z.object({plan:planKey}).parse(req.body);
+  routes.post('/checkout',billingActionRate,async(req,res)=>{
+    const {plan}=z.object({plan:planKey}).strict().parse(req.body);
     if(!available(plan)){res.status(503).json({error:'Live Razorpay checkout is unavailable'});return;}
     if(!res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email before starting checkout'});return;}
     const owner=res.locals.account.id;
@@ -75,7 +76,7 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
         const remote=subscription.parse(await request('/subscriptions/'+current.providerId));
         await connection.execute('UPDATE mysql_subscriptions SET status=? WHERE provider_id=? AND status=?',
           [remote.status,current.providerId,current.status]);
-        if(current.plan===plan&&remote.status==='created'){
+        if(current.plan===plan&&remote.status==='created'&&isRazorpayHostedUrl(current.checkoutUrl)){
           res.json({url:current.checkoutUrl,key:env.RAZORPAY_KEY_ID,subscriptionId:current.providerId});return;
         }
         if(!['cancelled','completed','expired'].includes(remote.status)||(current.paidThrough&&current.paidThrough>new Date())){
@@ -98,9 +99,9 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
       finally{connection.release();}
     }
   });
-  routes.post('/cancel',async(req,res)=>{
+  routes.post('/cancel',billingActionRate,async(req,res)=>{
     if(!configured){res.status(503).json({error:'Live Razorpay checkout is unavailable'});return;}
-    const {id}=z.object({id:subId}).parse(req.body);
+    const {id}=z.object({id:subId}).strict().parse(req.body);
     const [rows]=await pool.execute<SubRow[]>(`SELECT ${subscriptionColumns} FROM mysql_subscriptions WHERE provider_id=? AND owner_id=?`,
       [id,res.locals.account.id]);
     const row=rows[0];
@@ -120,15 +121,19 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
     const {short_url}=z.object({short_url:hostedUrl}).parse(await request('/invoices/'+invoice));
     res.json({url:short_url});
   });
-  webhooks.post('/razorpay/webhook',express.raw({type:'application/json',limit:'256kb'}),async(req,res)=>{
+  webhooks.post('/razorpay/webhook',webhookRate,express.raw({type:'application/json',limit:'256kb'}),async(req,res)=>{
     const signature=req.get('X-Razorpay-Signature')??'';
     if(!configured||!webhookSecret||!Buffer.isBuffer(req.body)||!/^[a-f0-9]{64}$/i.test(signature)||
       !timingSafeEqual(createHmac('sha256',webhookSecret).update(req.body).digest(),Buffer.from(signature,'hex'))){
       res.status(401).json({error:'Invalid webhook signature'});return;
     }
-    const event=z.object({event:z.string(),created_at:z.number().int().positive(),payload:z.object({
+    let decoded:unknown;
+    try{decoded=JSON.parse(req.body.toString('utf8'));}
+    catch{res.status(400).json({error:'Invalid webhook payload'});return;}
+    const event=z.object({event:z.string().max(100),created_at:z.number().int().positive(),payload:z.object({
       subscription:z.object({entity:subscription}).optional(),payment:z.object({entity:z.unknown()}).optional(),
-    })}).parse(JSON.parse(req.body.toString('utf8')));
+    })}).parse(decoded);
+    if(!isReasonableEpoch(event.created_at,366,1)){res.status(400).json({error:'Invalid webhook timestamp'});return;}
     const entity=event.payload.subscription?.entity;
     if(!entity||!recurring.has(event.event)){res.json({ok:true});return;}
     const connection=await pool.getConnection();
@@ -140,7 +145,10 @@ export function mysqlBilling(pool:Pool,env:NodeJS.ProcessEnv){
       if(row){
         if(event.event==='subscription.charged'){
           const charge=payment.parse(event.payload.payment?.entity);
-          if(charge.amount!==billingPlans[row.plan].rupees*100||!entity.current_end) throw new Error('Invalid subscription charge');
+          if(charge.subscription_id && charge.subscription_id!==entity.id) throw new Error('Mismatched subscription charge');
+          if(charge.amount!==billingPlans[row.plan].rupees*100||!entity.current_end||!isReasonableEpoch(entity.current_end,1,45,event.created_at*1000)){
+            throw new Error('Invalid subscription charge');
+          }
           await connection.execute(`INSERT INTO mysql_subscription_payments (provider_id,subscription_id,amount,currency,paid_at,invoice_id)
             VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE provider_id=provider_id`,
             [charge.id,entity.id,charge.amount,charge.currency,new Date(charge.created_at*1000),charge.invoice_id??null]);

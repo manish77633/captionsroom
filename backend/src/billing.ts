@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {Subscription, SubscriptionPayment} from '../../shared/db.js';
 import {mp4ExportPricePaise} from '../../shared/export-policy.js';
 import {billingPlans, type BillingPlan} from '../../shared/billing.js';
+import {isRazorpayHostedUrl, isReasonableEpoch} from './security.js';
 
 export const billingEnv = z.object({
   RAZORPAY_KEY_ID:z.string().trim().optional(),
@@ -18,10 +19,7 @@ type BillingEnv = z.infer<typeof billingEnv>;
 const planKey = z.enum(Object.keys(billingPlans) as [BillingPlan,...BillingPlan[]]);
 const providerId = z.string().regex(/^sub_[a-zA-Z0-9]+$/);
 const paymentId = z.string().regex(/^pay_[a-zA-Z0-9]+$/);
-const hostedUrl = z.url().refine(value => {
-  const url=new URL(value);
-  return url.protocol==='https:' && ['rzp.io','razorpay.com','rzp.in'].includes(url.hostname);
-});
+const hostedUrl = z.url().refine(isRazorpayHostedUrl);
 const exportOrderId=z.string().regex(/^order_[a-zA-Z0-9]+$/);
 const exportOrder=z.object({id:exportOrderId,receipt:z.string(),amount:z.literal(mp4ExportPricePaise),currency:z.literal('INR'),
   amount_paid:z.number().int().nonnegative(),status:z.enum(['created','attempted','paid'])});
@@ -31,7 +29,7 @@ const subscriptionEntity = z.object({
   short_url:hostedUrl.nullish(),
 });
 const paymentEntity = z.object({
-  id:paymentId, amount:z.number().int().positive(),
+  id:paymentId, subscription_id:providerId.nullish(), amount:z.number().int().positive(),
   status:z.literal('captured'), currency:z.literal('INR'), created_at:z.number().int().positive(),
   invoice_id:z.string().regex(/^inv_[a-zA-Z0-9]+$/).nullish(),
 });
@@ -144,7 +142,9 @@ export function createBilling(env: BillingEnv) {
     },
     async webhook(body: Buffer, signature: string) {
       if (!env.RAZORPAY_WEBHOOK_SECRET || !verifyRazorpaySignature(body,signature,env.RAZORPAY_WEBHOOK_SECRET)) return false;
-      const parsed:unknown=JSON.parse(body.toString('utf8'));
+      let parsed:unknown;
+      try {parsed=JSON.parse(body.toString('utf8'));}
+      catch {return false;}
       const envelope=z.object({event:z.string(),created_at:z.number().int().positive(),
         payload:z.object({subscription:z.object({entity:subscriptionEntity}).optional(),payment:z.object({entity:z.unknown()}).optional()})}).parse(parsed);
       if (!recurringEvents.has(envelope.event) || !envelope.payload.subscription) return true;
@@ -153,8 +153,9 @@ export function createBilling(env: BillingEnv) {
       if (!row) return true;
       if (envelope.event==='subscription.charged') {
         const payment=paymentEntity.parse(envelope.payload.payment?.entity);
+        if (payment.subscription_id && payment.subscription_id!==entity.id) throw new Error('Mismatched Razorpay subscription charge');
         const plan=billingPlans[row.plan as BillingPlan];
-        if (payment.amount!==plan.rupees*100 || !entity.current_end) throw new Error('Unexpected Razorpay subscription charge');
+        if (payment.amount!==plan.rupees*100 || !entity.current_end || !isReasonableEpoch(entity.current_end,1,45,envelope.created_at*1000)) throw new Error('Unexpected Razorpay subscription charge');
         await SubscriptionPayment.updateOne({providerId:payment.id},{$setOnInsert:{
           owner:row.owner,mode,providerId:payment.id,subscriptionId:row.providerId,plan:row.plan, amount:payment.amount,
           currency:payment.currency,paidAt:new Date(payment.created_at*1000),invoiceId:payment.invoice_id ?? undefined,

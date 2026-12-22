@@ -4,10 +4,11 @@ import type {Pool, RowDataPacket, ResultSetHeader} from 'mysql2/promise';
 import {z} from 'zod';
 import {defaultStyle, editorSchema} from '../../shared/editor.js';
 import {exportPolicies, type MediaLimits} from '../../shared/export-policy.js';
+import {hasControlChars} from './security.js';
 
 export const browserProjectLimits:MediaLimits={tier:'free',clipSeconds:exportPolicies.free.clipSeconds};
 const id=z.string().regex(/^[a-f0-9]{24}$/);
-const name=z.string().trim().min(1).max(100);
+const name=z.string().trim().min(1).max(100).refine(value=>!hasControlChars(value),'Invalid characters in project name');
 type ProjectRow=RowDataPacket & {
   id:string; name:string; editor:unknown; revision:number; media_key:string|null;
   duration:number|null; archived_at:Date|null; updated_at:Date;
@@ -34,7 +35,7 @@ export function mysqlProjects(pool:Pool){
       activeProject:project?{id:project.id,name:project.name,uploaded:Boolean(project.media_key),uploading:false}:null});
   });
   routes.post('/',async(req,res)=>{
-    const fields=z.object({name}).parse(req.body);
+    const fields=z.object({name}).strict().parse(req.body);
     const projectId=randomBytes(12).toString('hex');
     try{
       const owner:string=res.locals.account.id;
@@ -58,7 +59,7 @@ export function mysqlProjects(pool:Pool){
   routes.put('/:id/local-editor',async(req,res)=>{
     const projectId=id.parse(req.params.id);
     const fields=z.object({revision:z.number().int().nonnegative(),editor:editorSchema,
-      mediaKey:z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/),duration:z.number().positive().max(browserProjectLimits.clipSeconds)}).parse(req.body);
+      mediaKey:z.string().regex(/^[a-f0-9]{24}:v1:[a-f0-9]{64}$/),duration:z.number().positive().max(browserProjectLimits.clipSeconds)}).strict().parse(req.body);
     if(!fields.mediaKey.startsWith(projectId+':') || fields.editor.captions.some(cue=>cue.end>fields.duration+.001)){
       res.status(400).json({error:'Caption timing or video identity is invalid'});return;
     }
@@ -69,7 +70,7 @@ export function mysqlProjects(pool:Pool){
     res.json({revision:fields.revision+1});
   });
   routes.patch('/:id',async(req,res)=>{
-    const fields=z.object({name}).parse(req.body);
+    const fields=z.object({name}).strict().parse(req.body);
     const [updated]=await pool.execute<ResultSetHeader>('UPDATE browser_projects SET name=? WHERE id=? AND owner_id=?',
       [fields.name,id.parse(req.params.id),res.locals.account.id]);
     if(!updated.affectedRows){res.status(404).json({error:'Project unavailable'});return;}

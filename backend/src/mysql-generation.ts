@@ -1,4 +1,5 @@
 import express, {Router} from 'express';
+import {rateLimit} from 'express-rate-limit';
 import {BufferSource, Input, OGG} from 'mediabunny';
 import type {Pool,ResultSetHeader,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
@@ -30,7 +31,9 @@ export async function mysqlGenerationUsage(pool:Pool,owner:string,limitSeconds:n
 export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:number){
   const routes=Router();
   const provider=key?new DeepgramProvider(key):undefined;
-  routes.post('/:id/local-transcribe',express.raw({type:'audio/ogg',limit:'512kb'}),async(req,res)=>{
+  const inFlight=new Set<string>();
+  const transcribeRate=rateLimit({windowMs:15*60_000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many subtitle generation requests. Try again shortly.'}});
+  routes.post('/:id/local-transcribe',transcribeRate,express.raw({type:'audio/ogg',limit:'512kb'}),async(req,res)=>{
     if(!provider){res.status(503).json({error:'Caption generation is unavailable'});return;}
     const owner:string=res.locals.account.id;
     if(!res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email in Account settings to generate subtitles'});return;}
@@ -50,17 +53,36 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
     if(!Number.isFinite(duration)||duration<=0||duration>browserProjectLimits.clipSeconds+.001){
       res.status(422).json({error:'Choose a clip with mono speech audio up to one minute'});return;
     }
-    const seconds=Math.ceil(duration),month=monthAt().start;
-    const limit=await mysqlGenerationLimit(pool,owner,freeMinutes);
-    await pool.execute('INSERT IGNORE INTO browser_generation_months (owner_id,month_start) VALUES (?,?)',[owner,month]);
-    const [reserved]=await pool.execute<ResultSetHeader>(`UPDATE browser_generation_months SET used_seconds=used_seconds+?
-      WHERE owner_id=? AND month_start=? AND used_seconds+?<=?`,[seconds,owner,month,seconds,limit]);
-    if(!reserved.affectedRows){res.status(429).json({error:'Monthly subtitle generation allowance exceeded'});return;}
-    const signal=AbortSignal.timeout(85_000);
-    const {captions}=await provider.transcribeAudio(req.body,'audio/ogg',duration,preferences,signal);
-    if(!captions.length){res.status(422).json({error:'No speech could be transcribed'});return;}
-    await pool.execute('UPDATE browser_generation_months SET completed=completed+1 WHERE owner_id=? AND month_start=?',[owner,month]);
-    res.json({captions});
+    if(inFlight.has(owner)){res.status(409).json({error:'A subtitle generation is already in progress'});return;}
+    inFlight.add(owner);
+    let reservedSeconds=0;
+    const month=monthAt().start;
+    try{
+      const seconds=Math.ceil(duration);
+      const limit=await mysqlGenerationLimit(pool,owner,freeMinutes);
+      await pool.execute('INSERT IGNORE INTO browser_generation_months (owner_id,month_start) VALUES (?,?)',[owner,month]);
+      const [reserved]=await pool.execute<ResultSetHeader>(`UPDATE browser_generation_months SET used_seconds=used_seconds+?
+        WHERE owner_id=? AND month_start=? AND used_seconds+?<=?`,[seconds,owner,month,seconds,limit]);
+      if(!reserved.affectedRows){res.status(429).json({error:'Monthly subtitle generation allowance exceeded'});return;}
+      reservedSeconds=seconds;
+      const signal=AbortSignal.timeout(85_000);
+      const {captions}=await provider.transcribeAudio(req.body,'audio/ogg',duration,preferences,signal);
+      if(!captions.length){
+        await pool.execute('UPDATE browser_generation_months SET used_seconds=GREATEST(0,used_seconds-?) WHERE owner_id=? AND month_start=?',[reservedSeconds,owner,month]);
+        reservedSeconds=0;
+        res.status(422).json({error:'No speech could be transcribed'});return;
+      }
+      await pool.execute('UPDATE browser_generation_months SET completed=completed+1 WHERE owner_id=? AND month_start=?',[owner,month]);
+      reservedSeconds=0;
+      res.json({captions});
+    }catch{
+      if(reservedSeconds>0){
+        await pool.execute('UPDATE browser_generation_months SET used_seconds=GREATEST(0,used_seconds-?) WHERE owner_id=? AND month_start=?',[reservedSeconds,owner,month]).catch(()=>{});
+      }
+      res.status(502).json({error:'Could not generate subtitles. Try again shortly.'});
+    }finally{
+      inFlight.delete(owner);
+    }
   });
   return routes;
 }

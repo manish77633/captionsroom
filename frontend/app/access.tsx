@@ -79,7 +79,14 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
       const challenge=typeof response==='string' && response?response:undefined;
       if(sitekey && !challenge){setError('Complete the signup security check');return;}
       try {
-        const result=await api<{role?:string;redirectTo?:string}>('/auth/'+form.endpoint,'POST',{...values,token,returnTo,challenge});
+        const payload=mode==='signup'
+          ? {name:values.name,email:values.email,password:values.password,returnTo,challenge}
+          : mode==='login'
+            ? {email:values.email,password:values.password,returnTo,challenge}
+            : mode==='forgot-password'
+              ? {email:values.email}
+              : {password:values.password,token};
+        const result=await api<{role?:string;redirectTo?:string}>('/auth/'+form.endpoint,'POST',payload);
         if(mode==='forgot-password') setStatus('If an account exists, a reset link will arrive by email.');
         else {
           await queryClient.cancelQueries();

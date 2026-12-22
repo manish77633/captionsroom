@@ -2,7 +2,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
 import express, {type Request, type Response} from 'express';
-import rateLimit from 'express-rate-limit';
+import {rateLimit} from 'express-rate-limit';
 import helmet from 'helmet';
 import mysql, {type ResultSetHeader, type RowDataPacket} from 'mysql2/promise';
 import nodemailer from 'nodemailer';
@@ -12,6 +12,7 @@ import {browserProjectLimits,mysqlProjects} from './mysql-projects.js';
 import {mysqlGeneration,mysqlGenerationLimit,mysqlGenerationUsage} from './mysql-generation.js';
 import {mysqlBilling} from './mysql-billing.js';
 import {mysqlGoogle} from './mysql-google.js';
+import {API_PERMISSIONS_POLICY, apiHelmetOptions, DUMMY_PASSWORD_HASH, hasControlChars} from './security.js';
 
 const env=z.object({
   DATABASE_URL:z.url().refine(value=>new URL(value).protocol==='mysql:'),
@@ -38,7 +39,8 @@ const cookieName='cr_mysql_session';
 const cookie=(res:Response)=>({httpOnly:true,secure:true,sameSite:'lax' as const,path:res.locals.cookiePath??'/api'});
 const email=z.email().max(254).transform(value=>value.toLowerCase());
 const password=z.string().max(72).refine(value=>Buffer.byteLength(value)<=72);
-const credentials=z.object({email,password,returnTo:z.string().max(512).optional()});
+const credentials=z.object({email,password,returnTo:z.string().max(512).optional(),challenge:z.string().max(2048).optional()}).strict();
+const displayName=z.string().trim().min(1).max(100).refine(value=>!hasControlChars(value),'Invalid characters in name');
 
 interface AccountRow extends RowDataPacket {
   id:string; email:string; name:string; password_hash?:string; role:string; session_version:number;
@@ -51,9 +53,25 @@ const app=express();
 const billing=mysqlBilling(pool,process.env);
 app.disable('x-powered-by');
 app.set('trust proxy',env.TRUST_PROXY_HOPS || false);
+app.use(helmet(apiHelmetOptions));
+app.use('/api',(_req,res,next)=>{
+  res.set('Cache-Control','no-store');
+  res.set('Permissions-Policy',API_PERMISSIONS_POLICY);
+  next();
+});
+const globalApiRate=rateLimit({windowMs:60_000,limit:240,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many requests'}});
+const refreshRate=rateLimit({windowMs:15*60_000,limit:60,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many session refresh requests'}});
+app.use('/api',globalApiRate);
 app.use('/api/billing',billing.webhooks);
-app.use(helmet(),express.json({limit:'2mb'}),cookieParser());
-app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+app.use((req,res,next)=>{
+  // Only caption-editor saves need a 2 MiB body; keep all other routes tight at 100 KiB.
+  if(req.method==='PUT' && /^\/api(?:\/tab\/[a-f0-9]{32})?\/projects\/[a-f0-9]{24}\/local-editor$/.test(req.path)){
+    express.json({limit:'2mb'})(req,res,next);
+    return;
+  }
+  express.json({limit:'100kb'})(req,res,next);
+});
+app.use(cookieParser());
 app.get('/api/health',async(_req,res)=>{
   await pool.query('SELECT 1 FROM users LIMIT 1');
   await pool.query('SELECT 1 FROM sessions LIMIT 1');
@@ -86,6 +104,10 @@ async function openSession(req:Request,res:Response,user:Pick<AccountRow,'id'|'s
     await connection.execute('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP(3) LIMIT 100');
     await connection.execute('INSERT INTO sessions (id,user_id,token_hash,version,tab,expires_at) VALUES (?,?,?,?,?,?)',
       [makeId(),user.id,hash(token),user.session_version,res.locals.tab??null,new Date(Date.now()+sessionAge)]);
+    // Keep at most 20 active sessions per user to prevent unbounded session growth.
+    await connection.execute(`DELETE FROM sessions WHERE user_id=? AND id NOT IN (
+      SELECT id FROM (SELECT id FROM sessions WHERE user_id=? ORDER BY expires_at DESC LIMIT 20) keep_sessions
+    )`,[user.id,user.id]);
     await connection.commit();
   }catch(error){await connection.rollback();throw error;}
   finally{connection.release();}
@@ -122,12 +144,12 @@ async function sendVerification(userId:string,address:string){
   }
 }
 
-const authRate=rateLimit({windowMs:15*60_000,limit:30,message:{error:'Too many authentication attempts'}});
-const signupRate=rateLimit({windowMs:15*60_000,limit:10,message:{error:'Too many signup attempts'}});
+const authRate=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many authentication attempts'}});
+const signupRate=rateLimit({windowMs:15*60_000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many signup attempts'}});
 routes.use(mysqlGoogle(pool,{clientId:env.GOOGLE_AUTH_ENABLED==='1'?env.GOOGLE_CLIENT_ID:undefined,
   clientSecret:env.GOOGLE_CLIENT_SECRET,origin,limit:authRate,openSession}));
 routes.post('/auth/signup',signupRate,async(req,res)=>{
-  const fields=credentials.extend({name:z.string().trim().min(1).max(100),password:password.refine(value=>value.length>=10)}).parse(req.body);
+  const fields=credentials.extend({name:displayName,password:password.refine(value=>value.length>=10)}).strict().parse(req.body);
   const user={id:makeId(),session_version:0};
   try{
     await pool.execute('INSERT INTO users (id,email,name,password_hash,last_seen_at) VALUES (?,?,?,?,UTC_TIMESTAMP(3))',
@@ -144,7 +166,8 @@ routes.post('/auth/login',authRate,async(req,res)=>{
   const [users]=await pool.execute<AccountRow[]>(
     'SELECT id,name,role,password_hash,session_version FROM users WHERE email=? AND disabled=FALSE',[fields.email]);
   const user=users[0];
-  if(!user?.password_hash || !await bcrypt.compare(fields.password,user.password_hash)){
+  const passwordValid=await bcrypt.compare(fields.password,user?.password_hash??DUMMY_PASSWORD_HASH);
+  if(!user?.password_hash || !passwordValid){
     res.status(401).json({error:'Email or password is incorrect'});return;
   }
   await openSession(req,res,user);
@@ -156,14 +179,14 @@ routes.post('/auth/logout',async(req,res)=>{
   if(typeof token==='string') await pool.execute('DELETE FROM sessions WHERE token_hash=? AND tab <=> ?',[hash(token),res.locals.tab??null]);
   res.clearCookie(cookieName,cookie(res)).json({});
 });
-routes.post('/auth/refresh',async(req,res)=>{
+routes.post('/auth/refresh',refreshRate,async(req,res)=>{
   const user=await signedIn(req,res);
   if(!user){res.status(401).json({error:'Session expired'});return;}
   await openSession(req,res,user);
   res.json({});
 });
 routes.post('/auth/verify-email',authRate,async(req,res)=>{
-  const {token}=z.object({token:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+  const {token}=z.object({token:z.string().regex(/^[a-f0-9]{64}$/)}).strict().parse(req.body);
   const [result]=await pool.execute<ResultSetHeader>(`UPDATE users SET email_verified_at=UTC_TIMESTAMP(3),
     email_verification_hash=NULL,email_verification_expires_at=NULL,email_verification_sent_at=NULL WHERE
     email_verification_hash=? AND email_verification_expires_at>UTC_TIMESTAMP(3) AND disabled=FALSE`,[hash(token)]);
@@ -201,8 +224,10 @@ routes.use('/billing',requireAccount,billing.routes);
 routes.use((_req,res)=>res.status(404).json({error:'This feature is unavailable on the MySQL account service'}));
 app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   if(error instanceof z.ZodError){res.status(400).json({error:'Check the information you entered'});return;}
-  if(error instanceof SyntaxError){res.status(400).json({error:'Invalid request'});return;}
-  console.error('Captionroom MySQL API request failed:',(error as {code?:string}).code??'request error');
+  const info=error as {status?:number;type?:string;code?:string};
+  if(error instanceof SyntaxError || info.status===400){res.status(400).json({error:'Invalid request'});return;}
+  if(info.status===413 || info.type==='entity.too.large'){res.status(413).json({error:'Request body is too large'});return;}
+  console.error('Captionroom MySQL API request failed:',info.code??'request error');
   res.status(503).json({error:'Account service temporarily unavailable'});
 });
 
