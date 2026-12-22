@@ -11,7 +11,7 @@
 
 The codebase already followed strong baseline security practices: parameterized SQL/MongoDB queries, bcrypt cost-12 password hashing, PKCE (`S256`) on Google OAuth, raw-body HMAC-SHA256 `timingSafeEqual` verification on Razorpay webhooks, `Origin` checks on state-changing routes, strict `safeReturnPath` open-redirect filtering, argument-array FFmpeg spawning with `-protocol_whitelist file,pipe` and `-format_whitelist`, zero `dangerouslySetInnerHTML`/`innerHTML`/`eval`/`new Function` sinks, and zero hardcoded secrets.
 
-This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low** actionable code findings, applied safe patch upgrades to `helmet`, `express-rate-limit`, and `nodemailer`, added targeted automated regression tests in `backend/src/security.test.ts`, and documented remaining transitive dependency advisories and deployment-level actions.
+This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low** actionable code findings, upgraded `helmet`, `express-rate-limit`, `nodemailer`, `next` (`16.5.3`), and `bullmq` (`6.9.0` with explicit `ioredis`), overrode `ws` (`8.23.4`), `js-yaml` (`4.3.3`), `form-data` (`4.0.7`), and `flatted` (`3.6.1`) to clear all scanner-reported advisories (**0 vulnerabilities** in `npm audit`), and added automated regression tests in `backend/src/security.test.ts`.
 
 **No known exploitable Critical or High vulnerability remains unresolved in source code.**
 
@@ -97,12 +97,12 @@ This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low**
 - **Verification result:** Pass.
 - **Remaining risk:** None identified.
 
-#### SEC-08 — Transitive Dependency Advisories in `bullmq` (`cron-parser`, `semver`)
-- **Severity:** Medium (Not exploitable in this app)
+#### SEC-08 — Transitive Dependency Advisories in `bullmq` (`cron-parser`, `semver`) — **Resolved**
+- **Severity:** Medium (Not exploitable in this app; now patched)
 - **Affected packages:** See Section 3 below.
-- **Root cause:** `bullmq@5.81.6` (latest 5.x release) pins `cron-parser@4.9.0` and `semver@7.8.5`.
-- **Mitigation:** Application never invokes BullMQ repeatable/cron schedulers with user input, and the Hostinger MySQL production backend does not import `bullmq`.
-- **Remaining risk:** Low/None unless BullMQ cron parsing is introduced; plan major upgrade to `bullmq@6.x` separately with worker integration tests.
+- **Root cause:** `bullmq@5.81.6` pinned `cron-parser@4.9.0` and `semver@7.8.5`.
+- **Fix applied:** Upgraded `bullmq` to `6.9.0` (`cron-parser@5.10.7`, `semver@7.8.6`) in `backend` and `worker`, added explicit `ioredis@^5.11.1`, and migrated `backend/src/maintenance.ts` off removed `Queue#client`.
+- **Remaining risk:** None in `npm audit`; verify Redis worker connectivity against a live Redis instance if deploying the MongoDB/BullMQ worker stack.
 
 ### Low / Informational
 
@@ -127,18 +127,41 @@ This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low**
 | `express-rate-limit` | `8.7.5` | `8.7.6` | `backend` |
 | `nodemailer` | `10.6.2` | `10.6.11` | `backend` |
 
-### Post-Update `npm audit` Results
-- **Production (`npm audit --omit=dev`):** `0` Critical, `0` High, **`3` Moderate**, `0` Low
-- **All (`npm audit`):** `0` Critical, `0` High, **`3` Moderate**, `0` Low
+### Post-Update `npm audit` Results (After Dependency Remediation Pass)
+- **Before dependency remediation pass:**
+  - `npm audit --omit=dev`: `0` Critical, `0` High, **`3` Moderate**, `0` Low (`bullmq@5.81.6`, `cron-parser@4.9.0`, `semver@7.8.5` nested under `bullmq`)
+  - `npm audit --workspaces --include-workspace-root`: `0` Critical, `0` High, **`3` Moderate**, `0` Low
+  - Production scanner (`backendcaption.movictel.com`) additionally flagged `ws@8.23.1`, `next@16.4.6`, `js-yaml@4.3.2`, `cron-parser@4.9.0`, `semver@7.8.5`, `form-data@4.0.6`, and `flatted@3.5.1` (8 package entries / 18 advisories).
+- **After dependency remediation pass:**
+  - `npm audit --omit=dev`: **`0` vulnerabilities**
+  - `npm audit --workspaces --include-workspace-root`: **`0` vulnerabilities**
+  - `npm ls ws next js-yaml cron-parser semver form-data flatted bullmq ioredis --all`: exit code `0`, zero `ELSPROBLEMS`
+
+### Dependency Vulnerability Inventory & Remediation Matrix
+| Package | Before | After | Target | Relationship | Prod / Dev | Parent / Path | Advisories Addressed | Fix Applied |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ws` | `8.23.1` | `8.23.4` | `>=8.23.4` | Transitive | Prod (`worker`) | `worker` → `@google/genai@2.32.0` → `ws` | `GHSA-8862-65x6-997w`, `GHSA-25qv-j4h4-x525`, `GHSA-w7p6-25gg-jppr`, `GHSA-rx28-c24h-x234` | Root `overrides.ws = "^8.23.4"` + `npm update ws` |
+| `next` | `16.4.6` | `16.5.3` | `>=16.5.2` | Direct | Prod (`frontend`) | `frontend` → `next` | `CVE-2026-154799`, `CVE-2026-154800`, `CVE-2026-154801`, `CVE-2026-154808`, `CVE-2026-154798`, `CVE-2026-154807`, `CVE-2026-154809`, `CVE-2026-154810` | Upgraded `frontend/package.json` to `^16.5.3`; disabled `/_next/image` (`images.unoptimized: true`) and source maps (`productionBrowserSourceMaps: false`) |
+| `js-yaml` | `4.3.2` | `4.3.3` | `>=4.3.3` | Transitive | Dev (root) | `eslint@9.39.5` → `@eslint/eslintrc@3.3.7` → `js-yaml` | `GHSA-2xrw-5p2q-h55` | Root `overrides["js-yaml"] = "^4.3.3"` |
+| `cron-parser` | `4.9.0` | `5.10.7` | `>=5.10.2` | Transitive | Prod (`backend`, `worker`) | `backend`/`worker` → `bullmq@6.9.0` → `cron-parser` | `CVE-2026-137058`, `GHSA-cxfv-c5wv-5vc9`, `GHSA-r9w7-75q6-r884` | Upgraded `bullmq` `5.81.6` → `6.9.0` (with explicit `ioredis@^5.11.1` peer dep and `Queue#client` migration) |
+| `semver` | `7.8.5` (nested) / `7.8.6` (hoisted) | `7.8.6` (all paths) | `>=7.8.6` | Transitive | Prod & Dev | `bullmq@6.9.0`, `jsonwebtoken`, `sharp`, `@typescript-eslint/typescript-estree` | `CVE-2026-137201`, `GHSA-rfgr-cjwv-66j6` | Upgraded `bullmq` `5.81.6` → `6.9.0` |
+| `form-data` | `4.0.6` | `4.0.7` | `>=4.0.7` | Transitive | Dev (root) | `supertest@7.3.2`/`@types/supertest@6.0.3` → `superagent`/`@types/superagent` → `form-data` | `CVE-2026-145492` | Root `overrides["form-data"] = "^4.0.7"` |
+| `flatted` | `3.5.1` | `3.6.1` | `>=3.6.1` | Transitive | Dev (root) | `eslint@9.39.5` → `file-entry-cache@8.0.0` → `flat-cache@4.0.1` → `flatted` | `GHSA-w3xw-5r53-33f3` | Root `overrides.flatted = "^3.6.1"` |
+
+### Code-Path Audit for the 7 Reported Packages
+- **`ws` (transitive via `@google/genai@2.32.0`):** Application code never imports `ws`, creates a `WebSocketServer`, or invokes the Gemini Live WebSocket API. `worker/src/gemini.ts` only calls `this.ai.models.generateContent(...)` over HTTPS. No custom WebSocket server limits were required.
+- **`next` (direct in `frontend`):** Codebase contains `0` Route Handlers (`route.ts`), `0` `middleware.ts`/`proxy.ts` files, `0` `'use server'` Server Actions, and `0` `next/image` imports (only plain `<img>` elements). `frontend/next.config.mjs` already sets `poweredByHeader: false`, security headers, and `/api/:path*`-only rewrites (never exposing `.next`). Added `images: { unoptimized: true }` (eliminates `/_next/image` optimizer and TIFF DoS surface) and `productionBrowserSourceMaps: false`.
+- **`bullmq` v5 → v6 & `cron-parser` v4 → v5:** Application never calls `CronExpressionParser`, `parseExpression`, or BullMQ `repeat` / job schedulers (`0` matches in `backend/src`, `worker/src`). Because BullMQ v6 removed `Queue#client` and moved `ioredis` to an optional peer dependency:
+  - Added explicit `"ioredis": "^5.11.1"` to `backend/package.json` and `worker/package.json`.
+  - Updated `backend/src/maintenance.ts` (`startMaintenance`) to instantiate its own lazy `new Redis(connection)` client using `redis.set(..., 'PX', ..., 'NX')` and `redis.eval(...)` Lua compare-and-delete instead of `queue.cleanup.client`, closing it cleanly on shutdown (`redis.quit()`).
+  - Updated `backend/src/app.ts` to pass `connection` to `startMaintenance`.
+- **`js-yaml`, `semver`, `form-data`, `flatted`:** Zero direct imports in `backend/src`, `worker/src`, `shared`, or `frontend/app`. All four are patched via root `overrides` / `bullmq@6.9.0`. `hasControlChars` already rejects `\r`, `\n`, `\u0000`, and ASCII control chars on user-supplied names.
 
 ### Remaining Un-Upgraded Advisories
-| Package | Installed Version | Advisory | Severity | Exploitability in This App | Mitigation & Remaining Risk |
-| --- | --- | --- | --- | --- | --- |
-| `bullmq` | `5.81.6` | Transitive (`cron-parser`, `semver`); fix requires major `bullmq@6.9.0` | Moderate | None (no cron/repeat user input; not imported by `mysql-server.ts`) | Deferred to dedicated BullMQ v6 migration with worker tests. |
-| `cron-parser` | `4.9.0` | GHSA/npm advisory `1253801`: unbounded cron field expansion DoS (`<=5.10.0`) | Moderate | None (never called with untrusted input) | Transitive dependency of `bullmq@5.81.6`; cleared on BullMQ v6 upgrade. |
-| `semver` | `7.8.6` (hoisted) | npm advisory `1253088`: ReDoS in range parsing (`>=7.0.0 <7.8.6`) | Moderate | None (hoisted version is already `7.8.6`, advisory triggered by `bullmq`'s pinned range `7.8.5`) | Already mitigated in resolved lockfile. |
+- **None** in `npm audit --omit=dev` or `npm audit --workspaces --include-workspace-root` (`0` Critical, `0` High, `0` Moderate, `0` Low).
+- Note: **Hostinger production (`backendcaption.movictel.com` and `painted-floralwhite-coyote-93.hostingersite.com`) is NOT fixed until redeployed from the latest source.** Live frontend logs showing `▲ Next.js 16.4.6` and the removed browser-export fallback error confirm production is still running a pre-`3fda486` build.
 
-*`npm audit fix --force` was intentionally NOT run to avoid breaking BullMQ v5→v6.*
+*`npm audit fix --force` was intentionally NOT run; `bullmq` was upgraded intentionally with API migration (`maintenance.ts` + explicit `ioredis`).*
 
 ---
 
@@ -163,12 +186,20 @@ This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low**
 
 ## 6. Tests and Commands Executed
 
-- `npm audit --omit=dev --json` & `npm audit --json` & `npm outdated --json`
-- `npm update --workspace=backend helmet express-rate-limit nodemailer`
-- `npm run check` (`tsc --noEmit && tsc --noEmit -p frontend`) — passed
-- `npm run lint` (`eslint frontend/app backend/src worker/src shared`) — passed
-- `npm test` (full Vitest suite including `backend/src/security.test.ts`, `backend/src/app.test.ts`, and `worker/src/media.test.ts` with FFmpeg/FFprobe) — passed (**17/17 files, 154/154 tests**: 15 files / 118 tests passed on first full run, then `backend/src/security.test.ts` 9/9 + `backend/src/app.test.ts` 27/27 passed on rerun)
-- `CAPTIONROOM_BROWSER_BETA=1 npm run build:hostinger` (`next build --webpack`) — passed (17/17 routes)
+- `npm ls ws next js-yaml cron-parser semver form-data flatted bullmq ioredis --all` — passed (`LS_EXIT=0`, zero `ELSPROBLEMS`)
+- `npm audit --omit=dev` & `npm audit --workspaces --include-workspace-root` — passed (**0 vulnerabilities**)
+- `npm run check` (`tsc --noEmit && tsc --noEmit -p frontend`) — passed (`CHECK_EXIT=0`)
+- `npm run lint` (`eslint frontend/app backend/src worker/src shared`) — passed (`LINT_EXIT=0`)
+- `npm test` (full Vitest suite including `backend/src/security.test.ts` 14 tests, `backend/src/maintenance.test.ts` 5 tests, `backend/src/app.test.ts` 27 tests, and `worker/src/media.test.ts` 4 FFmpeg tests) — passed (**17/17 files, 159/159 tests**)
+- `CAPTIONROOM_BROWSER_BETA=1 npm run build:hostinger -w frontend` (`next build --webpack`, Next.js `16.5.3`) — passed (`BUILD_HOSTINGER_EXIT=0`, 17/17 routes)
+- `npm run build` (`next build` Turbopack, Next.js `16.5.3`) — passed (`BUILD_TURBO_EXIT=0`, 17/17 routes)
+- Added regression tests in `backend/src/security.test.ts` verifying:
+  - Resolved patched versions for all 7 reported dependencies (`next`, `ws`, `js-yaml`, `cron-parser`, `semver`, `form-data`, `flatted`).
+  - `frontend/next.config.mjs` disables `poweredByHeader`, `productionBrowserSourceMaps`, and `/_next/image` optimization, sets strict headers, and restricts rewrites to `/api/`.
+  - `cron-parser` v5 (`CronExpressionParser.parse`) handles UTC ranges/steps and throws on malformed/zero-step expressions.
+  - `hasControlChars` rejects CRLF/DEL control characters, and `semver`, `js-yaml`, and `flatted` remain functional at patched versions.
+
+Note: Workspace-specific `check` scripts (`npm run check --workspace=<pkg>`) do not exist in `frontend`/`backend`/`worker`/`shared`; root `npm run check` covers `tsc --noEmit && tsc --noEmit -p frontend`.
 
 ---
 
@@ -177,7 +208,8 @@ This audit identified and remediated **0 Critical, 4 High, 4 Medium, and 2 Low**
 - Live MySQL 8+ execution of `mysql-server.ts` session-pruning subquery and `GREATEST(0, used_seconds - ?)` refund (verified via TypeScript, ESLint, mocked pool tests; no local MySQL server running).
 - Live Hostinger CDN proxy headers (`TRUST_PROXY_HOPS`), TLS certificate configuration, and actual production `backendcaption.movictel.com` runtime (Bun compatibility & env values).
 - Live Razorpay Live webhook delivery and Google OAuth production callback redirect.
-- Full `bullmq@6.x` upgrade (deferred to avoid breaking Redis worker APIs).
+- Live Redis integration test for `bullmq@6.9.0` + `ioredis@5.11.1` maintenance lease lock (no local Redis server running; unit tests, `npm run check`, and `npm run lint` passed).
+- Production scanner re-scan on `backendcaption.movictel.com` and live export test on `painted-floralwhite-coyote-93.hostingersite.com` (both require redeploying from the latest `main` source first).
 
 ---
 

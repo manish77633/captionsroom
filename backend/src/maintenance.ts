@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Queue } from 'bullmq';
+import { Redis, type RedisOptions } from 'ioredis';
 import type { S3Client } from '@aws-sdk/client-s3';
 import type { Logger } from 'pino';
 import type { Types } from 'mongoose';
@@ -98,35 +99,29 @@ async function reconcile(queue:JobQueues, log:Logger) {
   }
 }
 
-export function startMaintenance(queue:JobQueues,s3:S3Client,bucket:string,log:Logger) {
+const releaseMaintenanceScript="if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
+
+export function startMaintenance(queue:JobQueues,s3:S3Client,bucket:string,log:Logger,connection:RedisOptions) {
   let running:Promise<void>|undefined;
-  let commandsReady=false;
+  const redis=new Redis({...connection,lazyConnect:true});
+  redis.on('error',()=>log.warn('Maintenance Redis connection failed'));
   const tick=()=>{
     if(running) return;
     running=(async()=>{
-      const redis=await queue.cleanup.client;
-      if(!commandsReady) {
-        redis.defineCommand('captionroomAcquireMaintenance',{
-          numberOfKeys:1,lua:"return redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX')",
-        });
-        redis.defineCommand('captionroomReleaseMaintenance',{
-          numberOfKeys:1,lua:"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        });
-        commandsReady=true;
-      }
+      if(redis.status==='wait') await redis.connect();
       const token=randomUUID();
-      if(await redis.runCommand('captionroomAcquireMaintenance',[maintenanceKey,token,maintenanceLease])!=='OK') return;
+      if(await redis.set(maintenanceKey,token,'PX',maintenanceLease,'NX')!=='OK') return;
       try {
         const results=await Promise.allSettled([reconcile(queue,log),removeExpiredUploads(s3,bucket,log),recoverProjectCleanup(queue,log)]);
         if(results.some(result=>result.status==='rejected')) log.warn('A maintenance operation failed and will be retried');
       } finally {
-        await redis.runCommand('captionroomReleaseMaintenance',[maintenanceKey,token]);
+        await redis.eval(releaseMaintenanceScript,1,maintenanceKey,token).catch(()=>log.warn('Maintenance lease release failed'));
       }
     })().catch(()=>log.warn('Maintenance could not connect to storage or queue')).finally(()=>{running=undefined;});
   };
   const timer=setInterval(tick,minute);
   timer.unref();
   tick();
-  return async()=>{clearInterval(timer);await running;};
+  return async()=>{clearInterval(timer);await running;await redis.quit().catch(()=>redis.disconnect());};
 }
 

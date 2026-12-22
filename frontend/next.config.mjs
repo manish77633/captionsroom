@@ -1,6 +1,8 @@
 export default {
   agentRules: false,
   poweredByHeader: false,
+  productionBrowserSourceMaps: false,
+  images: { unoptimized: true },
   async headers() {
     return [{source:'/:path*',headers:[
       {key:'Content-Security-Policy',value:"frame-ancestors 'none'; object-src 'none'; base-uri 'self'"},

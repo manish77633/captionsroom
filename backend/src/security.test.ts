@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
 import express from 'express';
@@ -212,5 +215,91 @@ describe('MySQL backend security boundaries', () => {
       .send(Buffer.from('not-real-ogg'));
     expect(badOgg.status).toBe(422);
     expect(executed.some(q => q.sql.includes('used_seconds=used_seconds+?'))).toBe(false);
+  });
+});
+
+describe('dependency and framework security regressions', () => {
+  const require = createRequire(import.meta.url);
+  const pkgVersion = (name: string, from?: string) => {
+    const target = from ? require.resolve(`${name}/package.json`, { paths: [require.resolve(from)] }) : `${name}/package.json`;
+    return (require(target) as { version: string }).version;
+  };
+  const atLeast = (actual: string, minimum: string) => {
+    const a = actual.split('.').map(Number);
+    const m = minimum.split('.').map(Number);
+    for (let i = 0; i < 3; i++) {
+      if ((a[i] ?? 0) !== (m[i] ?? 0)) return (a[i] ?? 0) > (m[i] ?? 0);
+    }
+    return true;
+  };
+
+  it('resolves patched versions for all reported dependency advisories', () => {
+    expect(atLeast(pkgVersion('next', '../../frontend/package.json'), '16.5.2')).toBe(true);
+    expect(atLeast(pkgVersion('ws'), '8.23.4')).toBe(true);
+    expect(atLeast(pkgVersion('js-yaml'), '4.3.3')).toBe(true);
+    expect(atLeast(pkgVersion('cron-parser', 'bullmq'), '5.10.2')).toBe(true);
+    expect(atLeast(pkgVersion('semver', 'bullmq'), '7.8.6')).toBe(true);
+    expect(atLeast(pkgVersion('semver'), '7.8.6')).toBe(true);
+    expect(atLeast(pkgVersion('form-data'), '4.0.7')).toBe(true);
+    expect(atLeast(pkgVersion('flatted'), '3.6.1')).toBe(true);
+  });
+
+  it('hardens Next.js config against image optimizer DoS, source-map leaks, and .next rewrites', async () => {
+    const configUrl = pathToFileURL(resolve('frontend/next.config.mjs')).href;
+    const { default: nextConfig } = (await import(configUrl)) as {
+      default: {
+        poweredByHeader: boolean;
+        productionBrowserSourceMaps: boolean;
+        images?: { unoptimized?: boolean };
+        headers: () => Promise<Array<{ source: string; headers: Array<{ key: string; value: string }> }>>;
+        rewrites: () => Promise<Array<{ source: string; destination: string }>>;
+      };
+    };
+    expect(nextConfig.poweredByHeader).toBe(false);
+    expect(nextConfig.productionBrowserSourceMaps).toBe(false);
+    expect(nextConfig.images?.unoptimized).toBe(true);
+
+    const headerSets = await nextConfig.headers();
+    const rootHeaders = new Map(headerSets[0]?.headers.map((h) => [h.key, h.value]));
+    expect(rootHeaders.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    expect(rootHeaders.get('X-Frame-Options')).toBe('DENY');
+    expect(rootHeaders.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(rootHeaders.get('Permissions-Policy')).toContain('camera=()');
+
+    const rewrites = await nextConfig.rewrites();
+    for (const rule of rewrites) {
+      expect(rule.source.startsWith('/api/')).toBe(true);
+      expect(rule.source).not.toContain('.next');
+    }
+  });
+
+  it('verifies BullMQ v6 cron-parser v5 compatibility and rejects malformed expressions', () => {
+    const bullmqRequire = createRequire(require.resolve('bullmq'));
+    const { CronExpressionParser } = bullmqRequire('cron-parser') as {
+      CronExpressionParser: { parse: (expr: string, options?: { tz?: string }) => { next: () => { toDate: () => Date } } };
+    };
+    const nextUtc = CronExpressionParser.parse('*/15 9-17 * * 1-5', { tz: 'UTC' }).next().toDate();
+    expect(nextUtc.getTime()).toBeGreaterThan(0);
+    expect(() => CronExpressionParser.parse('invalid cron expression')).toThrow();
+    expect(() => CronExpressionParser.parse('0/0 * * * *')).toThrow();
+  });
+
+  it('rejects CRLF/control chars and validates patched semver, yaml, form-data, and flatted APIs', () => {
+    expect(hasControlChars('file.mp4\r\nX-Injected: 1')).toBe(true);
+    expect(hasControlChars('file.mp4\x7f')).toBe(true);
+
+    const semver = require('semver') as { validRange: (r: string) => string | null; satisfies: (v: string, r: string) => boolean };
+    expect(semver.satisfies('7.8.6', '>=7.8.6 <8.0.0')).toBe(true);
+    expect(semver.validRange('not-a-range')).toBeNull();
+
+    const yaml = require('js-yaml') as { load: (input: string) => unknown };
+    expect(yaml.load('name: captionroom\nversion: 1')).toEqual({ name: 'captionroom', version: 1 });
+
+    const flatted = require('flatted') as { stringify: (v: unknown) => string; parse: (s: string) => unknown };
+    const cyclic: Record<string, unknown> = { ok: true };
+    cyclic.self = cyclic;
+    const roundTrip = flatted.parse(flatted.stringify(cyclic)) as Record<string, unknown>;
+    expect(roundTrip.ok).toBe(true);
+    expect(roundTrip.self).toBe(roundTrip);
   });
 });

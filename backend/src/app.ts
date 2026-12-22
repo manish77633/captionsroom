@@ -1343,7 +1343,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   let stopMaintenance:(()=>Promise<void>)|undefined;
   return {
     app,
-    startMaintenance:()=>{if(queue) stopMaintenance ??= startMaintenance(queue,s3,bucket,log);},
+    startMaintenance:()=>{if(queue) stopMaintenance ??= startMaintenance(queue,s3,bucket,log,connection);},
     close:async()=>{
       await stopMaintenance?.();
       await Promise.all(Object.values(queue ?? {}).map(q=>q.close()));
