@@ -1,0 +1,66 @@
+import express, {Router} from 'express';
+import {BufferSource, Input, OGG} from 'mediabunny';
+import type {Pool,ResultSetHeader,RowDataPacket} from 'mysql2/promise';
+import {z} from 'zod';
+import {language} from '../../shared/editor.js';
+import {DeepgramProvider} from '../../worker/src/deepgram.js';
+import {browserProjectLimits} from './mysql-projects.js';
+import {mysqlPaidTier} from './mysql-billing.js';
+import {billingPlans} from '../../shared/billing.js';
+
+export async function mysqlGenerationLimit(pool:Pool,owner:string,freeMinutes:number){
+  const tier=await mysqlPaidTier(pool,owner);
+  return (tier==='free'?freeMinutes:Math.max(freeMinutes,billingPlans[tier].minutes))*60;
+}
+
+function monthAt(now=new Date()){
+  return {start:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1)).toISOString().slice(0,10),
+    resetsAt:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString()};
+}
+
+export async function mysqlGenerationUsage(pool:Pool,owner:string,limitSeconds:number){
+  const month=monthAt();
+  const [rows]=await pool.execute<(RowDataPacket & {used_seconds:number;completed:number})[]>(
+    'SELECT used_seconds,completed FROM browser_generation_months WHERE owner_id=? AND month_start=?',[owner,month.start]);
+  const usedSeconds=rows[0]?.used_seconds??0;
+  return {usedSeconds,completed:rows[0]?.completed??0,reservedSeconds:0,limitSeconds,
+    remainingSeconds:Math.max(0,limitSeconds-usedSeconds),resetsAt:month.resetsAt};
+}
+
+export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:number){
+  const routes=Router();
+  const provider=key?new DeepgramProvider(key):undefined;
+  routes.post('/:id/local-transcribe',express.raw({type:'audio/ogg',limit:'512kb'}),async(req,res)=>{
+    if(!provider){res.status(503).json({error:'Caption generation is unavailable'});return;}
+    const owner:string=res.locals.account.id;
+    if(!res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email in Account settings to generate subtitles'});return;}
+    const id=z.string().regex(/^[a-f0-9]{24}$/).parse(req.params.id);
+    const preferences=language.parse(req.query);
+    if(preferences.target){res.status(400).json({error:'Caption translation is unavailable in the browser workflow'});return;}
+    const [projects]=await pool.execute<RowDataPacket[]>('SELECT id FROM browser_projects WHERE id=? AND owner_id=?',[id,owner]);
+    if(!projects.length){res.status(404).json({error:'Project unavailable'});return;}
+    if(!Buffer.isBuffer(req.body)||!req.body.length){res.status(415).json({error:'Generate requires browser-extracted speech audio'});return;}
+    let duration=0;
+    try{
+      using input=new Input({source:new BufferSource(req.body),formats:[OGG]});
+      const [track,...other]=await input.getTracks();
+      if(track?.isAudioTrack() && !other.length && await track.getCodec()==='opus' && await track.getNumberOfChannels()===1)
+        duration=await input.computeDuration([track]);
+    }catch{ /* Malformed audio is rejected below. */ }
+    if(!Number.isFinite(duration)||duration<=0||duration>browserProjectLimits.clipSeconds+.001){
+      res.status(422).json({error:'Choose a clip with mono speech audio up to one minute'});return;
+    }
+    const seconds=Math.ceil(duration),month=monthAt().start;
+    const limit=await mysqlGenerationLimit(pool,owner,freeMinutes);
+    await pool.execute('INSERT IGNORE INTO browser_generation_months (owner_id,month_start) VALUES (?,?)',[owner,month]);
+    const [reserved]=await pool.execute<ResultSetHeader>(`UPDATE browser_generation_months SET used_seconds=used_seconds+?
+      WHERE owner_id=? AND month_start=? AND used_seconds+?<=?`,[seconds,owner,month,seconds,limit]);
+    if(!reserved.affectedRows){res.status(429).json({error:'Monthly subtitle generation allowance exceeded'});return;}
+    const signal=AbortSignal.timeout(85_000);
+    const {captions}=await provider.transcribeAudio(req.body,'audio/ogg',duration,preferences,signal);
+    if(!captions.length){res.status(422).json({error:'No speech could be transcribed'});return;}
+    await pool.execute('UPDATE browser_generation_months SET completed=completed+1 WHERE owner_id=? AND month_start=?',[owner,month]);
+    res.json({captions});
+  });
+  return routes;
+}

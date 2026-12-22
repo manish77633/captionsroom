@@ -1,5 +1,70 @@
 # Progress
 
+## Full browser-only MP4 export parity & Hostinger deployment (2026-12-22)
+
+- **Batch 1 (video B-Roll, clip transforms, audio volume):** Upgraded `frontend/app/preview/browser-export/render.worker.ts` with lazy `CanvasSink` decoding for video B-Roll overlays (aspect-preserving cover crop, rounded PiP / cutaway), full `clipMask` transforms matching `videoClipStyle` (`zoomX`/`zoomY`, `x`/`y`, `rotation`, `flipX`/`flipY`, `left`/`right`/`top`/`bottom` crop, `softness` feather mask, `rounded`, `opacity`, and `videoFilter`), and planar Float32 PCM volume gain.
+- **Batch 2 (audio replacement, speech cleanup, pitch-safe speed):** Added pure-TypeScript DSP (`frontend/app/preview/browser-export/audio-dsp.ts`: gain clamp, 80 Hz Butterworth high-pass + soft gate + 3:1 compressor/limiter, and WSOLA pitch-preserving time-stretch `0.5×–2.0×`), browser-only stream-copy helpers (`frontend/app/preview/browser-export/audio-media.ts`: `cleanAudioInBrowser`, `replaceAudioInBrowser`), and a timestamp-scaled `VideoSampleSink` → `CanvasSource` + `AudioSampleSource` pipeline in `render.worker.ts` when speed/audio DSP/replacement are active.
+- **Batch 3 (in-browser AI subject masking):** Added lazy-loaded `@mediapipe/tasks-vision` person segmentation (`frontend/app/preview/browser-export/subject-mask.ts`, GPU WebGL with CPU fallback, WASM loaded on-demand from jsDelivr CDN, feathered grayscale H.264 `mask.mp4` output compatible with `<SubjectMaskCanvas>` and WebCodecs/FFmpeg export). Enabled `onGenerateMask`, `onCleanAudio`, and `onImportAudio` in `browserOnly` / `browserBeta` modes (`frontend/app/preview/workspace.tsx`).
+- **Remaining guards in `client.ts`:** Plan checks, missing B-Roll files (`Re-attach "..."`), and unmasked `Head Accent` cues (no server round-trip or false template fallback).
+- **Verified results:**
+  - `npm run check`, `npm run lint`, and Vitest (**7/7 files, 74/74 tests**: `audio-dsp.test.ts`, `client.test.ts`, `subtitles.test.ts`, `caption-features.test.ts`, `deepgram.test.ts`, `gemini.test.ts`, `account-purge.test.ts`) passed.
+  - Real Edge WebCodecs Playwright suite (`frontend/tests/browser-export.spec.ts` against `http://127.0.0.1:3100`): **3/3 passed (45.3 s)** — `advanced templates, ink loop, word pill, per-word styles and emojis` (26.3 s), `clip transforms, audio volume, cleanup, and pitch-safe speed` (7.8 s), and `basic browser export` missing-file fallback (7.8 s).
+  - Hostinger production Webpack build (`CAPTIONROOM_BROWSER_BETA=1 npm run build:hostinger` using `tsconfig.build.json`): **passed cleanly (17/17 routes, 1m 14s)**.
+  - *Note:* Live in-browser MediaPipe mask generation downloads its WASM/model on first button click in a user browser (not exercised end-to-end offline inside Playwright); all TypeScript types, dynamic import bundling, and downstream `mask.mp4` compositing are verified.
+
+## Browser export parity for templates, effects, emojis, fonts, and image B-Roll (2026-12-22)
+
+- **Root cause:** On Hostinger (`https://painted-floralwhite-coyote-93.hostingersite.com`), exports run in the browser WebCodecs worker (`frontend/app/preview/browser-export/render.worker.ts`), and `browserExportIssue` in `frontend/app/preview/browser-export/client.ts` blocked `templateId`, `editorialRise`, `risingWords`, `wordPill`, `wordSpotlight`, `softReveal`, `decoration: 'inkLoop'` (`Afterlight`/`Ribbon Trace`), `layer !== 'front'`, per-word styles/emphasis, inline emojis, custom fonts, and B-Roll — forcing users onto `"Download MP4 with basic captions"`.
+- **Fix:**
+  - Updated `frontend/app/preview/browser-export/render.worker.ts` to reuse the shared `shared/subtitles.ts` and `shared/caption-ink.ts` helpers natively on `OffscreenCanvas`: motion templates (`templateId`), `wordPill`, `wordSpotlight`, `softReveal`, `editorialRise` + `risingWords` (blur/offset/scale/gradient/spotlight/shadow), `inkLoop` ribbon trace, `positionedCaptionLayers` + overlapping multi-cue rendering, per-word typography/color/highlightColor/scale/tilt/motion/emphasis (`untimedWordStyles`/`untimedEmphasis` hydration via `estimateWordTimings`), animated color emoji badges + inline emojis, custom font `ArrayBuffer` loading (skipping `/caption-fonts/` fetch for custom families), safe bundled weight snapping via `captionFontFaces` (avoiding `Instrument Serif` bold 404s), aspect-preserving image B-Roll overlays (under captions), and optional `subjectMask` `CanvasSink` foreground compositing (`layer: 'behind'` gracefully renders in front without a mask, matching preview).
+  - Updated `frontend/app/preview/browser-export/client.ts` and `frontend/app/preview/workspace.tsx` to pass `customFonts`, `subjectMask`, and `brollAssets` into the worker. `browserExportIssue` now rejects only plan/clip/audio mismatches, video B-Roll, unattached image B-Roll files, or unmasked Head Accent cues.
+- **Verified results:**
+  - `npm run check`, `npm run lint`, and Vitest (`shared/subtitles.test.ts`, `shared/caption-features.test.ts`, `frontend/app/preview/browser-export/client.test.ts`, `worker/src/deepgram.test.ts`, `worker/src/gemini.test.ts`: 5/5 files, 69/69 tests) passed.
+  - Real Edge WebCodecs Playwright verification against `http://127.0.0.1:3100` (`frontend/tests/browser-export.spec.ts`): `advanced templates, ink loop, word pill, per-word styles and emojis export directly in browser` **passed (24.0 s)** producing H.264/AAC MP4s for `Afterlight`, `Emerald bubbles`, and `Editorial Word Rise` with zero fallback warning; `basic browser export keeps the original advanced caption draft` (using video B-Roll) **passed (7.3 s)**.
+- **Note for Hostinger:** Rebuild and redeploy the frontend (`npm run build:hostinger` with `CAPTIONROOM_BROWSER_BETA=1`) so the live site serves the updated worker.
+
+## Hostinger Google OAuth preflight
+
+- Activated Google OAuth with the replacement client and secret in Hostinger. Google accepted the credential pair during the token endpoint preflight. After a MySQL backend redeploy, the live login form showed the Google button and Edge reached Google's account sign-in screen with the expected frontend callback. Completing consent and checking the resulting account session are pending.
+
+- Added and deployed Google OAuth routes for the MySQL API, with verified Google identity linked to its own MySQL account. Hostinger has the Google credential pair. Local tests checked the authorization URL, PKCE cookie and rejected callback without state proof. TypeScript passed.
+- Google preflight accepts the localhost callback and rejects the current Hostinger frontend callback with `redirect_uri_mismatch`. `GOOGLE_AUTH_ENABLED=0` keeps the button disabled until the frontend callback is registered. An interactive Google sign-in remains pending.
+- Audited hosted env key names for the current MySQL, browser, email, Deepgram and billing paths. Razorpay credentials are Test mode. Payment activation still requires Live credentials, and SMTP delivery is unverified.
+
+## Hostinger MySQL backend redeploy
+
+- Restored the MySQL backend after another deployment selected the legacy `server.ts` entry. Verified both health URLs and explicitly saved `backend/src/mysql-server.ts` as the Hostinger build default. Git auto-deploy remains configured and the MySQL implementation is available in the uploaded source archive. The deployed Google env still contains the old client pair.
+
+- Rebuilt the source archive from the workspace and redeployed with the repository root and `backend/src/mysql-server.ts` as the Bun entry. The previous upload was configured with the legacy MongoDB entry. Hostinger completed the new Node 22/npm deployment.
+- Confirmed Hostinger CDN on the production API and set `TRUST_PROXY_HOPS=1`. The live backend and frontend proxy health checks returned HTTP 200. Login and signup validation returned the expected 401 and 400, with zero forwarded-header warnings in the current deployment log. TypeScript and 43 focused tests passed.
+
+## MySQL browser projects, Generate and subscriptions
+
+- Applied the browser projects, usage, subscription and payment schemas on Hostinger MySQL. Deployed the API and frontend. No MongoDB records were imported and no VPS was used.
+- Edge signed in with a temporary verified smoke account, created a project, submitted browser-extracted mono Ogg audio and received 23 Deepgram captions. It downloaded a browser-rendered MP4 and restored the local video and MySQL captions on reload. The original source video was never uploaded. The temporary account and its project and usage rows were removed.
+- Verified the signed-in Razorpay catalog with checkout disabled. Live merchant credentials and web plan IDs were unavailable. Payment capture, webhook fulfillment and cancellation still need live credentials and acceptance checks. TypeScript passed.
+
+## Hostinger API database change
+
+- Hostinger published the API from the repository root and resolved the shared-module path. Its CommonJS launcher then failed to require the asynchronous TypeScript entry. A dynamic-import launcher passed a local syntax check and was packaged, with live verification pending.
+- Provisioned a fresh Hostinger MySQL database for `backendcaption.movictel.com`. Hostinger confirmed `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` were attached to the site. No existing data import is planned.
+- Applied the [users and sessions schema](../backend/mysql/001-accounts.sql) after handling the quotes in the Hostinger env file. Both tables started empty. No password reset or MongoDB data import was required.
+- Published the [MySQL account service](../backend/src/mysql-server.ts) at `backendcaption.movictel.com` using the repo root and the direct TypeScript entry under Bun. Live HTTPS checks passed for health, signup, incorrect-password rejection, login, session-scoped account lookup and logout. The repository TypeScript check passed.
+- Redeployed the Hostinger frontend with `API_ORIGIN=https://backendcaption.movictel.com` and `CAPTIONROOM_BROWSER_BETA=1`. The public frontend proxy health returned HTTP 200. Edge submitted the live signup and login forms, reached the account page, and confirmed the MySQL session. The test account was removed.
+- The live browser editor imported a video, added a caption, downloaded an MP4 and restored the video after reload without API requests. The hosted MySQL deployment covers the account endpoints exercised above. Project persistence, billing, admin, account recovery and worker integration remain pending.
+
+## Hostinger browser beta
+
+- Published the [standalone browser preview](https://painted-floralwhite-coyote-93.hostingersite.com/preview) on Hostinger managed Node.js with Node 24 and npm. The Webpack production build passed locally and on Hostinger after excluding browser-test fixtures from the production TypeScript project.
+- Edge against the live HTTPS URL imported a short MP4, added a caption, downloaded a browser-rendered MP4 and restored the local video after reload. The flow sent no API requests. All 24 subtitle unit tests passed.
+- The separately provisioned temporary API site is idle. The browser beta uses no backend or VPS. Automatic transcription, forced alignment and account features remain outside the beta.
+
+## Hostinger limited beta preflight
+
+- On `e35ebbf`, the Next.js production build passed. The local production landing-page audit passed across 1440, 1024 and 390 px, including reduced motion. The audit exercises the product demo, including its Sync step.
+- The hosted editor still needs a production integration for WhisperX Fix sync. Email signup needs SMTP, and cloud MP4 export for free accounts needs Live Razorpay checkout. See the [limited beta setup](DEPLOYMENT.md#limited-beta).
+- The Hostinger connector is configured. Account sign-in and a target beta hostname are pending. Live Compose startup and authenticated media processing remain unverified.
+
 ## Browser media workflow expansion
 
 - The local browser mode uses its own MP4 action. Unsupported codecs, effects and device capabilities surface an error in that mode. The **Open separate FFmpeg editor** action saves the draft before opening the legacy editor at `?renderer=ffmpeg`. Both modes use the existing draft and account rules.

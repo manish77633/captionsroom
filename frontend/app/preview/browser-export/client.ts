@@ -1,30 +1,30 @@
 import type { Editor } from '../../../../shared/editor';
 import { exportAllowed, type MediaLimits } from '../../../../shared/export-policy';
-import { hasVideoTransform } from '../../../../shared/video-clip';
+import { subjectAccentCue } from '../../../../shared/subtitles';
 import type { PreviewExportExtras, PreviewExportProgress, PreviewExportSettings } from '../../editor/studio';
 
 export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,limits?:MediaLimits,
-  replacementAudio?:File,extras?:PreviewExportExtras){
+  _replacementAudio?:File,extras?:PreviewExportExtras){
   if(!limits) return 'Could not verify your export plan.';
   if(limits.tier==='free' || limits.mp4PricePaise || settings.purchaseId) return 'Browser MP4 export requires Creator or Studio.';
   if(!exportAllowed(limits.tier,settings)) return 'Your plan does not include these export settings.';
-  if(settings.cleanAudio || (settings.speed??1)!==1 || replacementAudio || (editor.video && (hasVideoTransform(editor.video) || (!settings.omitAudio && editor.video.volume!==100)))){
-    return 'Browser export does not yet support these clip or audio adjustments.';
+  if(!settings.simpleCaptions){
+    if(editor.captions.some(cue=>subjectAccentCue(editor.style,cue)) && !extras?.subjectMask){
+      return 'Generate the subject mask before exporting Head Accent.';
+    }
+    for(const cue of editor.captions){
+      if(!cue.broll) continue;
+      if(!extras?.brollFiles?.has(cue.broll.id)){
+        return `Re-attach the B-Roll file "${cue.broll.name}" before exporting.`;
+      }
+    }
   }
-  if(extras?.subjectMask || extras?.brollFiles?.size || extras?.customFontFiles?.length || editor.customFonts?.length){
-    return 'Browser export does not yet support subject masks, B-roll or custom fonts.';
-  }
-  if(editor.captions.some(cue=>{
-    const style={...editor.style,...cue.style};
-    return cue.broll || cue.subjectAccent || style.templateId || style.risingWords || style.decoration
-      || (style.layer && style.layer!=='front')
-      || ['editorialRise','wordPill','softReveal','wordSpotlight'].includes(style.appearance??'')
-      || cue.words?.some(word=>word.style) || cue.untimedWordStyles?.length || cue.untimedEmphasis?.length
-      || /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(cue.text);
-  })) return 'One or more captions use a template or effect that browser export does not yet support.';
 }
 
-type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier']};
+export type BrowserCustomFont={family:string;bytes:ArrayBuffer};
+export type BrowserBrollAsset={id:string;kind:'image'|'video';blob:Blob};
+type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
+  customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];replacementAudio?:Blob};
 type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob};
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
 export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob} | {error:string};

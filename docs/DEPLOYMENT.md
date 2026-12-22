@@ -2,6 +2,24 @@
 
 ## Hostinger
 
+### MySQL browser projects
+
+The Hostinger API uses the repository root and `backend/src/mysql-server.ts` as its Bun entry. Use Express, Node 22 for dependency installation, npm and no build command. A source upload needs the MySQL entry, its backend and shared imports, the Deepgram implementation under `worker/src`, and the root workspace manifest and lockfile. Apply the SQL files in `backend/mysql` in order on the assigned MySQL database.
+
+The API uses Hostinger's `DATABASE_URL`. Set `TRUST_PROXY_HOPS=1` when the API accepts traffic through the Hostinger CDN, which appends the connecting client's IP to the forwarded header. Review this setting if the ingress path changes. The Next.js frontend uses the API's HTTPS URL in `API_ORIGIN`. Keep `CAPTIONROOM_BROWSER_BETA=1` to also serve the standalone editor at `/preview`.
+
+Signed-in projects store caption drafts and revisions in MySQL. Source media and MP4 rendering stay on the device. Generate needs `DEEPGRAM_API_KEY` on the backend and a verified account. It sends mono Ogg/Opus audio to Deepgram and supports short clips up to one minute. Subtitle translation and forced alignment are unavailable in this deployment.
+
+Google sign-in on MySQL uses `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the backend. In Google Cloud, allow `<FRONTEND_URL>/api/auth/google/callback` on the OAuth client, then set `GOOGLE_AUTH_ENABLED=1` and restart the API. Existing email/password accounts keep their sign-in method.
+
+The MySQL web subscription checkout requires Live `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` and at least one of `RAZORPAY_WEB_CREATOR_PLAN_ID` or `RAZORPAY_WEB_STUDIO_PLAN_ID`. Point the Razorpay subscription webhook at the API's `/api/billing/razorpay/webhook` endpoint. Browser export does not require Razorpay. The subscription charge updates the monthly Generate allowance after the signed webhook is processed.
+
+### Standalone browser beta
+
+Deploy the repository workspace as a Next.js app with root directory `frontend`, Node.js 24, npm, the `build:hostinger` script and the `.next` output directory. Set `CAPTIONROOM_BROWSER_BETA=1` before building and open `/preview` on the temporary HTTPS hostname. The build uses Webpack because the managed host cannot load the native Turbopack bindings.
+
+The beta stores imported clips and edits in the browser and renders supported MP4 exports on the device. It accepts clips up to one minute. It needs no API origin, database, or media credentials. Account features, automatic transcription and forced alignment are outside this beta. The browser feature flag applies to `/preview` only.
+
 For planned browser-first deployment without a dedicated VPS, see the [implementation plan](BROWSER-FIRST-IMPLEMENTATION-PLAN.md).
 
 Hostinger Web Hosting can serve the Next.js frontend. Its managed Node.js environment cannot run the persistent media worker, Redis, or Docker Compose. For the full stack on Hostinger, use a Linux VPS or connect the hosted frontend to separately deployed API and worker services.
@@ -17,10 +35,10 @@ Hostinger hPanel provides MySQL. The API and worker currently use MongoDB throug
 - Use a MongoDB Atlas database user scoped to an explicitly named production database. Authorize the VPS IPv4 address in Atlas and configure `MONGODB_URI` in the deployment environment. The local account preview uses a separate database and browser media storage. Plan any intentional transfer of test users, captions or videos before going live. [Atlas connection guide](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/)
 - Create a private Cloudflare R2 bucket and issue an Object Read & Write token scoped to the bucket. Set `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Apply the example CORS policy with the exact HTTPS frontend origin and expose `ETag`. [R2 setup](https://developers.cloudflare.com/r2/get-started/s3/)
 - Set `REDIS_URL=redis://redis:6379` for the Compose Redis service. Configure `TRANSCRIPTION_PROVIDER=deepgram` with `DEEPGRAM_API_KEY`, or `TRANSCRIPTION_PROVIDER=gemini` with `GEMINI_API_KEY`. Use Linux container binaries with `FFMPEG_PATH=ffmpeg` and `FFPROBE_PATH=ffprobe`.
-- Set `DOMAIN` to the hostname and `FRONTEND_URL` to the corresponding HTTPS origin. Generate two distinct JWT secrets of at least 32 characters. Store the deployment environment on the VPS with restricted permissions. Keep Google OAuth, SMTP and Razorpay settings blank until each feature is ready for its own test.
+- Set `DOMAIN` to the hostname and `FRONTEND_URL` to the corresponding HTTPS origin. Generate two distinct JWT secrets of at least 32 characters. Store the deployment environment on the VPS with restricted permissions. Configure SMTP before testing production email signup. Enable Google OAuth and Razorpay when each feature is ready for its own test.
 - Deploy the reviewed application commit. A VPS checkout of the remote branch only receives committed changes available on that branch.
 
-Point DNS to the VPS, allow inbound 80 and 443, and install Docker Engine with Compose. Copy `.env.example` to `.env`, set `DOMAIN` and `FRONTEND_URL` to the real HTTPS deployment origin, and fill the Atlas, R2, Gemini, JWT and optional SMTP values. Authorize the VPS address in Atlas. Apply the example R2 bucket CORS policy with the actual frontend origin. Use separate credentials for production and development.
+Point DNS to the VPS, allow inbound 80 and 443, and install Docker Engine with Compose. Copy `.env.example` to `.env`, set `DOMAIN` and `FRONTEND_URL` to the real HTTPS deployment origin, and fill the Atlas, R2, transcription provider and JWT values. For email signup, also set `SMTP_URL` and `MAIL_FROM`. Authorize the VPS address in Atlas. Apply the example R2 bucket CORS policy with the actual frontend origin. Use separate credentials for production and development.
 
 ```sh
 docker compose config --quiet
@@ -30,6 +48,14 @@ docker compose logs -f backend worker
 ```
 
 Caddy provisions HTTPS and sends `/api/*` directly to Express. Redis remains on the Docker network. Check `https://your-domain/api/health`, then complete a signup and export with an approved sample.
+
+### Limited beta
+
+Use a separate HTTPS subdomain, Atlas database and private R2 bucket for the beta. Restrict access to the invited testers at the hosting edge if signup must be private. Start with `MAX_VIDEO_DURATION_SECONDS=150`, `TRANSCRIPTION_CONCURRENCY=1` and `RENDER_CONCURRENCY=1`. These limits are a starting point for a short-clip smoke test.
+
+Production email signup requires both `SMTP_URL` and `MAIL_FROM`. Google sign-in is available when its client credentials and callback are configured. A new free account needs configured Live Razorpay checkout to complete a cloud MP4 export. Verify generation and caption editing independently if checkout is pending.
+
+The current **Fix sync** alignment calls the local preview service, which runs `worker/align-local.py` with WhisperX. Production Compose does not ship that service. Automated alignment in the hosted editor needs a production integration and a live Hindi/Hinglish smoke test.
 
 ### Optional Google sign-in
 

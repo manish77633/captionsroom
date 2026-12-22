@@ -51,11 +51,12 @@ import { VideoInspector, videoClipStyle } from './video-inspector';
 import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
 import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
 import {readVideoMetadata} from '../preview/video-metadata';
+import {BrowserCaptionExportError} from '../preview/browser-export/compatible-captions';
 
-type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
+type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;browserProject?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
-export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;purchaseId?:string};
+export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;purchaseId?:string;simpleCaptions?:boolean};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
@@ -238,11 +239,12 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,proxyVideo,rendererLink}:{
+export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
   browserOnly?:boolean;
+  browserBeta?:boolean;
   proxyVideo?:string;
   rendererLink?:{href:string;label:string};
   exportProjectId?:string;
@@ -266,13 +268,13 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
     preview={media ?? demoMedia} exportProjectId={exportProjectId} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
-    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} proxyVideo={proxyVideo} rendererLink={rendererLink}/>;
+    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink}/>;
 }
 
-function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,proxyVideo,rendererLink}:{
+function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink}:{
   exportProjectId?:string;
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
-  browserOnly?:boolean;proxyVideo?:string;
+  browserOnly?:boolean;browserBeta?:boolean;proxyVideo?:string;
   rendererLink?:{href:string;label:string};
   onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
@@ -301,6 +303,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const saved=useRef(project.editor), revision=useRef(project.revision), saving=useRef<Promise<void>|undefined>(undefined);
   const [saveStatus,setSaveStatus]=useState(readyLabel);
   const [problem,setProblem]=useState('');
+  const [offerSimpleExport,setOfferSimpleExport]=useState(false);
   const [busy,setBusy]=useState(false);
   const [timecode,setTime]=useState(0), [selected,setSelected]=useState('');
   const [showCaptions,setShowCaptions]=useState(true);
@@ -427,7 +430,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
   const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
-  const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber));
+  const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
   const currentJobs=jobs.data || [];
@@ -444,7 +447,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const exportProgress=localExportProgress ?? (cloudExporting ? {stage:exportJob?.status==='running'?'rendering' as const:'preparing' as const,percent:exportJob?.status==='running'?exportJob.progress:undefined} : undefined);
   const lastSuccess=currentJobs.find(j=>j.status==='completed' && (j.kind==='transcription' || j.kind==='metadata'));
   const seen=useRef<string|undefined>(undefined);
-  const account=useQuery({queryKey:['account'],queryFn:()=>api<StudioAccount & {templates:PersonalPreset[]}>('/account'),retry:false});
+  const account=useQuery({queryKey:['account'],queryFn:()=>api<StudioAccount & {templates:PersonalPreset[]}>('/account'),enabled:!browserBeta,retry:false});
   useEffect(()=>{if(preview && panel==='templates') setLocalPresets(readLocalPresets());},[preview,panel]);
   const duration=project.duration || 0;
   const clipError=project.mediaLimits?clipDurationError(duration,project.mediaLimits.clipSeconds):undefined;
@@ -485,7 +488,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const inspectorStyle=style.templateId?captionPresentation(editor.style,styleSample,videoWidth,videoHeight).style:style;
   const personalPresets=preview?localPresets:account.data?.templates ?? [];
   const templateOrder=useQuery({queryKey:templateOrderQueryKey,queryFn:()=>api<TemplateOrder>('/template-order'),
-    enabled:panel==='templates',retry:false});
+    enabled:!browserBeta && panel==='templates',retry:false});
   const galleryOrder=templateOrder.data??defaultTemplateOrder;
   const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.map(name=>({name,style:templates[name]})))
     .filter(t=>templateSource!=='built-in' || !advancedOnly || Object.hasOwn(advancedMotionTemplates,t.name))
@@ -1485,17 +1488,18 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current,purchaseId});
     setExportJobId(job.id);
   }
-  function renderPreview(purchaseId?:string){
+  function renderPreview(purchaseId?:string,simpleCaptions=false){
     if(!preview || !previewExporter || exportController.current) return;
     const controller=new AbortController();
     exportController.current=controller;
+    setOfferSimpleExport(false);
     setLocalExported(false);setLocalExportProgress({stage:'preparing'});
     video.current?.pause();
     return action(async()=>{
       try {
         await persist();
         const raw=store.getState().editor;
-        if(!maskState.blob && raw.captions.some(cue=>subjectAccentCue(raw.style,cue))){
+        if(!browserOnly && !maskState.blob && raw.captions.some(cue=>subjectAccentCue(raw.style,cue))){
           throw new Error('Generate the subject mask before exporting Head Accent.');
         }
         const fontsMeta=mergedCustomFonts(raw);
@@ -1516,10 +1520,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           ...(brollFiles.size?{brollFiles}:{}),
         };
         await previewExporter(exportEditor,preview,
-          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,purchaseId},
+          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,purchaseId,simpleCaptions},
           setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
         setLocalExported(true);
       } catch(error) {
+        if(error instanceof BrowserCaptionExportError) setOfferSimpleExport(true);
         if(!controller.signal.aborted) throw error;
       } finally {
         exportController.current=undefined;setLocalExportProgress(undefined);
@@ -1626,7 +1631,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             <option value="Devanagari">Hindi (देवनागरी)</option>
             <option value="Roman Hindi">Hindi (English letters)</option>
           </select></label>}
-          {previewTranscriber && <GenerationUsage usage={usage}/>}
+          {previewTranscriber && !browserBeta && <GenerationUsage usage={usage}/>}
           {clipError&&<p role="status">{clipError}</p>}
           {subtitleExample && <p className="caption-language-example" aria-live="polite"><span>Example</span> <strong>{subtitleExample}</strong></p>}
           <button disabled={busy || mediaProcessing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
@@ -2246,6 +2251,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               window.location.assign(rendererLink.href);
             },false)}>{rendererLink.label}</button>}
             {problem && <p className="error" role="alert">{problem}</p>}
+            {problem && offerSimpleExport && <div className="stack">
+              <p className="hint">Download this MP4 with basic caption styling. The export keeps your text and timing, and skips advanced caption effects, custom fonts, B-roll and subject masks.</p>
+              <button type="button" disabled={busy||mediaProcessing} onClick={()=>void renderPreview(undefined,true)}>Download MP4 with basic captions</button>
+            </div>}
             </>}
             {exportProgress && problem && <p className="error" role="alert">{problem}</p>}
           </div>

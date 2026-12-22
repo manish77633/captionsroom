@@ -1,16 +1,42 @@
 /// <reference lib="webworker" />
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, WAVE, WavOutputFormat } from 'mediabunny';
-import { captionFontWeight, fontFaces } from '../../../../shared/editor';
+import { ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, Conversion, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, VideoSampleSink, WAVE, WavOutputFormat } from 'mediabunny';
+import { captionFontFaces, captionFontWeight, estimateWordTimings, fontFaces, type BrollOverlay, type Caption } from '../../../../shared/editor';
+import { applyGain, cleanSpeechPcm, concatChannels, packPlanarF32, timeStretchPcm } from './audio-dsp';
+import { clipMask, hasVideoTransform, videoFilter } from '../../../../shared/video-clip';
+import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../../shared/caption-ink';
 import { exportPolicies, renderFrameRate } from '../../../../shared/export-policy';
-import { captionRenderBlocks, glassOpacity, glassWordPaint, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionShadow, emphasizedText, outputDimensions, templateDisplayCues, wordPose } from '../../../../shared/subtitles';
+import {
+  captionEffectLayers,
+  captionPlayback,
+  captionPlaybackWords,
+  captionPresentation,
+  captionRenderBlocks,
+  captionRunFont,
+  captionShadow,
+  captionWordRevealOpacity,
+  editorialWordMotion,
+  emphasizedText,
+  glassOpacity,
+  glassWordPaint,
+  outputDimensions,
+  positionedCaptionLayers,
+  resolveCaptionStyle,
+  risingGradientSlots,
+  subjectAccentCue,
+  templateDisplayCues,
+  templateWordEffect,
+  wordPose,
+  wordPresentation,
+  wordTypography,
+} from '../../../../shared/subtitles';
 import { speechSampleRate, speechWav, maxBrowserMediaSeconds } from '../../../../shared/browser-speech';
 import type { BrowserExportRequest, BrowserExportResult } from './client';
-
-import {videoFilter} from '../../../../shared/video-clip';
 
 const worker=self as DedicatedWorkerGlobalScope;
 const send=(result:BrowserExportResult)=>worker.postMessage(result);
 const exportQuality={standard:new Quality('medium'),high:new Quality('high'),maximum:new Quality('very-high')};
+const EMOJI_FALLBACK='"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+const NO_ITALIC_FAMILIES=new Set(['Noto Sans Devanagari','Anton','Archivo Black','Bangers','Bebas Neue']);
 
 async function extractSpeech(input:Input,duration:number){
   const pcm=new Int16Array(Math.ceil(duration*speechSampleRate));
@@ -34,6 +60,36 @@ async function extractSpeech(input:Input,duration:number){
   await conversion.execute();
   if(!copied) throw new Error('The selected file contains no readable audio.');
   return new Blob([speechWav(pcm)],{type:'audio/wav'});
+}
+
+function closestWeight(family:string,desired:number):keyof typeof fontFaces {
+  const available=captionFontFaces(family);
+  if(available.includes(desired as keyof typeof fontFaces)) return desired as keyof typeof fontFaces;
+  let best=available[0]??400;
+  for(const candidate of available){
+    if(Math.abs(candidate-desired)<Math.abs(best-desired)) best=candidate;
+  }
+  return best;
+}
+
+function drawCoverImage(ctx:OffscreenCanvasRenderingContext2D,image:CanvasImageSource & {width:number;height:number},dx:number,dy:number,dw:number,dh:number){
+  const srcRatio=image.width/Math.max(1,image.height);
+  const dstRatio=dw/Math.max(1,dh);
+  let sx=0,sy=0,sw=image.width,sh=image.height;
+  if(srcRatio>dstRatio){
+    sw=image.height*dstRatio;
+    sx=(image.width-sw)/2;
+  } else {
+    sh=image.width/dstRatio;
+    sy=(image.height-sh)/2;
+  }
+  ctx.drawImage(image,sx,sy,sw,sh,dx,dy,dw,dh);
+}
+
+function roundedPath(ctx:OffscreenCanvasRenderingContext2D,x:number,y:number,w:number,h:number,radius:number){
+  const r=Math.max(0,Math.min(radius,w/2,h/2));
+  ctx.beginPath();
+  ctx.roundRect(x,y,w,h,r);
 }
 
 async function render(request:BrowserExportRequest){
@@ -74,198 +130,646 @@ async function render(request:BrowserExportRequest){
     return new Blob([target.buffer!],{type:'video/mp4'});
   }
   if(request.kind!=='export') throw new Error('Unknown browser media operation.');
-  const {settings,editor,maxSeconds,tier,destination}=request;
+  const {settings,editor,maxSeconds,tier,destination,customFonts=[],subjectMask,brollAssets=[],replacementAudio}=request;
   if(duration>maxSeconds+.001) throw new Error('The source exceeds your plan’s clip length.');
+  const speed=Math.max(.5,Math.min(2,settings.speed??1));
+  const clip=editor.video;
+  const transformed=Boolean(clip && hasVideoTransform(clip));
   const policy=exportPolicies[tier];
   const [width,height]=outputDimensions(sourceWidth,sourceHeight,settings.resolution,policy.maxShortEdge);
   const sourceFps=settings.fps==='source'?(await picture.computePacketStats(180)).averagePacketRate:0;
-  const frameRate=renderFrameRate(settings.fps,sourceFps,policy.maxFps);
-  const filter=videoFilter(editor.video?.grade);
+  const frameRate=renderFrameRate(settings.fps,sourceFps,policy.maxFps,speed);
+  const filter=videoFilter(clip?.grade);
   const canvas=new OffscreenCanvas(width,height);
   const context=canvas.getContext('2d',{alpha:false});
   if(!context) throw new Error('The browser could not create the caption canvas.');
   if(filter!=='none' && !('filter' in context)) throw new Error('This browser cannot export video filters.');
-  const layouts=captionRenderBlocks(editor.style,editor.captions,duration).flatMap(cue=>templateDisplayCues(editor.style,cue).map(caption=>({caption,
-    layout:captionPresentation(editor.style,caption,width,height)})));
+
+  // Reusable canvases for clip crop/feather/transform matching videoClipStyle.
+  const clipCanvas=transformed?new OffscreenCanvas(width,height):undefined;
+  const clipCtx=clipCanvas?.getContext('2d')??undefined;
+  const clipMaskCanvas=transformed?new OffscreenCanvas(width,height):undefined;
+  const clipMaskCtx=clipMaskCanvas?.getContext('2d')??undefined;
+
+  // Load any uploaded custom fonts directly into the worker.
+  const customFontFamilies=new Set<string>();
+  for(const item of customFonts){
+    try {
+      const face=new FontFace(item.family,item.bytes.slice(0));
+      worker.fonts.add(await face.load());
+      customFontFamilies.add(item.family);
+    } catch {
+      // Fall back cleanly if a saved font record cannot be decoded.
+    }
+  }
+
+  // Preload image B-Roll bitmaps and open lazy decoders for video B-Roll clips.
+  const brollBitmaps=new Map<string,ImageBitmap>();
+  const brollVideos=new Map<string,{input:Input;sink:CanvasSink;lastTime:number;lastCanvas?:CanvasImageSource & {width:number;height:number}}>();
+  for(const asset of brollAssets){
+    if(asset.kind==='image'){
+      try {brollBitmaps.set(asset.id,await createImageBitmap(asset.blob));} catch {}
+    } else if(asset.kind==='video'){
+      try {
+        const brInput=new Input({source:new BlobSource(asset.blob),formats:ALL_FORMATS});
+        const brTrack=await brInput.getPrimaryVideoTrack();
+        if(brTrack && (await brTrack.canDecode())){
+          brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width,height}),lastTime:-1});
+        } else {
+          brInput[Symbol.dispose]?.();
+        }
+      } catch {}
+    }
+  }
+  const activeBrolls:BrollOverlay[]=editor.captions.flatMap(cue=>
+    cue.broll && (brollBitmaps.has(cue.broll.id) || brollVideos.has(cue.broll.id))?[cue.broll]:[]);
+
+  // Optional subject mask decoder when mask video is provided for behind-subject captions.
+  const useMask=Boolean(subjectMask) && editor.captions.some(cue=>{
+    const resolved=resolveCaptionStyle(editor.style,cue);
+    return cue.text.trim() && (resolved.layer==='behind' || Boolean(subjectAccentCue(editor.style,cue)));
+  });
+  const maskInput=useMask && subjectMask?new Input({source:new BlobSource(subjectMask),formats:ALL_FORMATS}):undefined;
+  const maskTrack=maskInput?await maskInput.getPrimaryVideoTrack():null;
+  const maskShort=Math.min(width,height);
+  const maskScale=Math.min(1,288/Math.max(1,maskShort));
+  const maskW=Math.max(2,Math.round(width*maskScale));
+  const maskH=Math.max(2,Math.round(height*maskScale));
+  const maskSink=maskTrack && (await maskTrack.canDecode())?new CanvasSink(maskTrack,{width:maskW,height:maskH}):undefined;
+  const fgCanvas=maskSink?new OffscreenCanvas(maskW,maskH):undefined;
+  const fgCtx=fgCanvas?.getContext('2d',{willReadFrequently:true})??undefined;
+  const alphaCanvas=maskSink?new OffscreenCanvas(maskW,maskH):undefined;
+  const alphaCtx=alphaCanvas?.getContext('2d',{willReadFrequently:true})??undefined;
+
+  const hasMask=Boolean(maskSink && fgCanvas && fgCtx && alphaCanvas && alphaCtx);
+
+  const buildLayer=(captions:Caption[])=>captionRenderBlocks(editor.style,captions,duration)
+    .flatMap(cue=>templateDisplayCues(editor.style,cue))
+    .flatMap(positionedCaptionLayers)
+    .filter(cue=>cue.text.trim().length>0)
+    .map(raw=>{
+      const caption=!raw.words && (raw.untimedWordStyles?.length || raw.untimedEmphasis?.length)
+        ? {...raw,words:estimateWordTimings(raw)}
+        : raw;
+      const layout=captionPresentation(editor.style,caption,width,height);
+      const words=captionPlaybackWords(caption,layout.style);
+      const gradient=risingGradientSlots(layout.style,layout.lines,layout.fontSize,layout.lineHeight);
+      return {
+        caption,
+        ...layout,
+        words,
+        gradient,
+        effects:captionEffectLayers(layout.style,height),
+        shadowStyle:captionShadow(layout.style,height),
+      };
+    });
+
+  const behindSource=hasMask?editor.captions.flatMap(cue=>{
+    const resolved=resolveCaptionStyle(editor.style,cue);
+    if(resolved.layer==='behind' && !cue.subjectAccent?.manual) return [cue];
+    const accent=subjectAccentCue(editor.style,cue);
+    return accent?[accent]:[];
+  }):[];
+  const frontSource=hasMask
+    ? editor.captions.filter(cue=>resolveCaptionStyle(editor.style,cue).layer!=='behind' || cue.subjectAccent?.manual)
+    : editor.captions;
+
+  const behindCues=buildLayer(behindSource);
+  const frontCues=buildLayer(frontSource);
+  const allCues=[...behindCues,...frontCues];
+
   const faces=new Map<string,FontFace>();
-  function font(style:typeof editor.style,size:number,active=false){
-    const family=(active && style.highlightColor && style.emphasisFont)||style.font;
-    const weight=captionFontWeight(style,family,active);
-    const italic=style.italic;
+  const registerFace=(family:string,weight:number,italic:boolean)=>{
+    if(customFontFamilies.has(family)) return `${italic?'italic ':''}${weight} `;
+    const actualWeight=closestWeight(family,weight);
+    const hasItalic=italic && !NO_ITALIC_FAMILIES.has(family);
     const stem=family.replaceAll(' ','');
-    const face=fontFaces[weight].replaceAll(' ','');
-    const suffix=family.startsWith('DejaVu')?(italic?(family==='DejaVu Serif'?'Italic':'Oblique'):''):'Italic';
-    const hasItalic=italic && !['Noto Sans Devanagari','Anton','Archivo Black','Bangers','Bebas Neue'].includes(family);
-    const name=family.startsWith('DejaVu')?(weight>=600?'Bold':'')+(hasItalic?suffix:'')
-      :hasItalic?(weight===400?'Italic':face+'Italic'):face;
+    const face=fontFaces[actualWeight].replaceAll(' ','');
+    const suffix=family.startsWith('DejaVu')?(hasItalic?(family==='DejaVu Serif'?'Italic':'Oblique'):''):'Italic';
+    const name=family.startsWith('DejaVu')?(actualWeight>=600?'Bold':'')+(hasItalic?suffix:'')
+      :hasItalic?(actualWeight===400?'Italic':face+'Italic'):face;
     const file=stem+(name?'-'+name:'')+'.ttf';
-    const key=`${family}/${weight}/${italic}`;
-    if(!faces.has(key)) faces.set(key,new FontFace(family,`url(/caption-fonts/${file})`,{weight:String(weight),style:italic?'italic':'normal'}));
-    return `${italic?'italic ':''}${weight} ${size}px "${family}", "Noto Sans Devanagari"`;
+    const key=`${family}/${actualWeight}/${hasItalic}`;
+    if(!faces.has(key)){
+      const ff=new FontFace(family,`url(/caption-fonts/${file})`,{weight:String(actualWeight),style:hasItalic?'italic':'normal'});
+      faces.set(key,ff);
+    }
+    return `${hasItalic?'italic ':''}${actualWeight} `;
+  };
+  const cssFont=(family:string,weight:number,italic:boolean,size:number)=>{
+    const prefix=registerFace(family,weight,italic);
+    return `${prefix}${size}px "${family}", "Noto Sans Devanagari", ${EMOJI_FALLBACK}`;
+  };
+
+  // Pre-register every font face used by project, per-line, and per-word overrides.
+  for(const item of allCues){
+    const s=item.style;
+    const rising=s.appearance==='editorialRise'?s.risingWords:undefined;
+    const baseWeight=rising&&s.bold&&!s.fontWeight?700:captionFontWeight(s);
+    registerFace(s.font,baseWeight,s.italic);
+    registerFace(s.emphasisFont??s.font,captionFontWeight(s,s.emphasisFont??s.font,true),s.italic);
+    for(const line of item.lines){
+      for(const run of line){
+        const typo=wordTypography(s,item.caption.words?.[run.index]);
+        const normalFam=captionRunFont(run.text,typo,false);
+        const activeFam=captionRunFont(run.text,typo,true);
+        const wNormal=rising&&s.bold&&!item.caption.words?.[run.index]?.style?.fontWeight?700:captionFontWeight(typo,normalFam,false);
+        const wActive=rising&&s.bold&&!item.caption.words?.[run.index]?.style?.fontWeight?700:captionFontWeight(typo,activeFam,true);
+        registerFace(normalFam,wNormal,typo.italic);
+        registerFace(activeFam,wActive,typo.italic);
+      }
+    }
   }
-  for(const {layout:{style,fontSize}} of layouts){font(style,fontSize);font(style,fontSize,true);}
-  await Promise.all([...faces.values()].map(async face=>worker.fonts.add(await face.load())));
+  await Promise.all([...faces.values()].map(async face=>{
+    try {worker.fonts.add(await face.load());} catch { /* fallback to system/Noto */ }
+  }));
   for(const weight of [400,700]){
-    const face=new FontFace('Noto Sans Devanagari',`url(/caption-fonts/NotoSansDevanagari-${weight===700?'Bold':'Regular'}.ttf)`,{weight:String(weight)});
-    worker.fonts.add(await face.load());
+    try {
+      const face=new FontFace('Noto Sans Devanagari',`url(/caption-fonts/NotoSansDevanagari-${weight===700?'Bold':'Regular'}.ttf)`,{weight:String(weight)});
+      worker.fonts.add(await face.load());
+    } catch {}
   }
-  const cues=layouts.map(({caption,layout})=>({...layout,caption,words:captionPlaybackWords(caption,layout.style),
-    effects:captionEffectLayers(layout.style,height),shadowStyle:captionShadow(layout.style,height),
-    normalFont:font(layout.style,layout.fontSize),activeFont:font(layout.style,layout.fontSize*(layout.style.emphasisScale??1),true)}));
-  const measureLines=(item:typeof cues[number],paint:ReturnType<typeof captionPlayback>)=>{
-    const {style,fontSize,lineHeight}=item;
+
+  type CueEntry=typeof allCues[number];
+  const drawCue=(item:CueEntry,time:number)=>{
+    const {caption,words,style,fontSize,lineHeight,letterSpacing,stroke,x,y,maxWidth,gradient}=item;
+    const rising=style.appearance==='editorialRise'?style.risingWords:undefined;
+    const glass=style.appearance==='liquidGlass'?style.glass:null;
+    const pillWord=style.appearance==='wordPill';
+    const lineBox=style.backgroundOpacity>0 && !pillWord && !glass;
+    const paint=captionPlayback(caption,style,item.lines,words,time,height);
+    if(!paint.lines.length) return;
+    const current=style.highlightColor || pillWord || words[paint.current]?.style?.highlightColor?paint.current:-1;
+    const spotlightWord=paint.current<0?paint.revealed:paint.current;
+    const visible=paint.revealed>=0 && paint.lines.length>0;
+    const opacity=style.opacity*(glass?glassOpacity(caption,glass,time):paint.opacity);
+    if(opacity<=0.002) return;
+
     const anchor=style.alignment==='center'?.5:style.alignment==='right'?1:0;
-    return paint.lines.map((line,index)=>{
-      context.font=item.normalFont;
+    const measuredLines=paint.lines.map((line,rowIndex)=>{
+      context.font=cssFont(style.font,rising&&style.bold&&!style.fontWeight?700:captionFontWeight(style),style.italic,fontSize);
       const gap=context.measureText(' ').width;
       let advance=0;
-      const runs=line.map((run,wordIndex)=>{
-        const active=run.index===paint.current && Boolean(style.highlightColor);
+      const runs=line.map((run,colIndex)=>{
+        const active=run.index===current;
+        const stored=caption.words?.[run.index];
+        const wordOverride=stored?.style;
+        const typo=wordTypography(style,stored);
+        const runFamily=captionRunFont(run.text,typo,active);
+        const effect=templateWordEffect(style,caption,run.index,active);
+        const wordScale=(wordOverride?.scale??1)*Math.max(active?style.emphasisScale??1:1,effect?.scale??1);
+        const weight=rising&&style.bold&&!wordOverride?.fontWeight?700:captionFontWeight(typo,runFamily,active);
+        const wordFontSize=fontSize*wordScale;
+        const runFont=cssFont(runFamily,weight,typo.italic,wordFontSize);
         const text=active?emphasizedText(run.text,style):run.text;
-        context.font=active?item.activeFont:item.normalFont;
-        const width=context.measureText(text).width;
-        const pose=wordPose(style.arc??0,0,wordIndex,line.length,fontSize);
-        const positioned={...run,text,active,width,offset:advance,pose};
-        advance+=width+gap;
+        context.font=runFont;
+        const w=context.measureText(text).width;
+        const pose=wordPose(style.arc??0,wordOverride?.tilt??0,colIndex,line.length,fontSize);
+        const entry=rising?editorialWordMotion(words[run.index],time,style.transitionDuration,rising):undefined;
+        const positioned={...run,text,active,width:w,offset:advance,pose,wordFontSize,runFont,effect,typo,wordOverride,entry};
+        advance+=w+gap;
         return positioned;
       });
-      return {runs,width:Math.max(0,advance-gap),left:-Math.max(0,advance-gap)*anchor,
-        center:(index-(paint.lines.length-1)/2)*lineHeight};
+      return {
+        runs,
+        width:Math.max(0,advance-gap),
+        left:-Math.max(0,advance-gap)*anchor,
+        center:(rowIndex-(paint.lines.length-1)/2)*lineHeight,
+        rowIndex,
+      };
     });
+
+    context.save();
+    context.translate(x+paint.offsetX,y+paint.offset);
+    context.scale(paint.scale,paint.scale);
+    context.textBaseline='middle';
+    context.letterSpacing=`${letterSpacing}px`;
+
+    // Liquid Glass frosted pill behind text.
+    if(glass && measuredLines.length){
+      const pad=fontSize*glass.paddingX;
+      const left=Math.min(...measuredLines.map(line=>line.left))-pad;
+      const w=Math.max(...measuredLines.map(line=>line.width))+2*pad;
+      const h=lineHeight*measuredLines.length+2*fontSize*glass.paddingY;
+      const top=-h/2;
+      const color=(strength:number)=>glass.color+Math.round(255*Math.min(1,glass.opacity*strength)).toString(16).padStart(2,'0');
+      context.save();
+      context.globalAlpha=opacity;
+      roundedPath(context,left,top,w,h,glass.radius*fontSize);
+      context.save();
+      context.clip();
+      const margin=glass.blur*3;
+      const dx=left-margin,dy=top-margin,dw=w+2*margin,dh=h+2*margin;
+      context.filter=`blur(${glass.blur}px) saturate(1.4)`;
+      context.drawImage(canvas,x+paint.offsetX+dx*paint.scale,y+paint.offset+dy*paint.scale,
+        dw*paint.scale,dh*paint.scale,dx,dy,dw,dh);
+      context.restore();
+      const sheen=context.createLinearGradient(0,top,0,top+h);
+      sheen.addColorStop(0,color(1.45));
+      sheen.addColorStop(1,color(.8));
+      context.fillStyle=glass.sheen?sheen:color(1);
+      if(glass.shadow){
+        context.shadowColor='rgba(0,0,0,.22)';
+        context.shadowOffsetY=8;
+        context.shadowBlur=28;
+      }
+      context.fill();
+      context.shadowColor='transparent';
+      context.strokeStyle=`rgba(255,255,255,${glass.edge})`;
+      context.stroke();
+      context.restore();
+    }
+
+    const shadow=item.shadowStyle;
+    const stacked=style.displayLayout?.startsWith('stack');
+    for(const {runs,width:rowW,left,center,rowIndex} of measuredLines){
+      if(!runs.some(run=>run.index<=paint.revealed)) continue;
+      if(lineBox){
+        context.globalAlpha=opacity*style.backgroundOpacity;
+        context.fillStyle=style.background;
+        context.fillRect(left-fontSize*.24,center-lineHeight/2,rowW+fontSize*.48,lineHeight);
+      }
+      const nextRow=stacked?words[paint.lines[rowIndex+1]?.[0]?.index]?.start:undefined;
+      for(const run of runs){
+        if(run.index>paint.revealed) continue;
+        const start=left+run.offset;
+        const light=glass?glassWordPaint(style,glass,words[run.index],time):undefined;
+        const motion=wordPresentation(words[run.index],time,nextRow);
+        const revealOp=captionWordRevealOpacity(style,words[run.index],time,run.active);
+        const spotOp=rising?.spotlight && run.index!==spotlightWord?.58:(run.active?1:style.inactiveWordOpacity??1);
+        const entry=run.entry;
+        const wordOpacity=opacity*(light?.opacity??(spotOp*(entry?.opacity??revealOp)))*motion.opacity;
+        if(wordOpacity<=0.002) continue;
+        const pose=run.pose;
+        const wordCenterX=start+run.width/2+motion.x*fontSize;
+        const wordCenterY=center+pose.offset+(entry?entry.offset*fontSize:0)+motion.y*fontSize;
+        const wordX=-run.width/2;
+
+        context.save();
+        context.translate(wordCenterX,wordCenterY);
+        if(pose.angle) context.rotate(pose.angle*Math.PI/180);
+        const sx=entry?entry.scale:1;
+        const sy=sx*motion.scale;
+        if(sx!==1 || sy!==1) context.scale(sx,sy);
+        context.font=run.runFont;
+
+        // Word pill or template chip fill/outline.
+        const pillAlpha=style.backgroundOpacity||.94;
+        if(run.active && pillWord){
+          context.save();
+          context.globalAlpha=opacity*pillAlpha;
+          context.fillStyle=style.background;
+          roundedPath(context,wordX-fontSize*.22,-run.wordFontSize*.56,run.width+fontSize*.44,run.wordFontSize*1.12,fontSize*.24);
+          context.fill();
+          context.restore();
+        } else if(run.effect?.chip==='fill' && run.effect.border){
+          context.save();
+          context.globalAlpha=wordOpacity;
+          context.fillStyle=run.effect.border;
+          roundedPath(context,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
+          context.fill();
+          context.restore();
+        } else if(run.effect?.chip==='outline' && run.effect.border){
+          context.save();
+          context.globalAlpha=wordOpacity;
+          context.strokeStyle=run.effect.border;
+          context.lineWidth=Math.max(1,fontSize*.04);
+          roundedPath(context,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
+          context.stroke();
+          context.restore();
+        }
+
+        const filters:string[]=[];
+        if(entry && entry.blur>.05) filters.push(`blur(${entry.blur.toFixed(2)}px)`);
+        if(rising?.shadow) filters.push('drop-shadow(0 1px 8px rgba(0,0,0,.55))');
+        if(filters.length && 'filter' in context) context.filter=filters.join(' ');
+
+        const wordColor=run.active
+          ?(run.wordOverride?.highlightColor??light?.color??run.effect?.color??(style.highlightColor??run.wordOverride?.color??style.color))
+          :(run.wordOverride?.color??light?.color??run.effect?.color??style.color);
+
+        for(const effect of item.effects){
+          context.globalAlpha=wordOpacity*effect.opacity;
+          context.fillStyle=effect.color;
+          if(effect.radius){
+            context.shadowColor=effect.color;
+            context.shadowBlur=effect.radius;
+          }
+          context.fillText(run.text,wordX+effect.x,effect.y);
+          context.shadowBlur=0;
+          context.shadowColor='transparent';
+        }
+        context.globalAlpha=wordOpacity;
+        const slot=rising?.fill==='gradient'?gradient.get(run.index):undefined;
+        if(slot && rising){
+          const rad=rising.angle*Math.PI/180;
+          const halfW=slot.width/2,halfH=slot.height/2;
+          const grad=context.createLinearGradient(
+            -Math.sin(rad)*halfW,Math.cos(rad)*halfH,
+            Math.sin(rad)*halfW,-Math.cos(rad)*halfH,
+          );
+          grad.addColorStop(0,style.color);
+          grad.addColorStop(1,rising.color2);
+          context.fillStyle=grad;
+        } else {
+          context.fillStyle=wordColor;
+        }
+        if(!lineBox && style.shadow){
+          context.shadowOffsetX=shadow.x;
+          context.shadowOffsetY=shadow.y;
+          context.shadowColor=shadow.color+Math.round(shadow.opacity*255).toString(16).padStart(2,'0');
+        }
+        if(!lineBox && stroke){
+          context.strokeStyle=style.outlineColor;
+          context.lineWidth=stroke*2;
+          context.lineJoin='round';
+          context.strokeText(run.text,wordX,0);
+        }
+        context.fillText(run.text,wordX,0);
+        if('filter' in context) context.filter='none';
+        context.shadowBlur=0;
+        context.shadowOffsetX=0;
+        context.shadowOffsetY=0;
+        context.shadowColor='transparent';
+        if(run.effect?.underline || (run.active?(style.emphasisUnderline??style.underline):style.underline)){
+          context.fillStyle=wordColor;
+          context.fillRect(wordX,run.wordFontSize*.37,run.width,Math.max(1,run.wordFontSize*.045));
+        }
+
+        // Animated emoji pop badge above the word.
+        const emoji=run.wordOverride?.emoji;
+        if(emoji){
+          const wStart=words[run.index]?.start??caption.start;
+          const popT=Math.max(0,Math.min(1,(time-wStart)/.22));
+          const popEase=1-(1-popT)**3;
+          const eScale=.5+.5*popEase;
+          const eLift=(1-popEase)*6;
+          const eSize=Math.max(16,fontSize*.95);
+          context.save();
+          context.translate(0,-run.wordFontSize*.65-eSize*.45+eLift);
+          context.scale(eScale,eScale);
+          context.globalAlpha=opacity*Math.min(1,popT*1.6);
+          context.font=`400 ${eSize}px ${EMOJI_FALLBACK}`;
+          context.textAlign='center';
+          context.shadowColor='rgba(0,0,0,.5)';
+          context.shadowBlur=6;
+          context.fillText(emoji,0,0);
+          context.restore();
+        }
+        context.restore();
+      }
+    }
+
+    // Ink loop ribbon trace decoration (Afterlight / Ribbon Trace).
+    if(style.decoration==='inkLoop' && visible){
+      const ink=inkSize(fontSize,maxWidth);
+      const pts=inkPolygon(inkProgress(caption.start,caption.end,time),ink.width,ink.height);
+      if(pts.length>2){
+        const totalH=lineHeight*measuredLines.length;
+        const inkLeft=style.alignment==='left'?0:style.alignment==='right'?-ink.width:-ink.width/2;
+        const inkTop=totalH/2+fontSize*.08;
+        context.save();
+        context.globalAlpha=opacity;
+        context.fillStyle=inkColor;
+        context.beginPath();
+        context.moveTo(inkLeft+pts[0][0],inkTop+pts[0][1]);
+        for(let i=1;i<pts.length;i++) context.lineTo(inkLeft+pts[i][0],inkTop+pts[i][1]);
+        context.closePath();
+        context.fill();
+        context.restore();
+      }
+    }
+    context.restore();
   };
-  let textLayout:{cue:number;word:number;lines:ReturnType<typeof measureLines>}|undefined;
-  let cursor=0;
+
+  // Pre-decode subject mask frames in timestamp order lazily as frames progress.
+  const maskCanvasCache={time:-1,ready:false};
+  const drawForegroundSubject=async(sample:import('mediabunny').VideoSample,time:number)=>{
+    if(!maskSink || !fgCanvas || !fgCtx || !alphaCanvas || !alphaCtx) return;
+    if(Math.abs(time-maskCanvasCache.time)>.04 || !maskCanvasCache.ready){
+      const wrapped=await maskSink.getCanvas(time);
+      if(wrapped){
+        alphaCtx.drawImage(wrapped.canvas,0,0,maskW,maskH);
+        maskCanvasCache.time=time;
+        maskCanvasCache.ready=true;
+      }
+    }
+    if(!maskCanvasCache.ready) return;
+    sample.draw(fgCtx,0,0,maskW,maskH);
+    const frame=fgCtx.getImageData(0,0,maskW,maskH);
+    const alpha=alphaCtx.getImageData(0,0,maskW,maskH);
+    const dst=frame.data,src=alpha.data;
+    for(let i=0;i<dst.length;i+=4) dst[i+3]=src[i];
+    fgCtx.putImageData(frame,0,0);
+    context.drawImage(fgCanvas,0,0,width,height);
+  };
+
+  const renderFrame=async(sample:import('mediabunny').VideoSample)=>{
+    if(transformed && clip && clipCanvas && clipCtx && clipMaskCanvas && clipMaskCtx){
+      context.fillStyle='#000';
+      context.fillRect(0,0,width,height);
+      clipCtx.clearRect(0,0,width,height);
+      sample.draw(clipCtx,0,0,width,height);
+      const {x:mx,y:my,w:mw,h:mh,radius,feather}=clipMask(clip,width,height);
+      if(clip.left || clip.right || clip.top || clip.bottom || feather || radius){
+        clipMaskCtx.clearRect(0,0,width,height);
+        clipMaskCtx.save();
+        roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
+        clipMaskCtx.clip();
+        if(feather>0){
+          const inset=Math.min(feather/2,mw/4,mh/4);
+          clipMaskCtx.filter=`blur(${(feather/2).toFixed(2)}px)`;
+          clipMaskCtx.fillStyle='#fff';
+          roundedPath(clipMaskCtx,mx+inset,my+inset,Math.max(1,mw-2*inset),Math.max(1,mh-2*inset),Math.max(0,radius-inset));
+          clipMaskCtx.fill();
+          clipMaskCtx.filter='none';
+        } else {
+          clipMaskCtx.fillStyle='#fff';
+          roundedPath(clipMaskCtx,mx,my,mw,mh,radius);
+          clipMaskCtx.fill();
+        }
+        clipMaskCtx.restore();
+        clipCtx.save();
+        clipCtx.globalCompositeOperation='destination-in';
+        clipCtx.drawImage(clipMaskCanvas,0,0,width,height);
+        clipCtx.restore();
+      }
+      context.save();
+      context.globalAlpha=Math.max(0,Math.min(1,clip.opacity/100));
+      if(filter!=='none') context.filter=filter;
+      context.translate(width/2+clip.x*width/100,height/2+clip.y*height/100);
+      context.rotate(clip.rotation*Math.PI/180);
+      context.scale(clip.zoomX*(clip.flipX?-1:1)/100,clip.zoomY*(clip.flipY?-1:1)/100);
+      context.drawImage(clipCanvas,-width/2,-height/2,width,height);
+      context.restore();
+    } else {
+      if(filter!=='none') context.filter=filter;
+      sample.draw(context,0,0,width,height);
+      if(filter!=='none') context.filter='none';
+    }
+    const time=sample.timestamp;
+
+    // Draw active image or video B-Roll overlays underneath captions so text stays crisp.
+    for(const broll of activeBrolls){
+      if(time<broll.start || time>=broll.end) continue;
+      let visual:(CanvasImageSource & {width:number;height:number})|undefined=brollBitmaps.get(broll.id);
+      if(!visual){
+        const entry=brollVideos.get(broll.id);
+        if(entry){
+          const offset=Math.max(0,time-broll.start);
+          if(Math.abs(offset-entry.lastTime)>.035 || !entry.lastCanvas){
+            const wrapped=await entry.sink.getCanvas(offset);
+            if(wrapped){
+              entry.lastCanvas=wrapped.canvas as CanvasImageSource & {width:number;height:number};
+              entry.lastTime=offset;
+            }
+          }
+          visual=entry.lastCanvas;
+        }
+      }
+      if(!visual) continue;
+      if(broll.mode==='cutaway'){
+        drawCoverImage(context,visual,0,0,width,height);
+      } else {
+        const s=Math.max(.1,Math.min(1,broll.scale??.38));
+        const w=width*s,h=height*s;
+        const cx=width*(broll.x??.76),cy=height*(broll.y??.24);
+        const left=Math.max(0,Math.min(width-w,cx-w/2));
+        const top=Math.max(0,Math.min(height-h,cy-h/2));
+        context.save();
+        roundedPath(context,left,top,w,h,Math.min(16,w*.06));
+        context.clip();
+        drawCoverImage(context,visual,left,top,w,h);
+        context.restore();
+      }
+    }
+
+    if(hasMask){
+      let drewBehind=false;
+      for(const item of behindCues){
+        if(time>=item.caption.start && time<item.caption.end){
+          drawCue(item,time);
+          drewBehind=true;
+        }
+      }
+      if(drewBehind) await drawForegroundSubject(sample,time);
+    }
+
+    for(const item of frontCues){
+      if(time>=item.caption.start && time<item.caption.end) drawCue(item,time);
+    }
+    return canvas;
+  };
+
   const target=new StreamTarget(await destination.createWritable(),{chunked:true,chunkSize:1024*1024});
   const output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
+  const mute=settings.omitAudio || clip?.muted;
+  const volume=(clip?.volume??100)/100;
+  const needsCustomAudio=Boolean(!mute && (replacementAudio || settings.cleanAudio || Math.abs(volume-1)>.005 || Math.abs(speed-1)>.005));
+  const needsManualPipeline=needsCustomAudio || Math.abs(speed-1)>.005;
   try {
-    const mute=settings.omitAudio || editor.video?.muted;
-    const conversion=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
-      video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,allowTransformationMetadata:false,
-        process(sample){
-          if(filter!=='none') context.filter=filter;
-          sample.draw(context,0,0,width,height);
-          if(filter!=='none') context.filter='none';
-          const time=sample.timestamp;
-          while(cursor<cues.length && time>=cues[cursor].caption.end) cursor++;
-          const item=cues[cursor];
-          if(!item || time<item.caption.start) return canvas;
-          const {caption,words,style,fontSize,lineHeight,letterSpacing,stroke,x,y}=item;
-          const paint=captionPlayback(caption,style,item.lines,words,time,height);
-          context.save();
-          context.translate(x+paint.offsetX,y+paint.offset);
-          context.scale(paint.scale,paint.scale);
-          context.textBaseline='middle';
-          context.letterSpacing=`${letterSpacing}px`;
-          const shadow=item.shadowStyle;
-          if(!textLayout || textLayout.cue!==cursor || textLayout.word!==paint.current){
-            textLayout={cue:cursor,word:paint.current,lines:measureLines(item,paint)};
-          }
-          const glass=style.appearance==='liquidGlass'?style.glass:null;
-          const opacity=style.opacity*(glass?glassOpacity(caption,glass,time):paint.opacity);
-          if(glass && textLayout.lines.length){
-            const pad=fontSize*glass.paddingX;
-            const left=Math.min(...textLayout.lines.map(line=>line.left))-pad;
-            const w=Math.max(...textLayout.lines.map(line=>line.width))+2*pad;
-            const h=lineHeight*textLayout.lines.length+2*fontSize*glass.paddingY;
-            const top=-h/2;
-            const color=(strength:number)=>glass.color+Math.round(255*Math.min(1,glass.opacity*strength)).toString(16).padStart(2,'0');
-            context.save();
-            context.globalAlpha=opacity;
-            context.beginPath();
-            context.roundRect(left,top,w,h,glass.radius*fontSize);
-            context.save();
-            context.clip();
-            // Sample only the padded area behind the caption, before drawing any text.
-            const margin=glass.blur*3;
-            const dx=left-margin,dy=top-margin,dw=w+2*margin,dh=h+2*margin;
-            context.filter=`blur(${glass.blur}px) saturate(1.4)`;
-            context.drawImage(canvas,x+paint.offsetX+dx*paint.scale,y+paint.offset+dy*paint.scale,
-              dw*paint.scale,dh*paint.scale,dx,dy,dw,dh);
-            context.restore();
-            const sheen=context.createLinearGradient(0,top,0,top+h);
-            sheen.addColorStop(0,color(1.45));
-            sheen.addColorStop(1,color(.8));
-            context.fillStyle=glass.sheen?sheen:color(1);
-            if(glass.shadow){
-              context.shadowColor='rgba(0,0,0,.22)';
-              context.shadowOffsetY=8;
-              context.shadowBlur=28;
+    if(needsManualPipeline){
+      const videoSource=new CanvasSource(canvas,{codec:'avc',quality:exportQuality[settings.quality]});
+      output.addVideoTrack(videoSource,{frameRate});
+      const audioSource=mute?undefined:new AudioSampleSource({codec:'aac',quality:new Quality('high')});
+      if(audioSource) output.addAudioTrack(audioSource);
+      await output.start();
+      send({progress:{stage:'rendering',percent:0}});
+
+      const sampleSink=new VideoSampleSink(picture);
+      let lastPercent=-1;
+      const safeFps=Math.max(1,frameRate??(sourceFps||30));
+      for await (const sample of sampleSink.samples(0,duration)){
+        await renderFrame(sample);
+        const outTime=sample.timestamp/speed;
+        const outDur=Math.max(1/safeFps,(sample.duration??1/safeFps)/speed);
+        sample.close();
+        await videoSource.add(outTime,outDur);
+        const pct=Math.min(88,Math.floor((outTime/(duration/speed))*88));
+        if(pct>lastPercent){lastPercent=pct;send({progress:{stage:'rendering',percent:pct}});}
+      }
+
+      if(audioSource){
+        let repInput:Input|undefined;
+        try {
+          const activeInput=replacementAudio?(repInput=new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS})):input;
+          const activeTrack=await activeInput.getPrimaryAudioTrack();
+          if(activeTrack && (await activeTrack.canDecode())){
+            const sr=activeTrack.sampleRate || 48000;
+            const numCh=Math.max(1,Math.min(2,activeTrack.numberOfChannels || 1));
+            const aSink=new AudioSampleSink(activeTrack);
+            const chunks:Float32Array[][]=[];
+            for await (const aSample of aSink.samples(0,duration)){
+              const frames=aSample.numberOfFrames;
+              const chCount=Math.min(numCh,aSample.numberOfChannels);
+              const chBufs=Array.from({length:numCh},()=>new Float32Array(frames));
+              for(let c=0;c<chCount;c++) aSample.copyTo(chBufs[c],{planeIndex:c,format:'f32-planar'});
+              if(chCount===1 && numCh===2) chBufs[1].set(chBufs[0]);
+              chunks.push(chBufs);
+              aSample.close();
             }
-            context.fill();
-            context.shadowColor='transparent';
-            context.strokeStyle=`rgba(255,255,255,${glass.edge})`;
-            context.stroke();
-            context.restore();
-          }
-          for(const {runs,width,left,center} of textLayout.lines){
-            if(!runs.some(run=>run.index<=paint.revealed)) continue;
-            if(!glass && style.backgroundOpacity){
-              context.globalAlpha=opacity*style.backgroundOpacity;
-              context.fillStyle=style.background;
-              context.fillRect(left-fontSize*.24,center-lineHeight/2,width+fontSize*.48,lineHeight);
+            let pcm=concatChannels(chunks,numCh);
+            if(replacementAudio){
+              const targetLen=Math.max(1,Math.round(duration*sr));
+              pcm=pcm.map(buf=>{
+                const fitted=new Float32Array(targetLen);
+                fitted.set(buf.subarray(0,targetLen));
+                return fitted;
+              });
             }
-            for(const run of runs){
-              if(run.index>paint.revealed) continue;
-              const start=left+run.offset;
-              const light=glass?glassWordPaint(style,glass,words[run.index],time):undefined;
-              const wordOpacity=opacity*(light?.opacity??(run.active?1:style.inactiveWordOpacity??1));
-              const pose=run.pose;
-              context.save();
-              context.translate(start+run.width/2,center+pose.offset);
-              context.rotate(pose.angle*Math.PI/180);
-              const wordX=-run.width/2;
-              context.globalAlpha=wordOpacity;
-              context.font=run.active?item.activeFont:item.normalFont;
-              for(const effect of item.effects){
-                context.globalAlpha=wordOpacity*effect.opacity;
-                context.fillStyle=effect.color;
-                if(effect.radius){
-                  context.shadowColor=effect.color;
-                  context.shadowBlur=effect.radius;
-                }
-                context.fillText(run.text,wordX+effect.x,effect.y);
-                context.shadowBlur=0;
-                context.shadowColor='transparent';
-              }
-              context.globalAlpha=wordOpacity;
-              context.fillStyle=light?.color??(run.active?style.highlightColor!:style.color);
-              if(!style.backgroundOpacity && style.shadow){
-                context.shadowOffsetX=shadow.x;context.shadowOffsetY=shadow.y;
-                context.shadowColor=shadow.color+Math.round(shadow.opacity*255).toString(16).padStart(2,'0');
-              }
-              if(!style.backgroundOpacity && stroke){
-                context.strokeStyle=style.outlineColor;context.lineWidth=stroke*2;context.lineJoin='round';
-                context.strokeText(run.text,wordX,0);
-              }
-              context.fillText(run.text,wordX,0);
-              if(run.active?(style.emphasisUnderline??style.underline):style.underline){
-                context.fillRect(wordX,fontSize*.37,run.width,Math.max(1,fontSize*.04));
-              }
-              context.restore();
+            if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
+            applyGain(pcm,volume);
+            if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
+            const total=pcm[0]?.length??0;
+            const block=1024;
+            for(let offset=0;offset<total;offset+=block){
+              const count=Math.min(block,total-offset);
+              const aOut=new AudioSample({
+                data:packPlanarF32(pcm,offset,count),
+                format:'f32-planar',
+                numberOfChannels:numCh,
+                numberOfFrames:count,
+                sampleRate:sr,
+                timestamp:offset/sr,
+              });
+              await audioSource.add(aOut);
+              aOut.close();
             }
           }
-          context.restore();
-          return canvas;
-        },
-      },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
-    if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
-      throw new Error('This browser cannot encode the requested MP4 resolution, frame rate or audio.');
+        } finally {
+          repInput?.[Symbol.dispose]?.();
+        }
+      }
+      send({progress:{stage:'finalizing',percent:99}});
+      await output.finalize();
+    } else {
+      const conversion=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
+        video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,allowTransformationMetadata:false,
+          process:renderFrame,
+        },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
+      if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
+        throw new Error('This browser cannot encode the requested MP4 resolution, frame rate or audio.');
+      }
+      let previous=-1;
+      conversion.onProgress=progress=>{
+        const percent=Math.floor(progress*100);
+        if(percent===previous) return;
+        previous=percent;
+        send({progress:{stage:percent>=100?'finalizing':'rendering',percent:Math.min(99,percent)}});
+      };
+      send({progress:{stage:'rendering',percent:0}});
+      await conversion.execute();
     }
-    let previous=-1;
-    conversion.onProgress=progress=>{
-      const percent=Math.floor(progress*100);
-      if(percent===previous) return;
-      previous=percent;
-      send({progress:{stage:percent>=100?'finalizing':'rendering',percent:Math.min(99,percent)}});
-    };
-    send({progress:{stage:'rendering',percent:0}});
-    await conversion.execute();
     const file=await destination.getFile();
     if(!file.size) throw new Error('The browser produced no MP4 data.');
     return file;
   } catch(error){
     await output.cancel().catch(()=>{});
     throw error;
+  } finally {
+    for(const bmp of brollBitmaps.values()) bmp.close();
+    for(const entry of brollVideos.values()) entry.input[Symbol.dispose]?.();
+    maskInput?.[Symbol.dispose]?.();
   }
 }
 

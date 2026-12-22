@@ -235,11 +235,91 @@ test('Liquid Glass and video filters survive browser export',async({page},testIn
   expect(lower.filter(value=>value>frame[0]+15).length).toBeGreaterThan(2400);
 });
 
+test('advanced templates, ink loop, word pill, per-word styles and emojis export directly in browser',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  const captions=editorSchema.parse({style:templates.Afterlight,captions:demoCaptions.slice(0,1)}).captions.map((cue,idx)=>idx===0?{
+    ...cue,
+    words:cue.words?.map((word,wi)=>wi===0?{...word,style:{color:'#ff4466',emoji:'🔥',scale:1.15}}:word),
+  }:cue);
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const file=testInfo.outputPath('advanced-captions.mp4');
+  await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
+  for(const preset of ['Afterlight','Emerald bubbles','Editorial Word Rise'] as const){
+    await openAccountPreview(page,captions,{style:templates[preset],builtInTemplate:preset,captions});
+    await page.getByLabel('Choose local video').setInputFiles(file);
+    await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+    const exportBtn=await exportControls(page);
+    const pending=page.waitForEvent('download',{timeout:45_000});
+    await exportBtn.click();
+    const result=await pending;
+    expect(result.suggestedFilename(),preset).toMatch(/\.mp4$/);
+    expect(await result.failure(),preset).toBeNull();
+    await expect(page.getByRole('button',{name:'Download MP4 with basic captions'})).toHaveCount(0);
+    const outPath=testInfo.outputPath(`${preset.replaceAll(' ','-').toLowerCase()}.mp4`);
+    await result.saveAs(outPath);
+    const info=JSON.parse((await media(ffprobe!,['-v','error','-show_entries','stream=codec_name','-of','json',outPath])).toString());
+    expect(info.streams.map((s:{codec_name:string})=>s.codec_name),preset).toEqual(['h264','aac']);
+  }
+});
+
+test('clip transforms, audio volume, cleanup, and pitch-safe speed export directly in browser',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  const captions=demoCaptions.slice(0,1);
+  const video={zoomX:115,zoomY:115,x:2,y:-2,rotation:0,flipX:true,flipY:false,left:2,right:2,top:0,bottom:0,softness:1,rounded:4,opacity:95,volume:65,muted:false};
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await openAccountPreview(page,captions,{style:templates['Shadow plate'],builtInTemplate:'Shadow plate',video,captions});
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const file=testInfo.outputPath('transform-source.mp4');
+  await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
+  await page.getByLabel('Choose local video').setInputFiles(file);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  await page.getByLabel('Playback speed').selectOption('1.5');
+  const exportBtn=await exportControls(page);
+  await page.getByLabel(/Export MP4 at 1.5× playback speed/).check();
+  const pending=page.waitForEvent('download',{timeout:60_000});
+  await exportBtn.click();
+  const result=await pending;
+  expect(result.suggestedFilename()).toMatch(/\.mp4$/);
+  expect(await result.failure()).toBeNull();
+  const outPath=testInfo.outputPath('transformed-15x.mp4');
+  await result.saveAs(outPath);
+  const info=JSON.parse((await media(ffprobe!,['-v','error','-show_entries','format=duration:stream=codec_name','-of','json',outPath])).toString());
+  expect(info.streams.map((s:{codec_name:string})=>s.codec_name)).toEqual(['h264','aac']);
+  expect(Number(info.format.duration)).toBeGreaterThan(1.5);
+  expect(Number(info.format.duration)).toBeLessThan(2.5);
+});
+
+test('basic browser export keeps the original advanced caption draft',async({page},testInfo)=>{
+  const captions=demoCaptions.slice(0,1).map(cue=>({...cue,broll:{id:'vid-1',name:'clip.mp4',kind:'video' as const,mode:'cutaway' as const,start:cue.start,end:cue.end}}));
+  const saved=await openAccountPreview(page,captions,{style:templates.Afterlight,builtInTemplate:'Afterlight',captions});
+  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const file=testInfo.outputPath('basic-captions.mp4');
+  await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
+  await page.getByLabel('Choose local video').setInputFiles(file);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  const normal=await exportControls(page);
+  await normal.click();
+  const basic=page.getByRole('button',{name:'Download MP4 with basic captions'});
+  await expect(basic).toBeVisible();
+  const pending=page.waitForEvent('download');
+  await basic.click();
+  const result=await pending;
+  expect(result.suggestedFilename()).toMatch(/\.mp4$/);
+  expect(await result.failure()).toBeNull();
+  expect(saved().builtInTemplate).toBe('Afterlight');
+  expect(saved().captions.map(({text,start,end})=>({text,start,end})))
+    .toEqual(captions.map(({text,start,end})=>({text,start,end})));
+});
+
 test('unsupported caption effects fail without an FFmpeg request',async({page},testInfo)=>{
   test.setTimeout(60_000);
-  const captions=editorSchema.parse({style:templates['Shadow plate'],captions:demoCaptions.slice(0,1)}).captions;
+  const captions=editorSchema.parse({style:templates['Shadow plate'],captions:demoCaptions.slice(0,1)}).captions.map(cue=>({
+    ...cue,broll:{id:'vid-2',name:'clip.mp4',kind:'video' as const,mode:'cutaway' as const,start:cue.start,end:cue.end},
+  }));
   await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
-  await openAccountPreview(page,captions,{style:templates['Afterlight'],builtInTemplate:'Afterlight',captions});
+  await openAccountPreview(page,captions,{style:templates['Shadow plate'],builtInTemplate:'Shadow plate',captions});
   const path=testInfo.outputPath('local.mp4');
   await mkdir(testInfo.outputDir,{recursive:true});
   await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',path]);
@@ -249,7 +329,7 @@ test('unsupported caption effects fail without an FFmpeg request',async({page},t
   page.on('request',request=>{if(request.method()==='POST' && /local-exports|local-preview\/render/.test(request.url())) ffmpegRequests.push(request.url());});
   const button=await exportControls(page);
   await button.click();
-  await expect(page.getByRole('alert').filter({hasText:'a template or effect that browser export does not yet support'})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:/Re-attach/i})).toBeVisible();
   expect(ffmpegRequests).toEqual([]);
   await page.getByRole('button',{name:'Open separate FFmpeg editor'}).click();
   await expect(page).toHaveURL(/renderer=ffmpeg#export$/);

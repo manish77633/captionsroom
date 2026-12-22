@@ -62,6 +62,13 @@ export class DeepgramProvider implements TranscriptionProvider {
 
   async transcribe(audio:string,duration:number,preferences:z.infer<typeof language>,signal:AbortSignal,
     inspectWords?:(words:ProviderWord[],raw:unknown)=>void){
+    return this.transcribeAudio(await readFile(audio,{signal}),
+      extname(audio)==='.ogg'?'audio/ogg':extname(audio)==='.wav'?'audio/wav':'audio/mpeg',
+      duration,preferences,signal,inspectWords);
+  }
+
+  async transcribeAudio(audio:Buffer,contentType:string,duration:number,preferences:z.infer<typeof language>,signal:AbortSignal,
+    inspectWords?:(words:ProviderWord[],raw:unknown)=>void){
     const {spoken,script}=preferences;
     const bilingual=spoken==='mixed Hindi-English';
     // These two choices are listed for multilingual mode only.
@@ -78,8 +85,8 @@ export class DeepgramProvider implements TranscriptionProvider {
     }
     for(const term of this.keyterms) if(!query.getAll('keyterm').includes(term)) query.append('keyterm',term);
     const response=await fetch('https://api.deepgram.com/v1/listen?'+query,{
-      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':extname(audio)==='.ogg'?'audio/ogg':extname(audio)==='.wav'?'audio/wav':'audio/mpeg'},
-      body:await readFile(audio,{signal}),signal,
+      method:'POST',headers:{Authorization:'Token '+this.key,'Content-Type':contentType},
+      body:new Uint8Array(audio),signal,
     });
     if(!response.ok) throw Object.assign(new Error('Deepgram transcription request failed'),{status:response.status});
     const payload:unknown=await response.json();

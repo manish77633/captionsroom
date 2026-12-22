@@ -10,6 +10,7 @@ export default {
     ]}];
   },
   devIndicators: false,
+  typescript: { tsconfigPath: 'tsconfig.build.json' },
   ...(process.env.NODE_ENV === 'development' ? { experimental: { proxyClientMaxBodySize: 502*1024**2, proxyTimeout: 750_000 } } : {}),
   distDir: process.env.CAPTIONROOM_NEXT_DIST || '.next',
   async rewrites() {
