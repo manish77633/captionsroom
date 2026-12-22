@@ -240,7 +240,8 @@ app.use((error:unknown,_req:Request,res:Response,_next:express.NextFunction)=>{
   res.status(503).json({error:'Account service temporarily unavailable'});
 });
 
-await syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
+void syncEnvAdmin(pool,env.ADMIN_EMAIL,env.ADMIN_PASSWORD).catch(error=>{
   console.error('Captionroom MySQL API: failed to sync admin account:',(error as {code?:string}).code??'error');
+}).finally(()=>{
+  app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));
 });
-app.listen(env.PORT,'0.0.0.0',()=>console.info('Captionroom MySQL API listening on '+env.PORT));
