@@ -7,13 +7,14 @@ import { readClipperFilmstrip } from './clipper-frames';
 type Range = { start: number; end: number };
 type Edge = keyof Range;
 
-export function ClipperTrimTimeline({ file, range, duration, time, minimum, disabled, onTrim, onSeek }: {
+export function ClipperTrimTimeline({ file, range, duration, time, minimum, disabled, faceFollow, onTrim, onSeek }: {
   file?: File;
   range: Range;
   duration: number;
   time: number;
   minimum: number;
   disabled: boolean;
+  faceFollow?: { active: boolean; tracking: boolean; onToggle: () => void };
   onTrim: (range: Partial<Range>) => void;
   onSeek: (time: number) => void;
 }) {
@@ -74,15 +75,26 @@ export function ClipperTrimTimeline({ file, range, duration, time, minimum, disa
   const currentStrip = filmstrip?.file === file && filmstrip?.start === start && filmstrip?.end === end ? filmstrip : undefined;
   const frames = currentStrip?.frames ?? [];
   return <>
+    <div className="clipper-timeline-head">
+      <h3>Trim timeline</h3>
+      <div className="clipper-trim-tools">
+        {faceFollow && <button className="clipper-btn clipper-btn-sm" type="button"
+          aria-pressed={faceFollow.active} disabled={disabled || faceFollow.tracking}
+          onClick={faceFollow.onToggle}>
+          {faceFollow.tracking ? 'Finding faces…' : 'Face follow'}
+        </button>}
+        <button type="button" className="clipper-btn clipper-btn-sm" disabled={disabled || Boolean(dragView)}
+          onClick={() => setContext(context ? undefined : {
+            start: Math.max(0, range.start - Math.max(4, span / 3)),
+            end: Math.min(duration, range.end + Math.max(4, span / 3)),
+          })}>
+          {context ? 'Fit selected clip' : 'Show surrounding frames'}
+        </button>
+      </div>
+      <span className="clipper-timecode">Source: {formatPreciseClock(duration)}</span>
+    </div>
     <div className="clipper-trim-scale">
       <span>{context ? formatPreciseClock(start) : '00:00.0'}</span>
-      <button type="button" className="clipper-btn clipper-btn-sm" disabled={disabled || Boolean(dragView)}
-        onClick={() => setContext(context ? undefined : {
-          start: Math.max(0, range.start - Math.max(4, span / 3)),
-          end: Math.min(duration, range.end + Math.max(4, span / 3)),
-        })}>
-        {context ? 'Fit selected clip' : 'Show surrounding frames'}
-      </button>
       <span>{formatPreciseClock(context ? end : span)}</span>
     </div>
     <div className="clipper-timeline-track" onPointerDown={event => {

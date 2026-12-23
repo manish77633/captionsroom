@@ -1595,7 +1595,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
 
   const StudioRoot=embedded ? 'div' : 'main';
   return <StudioRoot className="studio">
-    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" onClick={()=>void onReturnToClipper()}>← Back to Clipper</button>}{!embedded && !onReturnToClipper && <nav className="editor-mode-switch" aria-label="Workspace mode"><span className="active">Captioner</span><Link href={exportProjectId?`/clipper?scope=${encodeURIComponent(exportProjectId)}`:'/clipper'}><Scissors size={13}/>Clipper</Link></nav>}<span className="project-name">{project.name}</span></div>
+    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" onClick={()=>void onReturnToClipper()}>← Back to Clipper</button>}<span className="project-name">{project.name}</span></div>
       <div className="row editor-nav-actions"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}
           title={preview?'Save draft':'Save'} disabled={busy || mediaBusy || !duration}

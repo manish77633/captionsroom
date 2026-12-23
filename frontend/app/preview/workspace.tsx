@@ -349,7 +349,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
   };
 
   const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
-    if(!scope) throw new Error('Sign in to generate subtitles.');
+    if(!scope && !clipperClipId) throw new Error('Sign in to generate subtitles.');
     setTranscribing(true);
     const timeout=AbortSignal.timeout(150_000);
     signal=AbortSignal.any([signal,timeout]);
@@ -359,8 +359,10 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
       if(target) query.set('target',target);
       const body=browserOnly?await (await import('./browser-export/client')).browserMedia('transcription',video,signal):video;
       const options={method:'POST',headers:{'Content-Type':browserOnly?'audio/ogg':'application/octet-stream'},body,signal};
-      const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>('/projects/'+scope+'/local-transcribe?'+query,options);
-      notifyGenerationUsage(client);
+      const endpoint=clipperClipId?'/clipper/transcribe?'+query:'/projects/'+scope+'/local-transcribe?'+query;
+      const result=await accountRequest<{captions:Awaited<ReturnType<PreviewTranscriber>>}>(endpoint,options);
+      if(clipperClipId) void client.invalidateQueries({queryKey:['clipper','usage']});
+      else notifyGenerationUsage(client);
       return result.captions;
     } catch(error){
       if(timeout.aborted) throw new Error('Subtitle generation timed out. Try again when the connection is stable.');
@@ -495,7 +497,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
         browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={!pendingPreview && browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
         rendererLink={browserModeEnabled && scope?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
           label:browserOnly?'Open separate FFmpeg editor':'Open browser editor'}:undefined}
-        onTranscribe={!pendingPreview && scope && (localPreview || browserBeta)?transcribeVideo:undefined} onRequestGeneration={storageScope?undefined:openStudio}
+        onTranscribe={!pendingPreview && (scope || clipperClipId) && (localPreview || browserBeta)?transcribeVideo:undefined} onRequestGeneration={storageScope?undefined:openStudio}
         onAlign={!pendingPreview && localPreview && !browserBeta?alignVideo:undefined}
         onGenerateMask={browserOnly || localPreview?generateSubjectMask:undefined}
         onCleanAudio={browserOnly || localPreview?enhanceAudio:undefined}

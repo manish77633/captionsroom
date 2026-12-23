@@ -8,6 +8,7 @@ import {positionedCaptionLayers,wordPose,wordPresentation,wordTypography} from '
 import {untimedWordStyles} from '../../../shared/editor';
 import { time } from '../api';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../shared/caption-ink';
+import './caption-overlay.css';
 
 export function withEstimatedWords(caption:Caption):Caption {
   const words=estimateWordTimings(caption);

@@ -1,0 +1,54 @@
+.caption-overlay-layout.video-caption { width: max-content; max-width: none; white-space: pre; }
+.caption-copy-line { display: block; }
+.caption-preview-word { color: inherit; }
+.caption-preview-word.is-interactive { cursor: pointer; }
+.caption-preview-word.is-interactive:hover { text-decoration: underline dotted color-mix(in srgb, var(--accent) 75%, transparent); text-underline-offset: .14em; }
+.caption-preview-word.is-current { color: var(--subtitle-highlight); }
+.caption-preview-word.is-current.is-pill {
+  background: var(--subtitle-pill);
+  border-radius: .24em;
+  padding: .04em .22em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.caption-word-emoji {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + .14em);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  pointer-events: auto;
+  animation: emojiPopIn .22s cubic-bezier(.22, 1.4, .36, 1) both;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .5));
+  z-index: 2;
+}
+@keyframes emojiPopIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(.5); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+.caption-emoji-remove {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .35);
+  background: rgba(16, 18, 20, .92);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity .12s ease;
+}
+.caption-word-emoji:hover .caption-emoji-remove,
+.caption-word-emoji:focus-within .caption-emoji-remove,
+.caption-preview-word:hover .caption-emoji-remove { opacity: 1; }
+@media (hover: none) { .caption-emoji-remove { opacity: 1; } }

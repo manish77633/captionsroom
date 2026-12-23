@@ -80,6 +80,7 @@ export function StartingPointSection() {
 
   const [captionerActive, setCaptionerActive] = useState(false);
   const [clipperActive, setClipperActive] = useState(false);
+  const [selectedClip, setSelectedClip] = useState(0);
   const [isCompactViewport, setIsCompactViewport] = useState(false);
 
   // Interactive editable controls inside the Captioner preview card
@@ -98,6 +99,12 @@ export function StartingPointSection() {
   const captionerEngaged = reduced || (isCompactViewport && inView) || captionerActive;
   const clipperEngaged = reduced || (isCompactViewport && inView) || clipperActive;
 
+  const clips = [
+    { title: 'Find your dream home', start: 10, end: 18, image: '/videos/finance-2.webp' },
+    { title: 'Plan your home loan', start: 20, end: 31, image: '/videos/finance-4.webp' },
+    { title: 'Get in touch', start: 33, end: 43, image: '/videos/finance-6.webp' },
+  ];
+  const clip = clips[selectedClip];
   const words = ['Apna', 'ghar', 'kharidne', 'ka', 'dream.'];
   const activeWordIdx = captionerEngaged ? 2 : 0;
 
@@ -121,6 +128,7 @@ export function StartingPointSection() {
           {/* Card 1: Captioner */}
           <article
             className={s.startCard}
+            data-product="captioner"
             data-engaged={captionerEngaged}
             onMouseEnter={() => setCaptionerActive(true)}
             onMouseLeave={() => setCaptionerActive(false)}
@@ -131,7 +139,19 @@ export function StartingPointSection() {
               }
             }}
           >
-            <div className={`${s.visualWell} ${s.dottedWell}`}>
+            <div className={s.startCardBody}>
+              <div className={s.startCardTitleRow}>
+                <span className={s.workflowIcon} data-filled={captionerEngaged} aria-hidden="true">
+                  <Captions size={18} />
+                </span>
+                <h3>Captioner</h3>
+                <Link href="/preview" className={s.cardActionLink}>
+                  Open Captioner <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+              <p>Fine-tune captions, timing and typography with an instant preview.</p>
+            </div>
+            <div className={s.visualWell}>
               <div className={s.captionerMock}>
                 <div className={s.portraitStage}>
                   <img
@@ -243,23 +263,12 @@ export function StartingPointSection() {
               </div>
             </div>
 
-            <div className={s.startCardBody}>
-              <div className={s.startCardTitleRow}>
-                <span className={s.workflowIcon} data-filled={captionerEngaged} aria-hidden="true">
-                  <Captions size={18} />
-                </span>
-                <h3>Captioner</h3>
-                <Link href="/preview" className={s.cardActionLink}>
-                  Open <ArrowRight size={14} aria-hidden="true" />
-                </Link>
-              </div>
-              <p>Refine the words, timing, and style of a clip.</p>
-            </div>
           </article>
 
           {/* Card 2: Clipper */}
           <article
             className={s.startCard}
+            data-product="clipper"
             data-engaged={clipperEngaged}
             onMouseEnter={() => setClipperActive(true)}
             onMouseLeave={() => setClipperActive(false)}
@@ -270,40 +279,47 @@ export function StartingPointSection() {
               }
             }}
           >
-            <div className={`${s.visualWell} ${s.dottedWell}`}>
+            <div className={s.startCardBody}>
+              <div className={s.startCardTitleRow}>
+                <span className={s.workflowIcon} data-filled={clipperEngaged} aria-hidden="true">
+                  <Scissors size={18} />
+                </span>
+                <h3>Clipper</h3>
+                <Link href="/clipper" className={s.cardActionLink}>
+                  Open Clipper <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+              <p>Find promising moments, compare clips and refine the cut.</p>
+            </div>
+            <div className={s.visualWell}>
               <div className={s.clipperMock}>
-                <div className={s.wideStage}>
-                  <img
-                    src={SAMPLE_POSTER_SRC}
-                    alt="Sample creator wide source frame in Clipper preview"
-                    className={s.wideImg}
-                  />
-                  <span className={s.wideBadge}>Source · 00:44</span>
-                  <span className={s.wideRangeBadge} data-active={clipperEngaged}>
-                    Selected 00:10 – 00:18
-                  </span>
+                <div className={s.clipperReviewDemo}>
+                  <div className={s.wideStage}>
+                    <img src={clip.image} alt="Selected sample clip" className={s.wideImg} />
+                    <span className={s.wideBadge}>{formatSec(clip.start)} – {formatSec(clip.end)}</span>
+                  </div>
+                  <div className={s.demoClipList} role="group" aria-label="Clipper demo clips">
+                    <div className={s.demoListHeading}><strong>Suggested clips</strong><span>{clips.length} clips</span></div>
+                    {clips.map((item, index) => (
+                      <button key={item.title} type="button" aria-pressed={selectedClip === index}
+                        className={s.demoClipChoice} onClick={() => setSelectedClip(index)}>
+                        <img src={item.image} alt="" />
+                        <span><strong>{item.title}</strong><small>{formatSec(item.start)} – {formatSec(item.end)} · {item.end - item.start}s</small></span>
+                        {selectedClip === index && <Check size={14} aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-
                 <div className={s.waveformTimelineBox} aria-label="Source clip timeline">
                   <div className={s.waveformMetaRow}>
                     <span>00:00</span>
-                    <span className={s.waveformHighlightText}>
-                      {clipperEngaged ? '8.0s clip selected' : 'Full source waveform'}
-                    </span>
+                    <span className={s.waveformHighlightText}>{clip.end - clip.start}s selected</span>
                     <span>00:44</span>
                   </div>
                   <div className={s.waveformTrack}>
-                    <img
-                      src={SAMPLE_WAVEFORM_SRC}
-                      alt=""
-                      aria-hidden="true"
-                      className={s.waveformImage}
-                    />
-                    <div
-                      className={s.trimSelection}
-                      data-drawn={clipperEngaged}
-                      aria-hidden="true"
-                    >
+                    <img src={SAMPLE_WAVEFORM_SRC} alt="" aria-hidden="true" className={s.waveformImage} />
+                    <div className={s.trimSelection} data-drawn="true" aria-hidden="true"
+                      style={{ left: `${clip.start / 44 * 100}%`, width: `${(clip.end - clip.start) / 44 * 100}%` }}>
                       <span className={`${s.trimHandle} ${s.trimHandleLeft}`} />
                       <span className={`${s.trimHandle} ${s.trimHandleRight}`} />
                     </div>
@@ -312,18 +328,6 @@ export function StartingPointSection() {
               </div>
             </div>
 
-            <div className={s.startCardBody}>
-              <div className={s.startCardTitleRow}>
-                <span className={s.workflowIcon} data-filled={clipperEngaged} aria-hidden="true">
-                  <Scissors size={18} />
-                </span>
-                <h3>Clipper</h3>
-                <Link href="/clipper" className={s.cardActionLink}>
-                  Open <ArrowRight size={14} aria-hidden="true" />
-                </Link>
-              </div>
-              <p>Find the moment you want to turn into a reel.</p>
-            </div>
           </article>
         </div>
       </div>

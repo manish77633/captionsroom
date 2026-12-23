@@ -9,6 +9,10 @@
   --mint-strong: #c8ead9;
   --border: #dce5e1;
   --slate: #485364;
+  --control-surface: #ffffff;
+  --control-well: #edf1ef;
+  --control-hover: #205e4d;
+  --swatch-border: #141c2d20;
   --display: 'Bricolage Grotesque Variable', 'Inter Variable', sans-serif;
   --body: 'Inter Variable', Inter, sans-serif;
 
@@ -354,7 +358,7 @@
   display: inline-flex;
   padding: 2px;
   border-radius: 7px;
-  background: #edf1ef;
+  background: var(--control-well);
   border: 1px solid var(--border);
   gap: 2px;
 }
@@ -386,16 +390,19 @@
 }
 
 .swatchBtn {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: 2px solid transparent;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--swatch-border);
   cursor: pointer;
   transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
 .swatchBtn[aria-pressed='true'] {
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px var(--green);
+  box-shadow: 0 0 0 2px var(--control-surface), 0 0 0 4px var(--green);
 }
 
 /* Clipper visual inset */
@@ -585,6 +592,8 @@
 
 .stepTab {
   text-align: left;
+  white-space: normal;
+  justify-content: flex-start;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -597,8 +606,13 @@
   transition: background 180ms ease, border-color 180ms ease;
 }
 
-.stepTab:hover {
-  background: #f2f6f4;
+.section .stepTab:is(:hover, :focus-visible) {
+  background: var(--control-hover);
+  border-color: var(--control-hover);
+}
+
+.section .stepTab:is(:hover, :focus-visible) .stepTabText :is(strong, small) {
+  color: #fff;
 }
 
 .stepTab[data-active='true'] {
@@ -612,7 +626,7 @@
   height: 24px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: #ffffff;
+  background: var(--control-surface);
   color: var(--slate);
   font-size: 11px;
   font-weight: 700;
@@ -623,8 +637,8 @@
 
 .stepTab[data-active='true'] .stepNum,
 .stepTab[data-completed='true'] .stepNum {
-  background: var(--green);
-  border-color: var(--green);
+  background: #205e4d;
+  border-color: #205e4d;
   color: #ffffff;
 }
 
@@ -633,6 +647,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .stepTabText strong {
@@ -1277,7 +1292,7 @@
   padding: 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: #fafbfa;
+  background: var(--control-well);
   color: var(--ink);
   cursor: pointer;
   display: flex;
@@ -1289,9 +1304,14 @@
   transition: background 180ms ease, border-color 180ms ease;
 }
 
-.formatTile:hover {
-  background: #ffffff;
-  border-color: #b7cfc4;
+.section .formatTile:is(:hover, :focus-visible) {
+  background: var(--control-hover);
+  border-color: var(--control-hover);
+  color: #fff;
+}
+
+.section .formatTile:is(:hover, :focus-visible) .formatExt {
+  color: #fff;
 }
 
 .formatTile[data-active='true'] {
@@ -1694,7 +1714,11 @@
   --mint: rgba(36, 120, 94, 0.26);
   --mint-strong: rgba(52, 211, 153, 0.35);
   --border: #253238;
-  --slate: #94a3b8;
+  --slate: #b9c6cd;
+  --control-surface: #131a1d;
+  --control-well: #202c30;
+  --control-hover: #205e4d;
+  --swatch-border: #a9bec64d;
 }
 
 :global(html[data-theme='dark']) .startCard,
@@ -1717,7 +1741,6 @@
 :global(html[data-theme='dark']) .stepBarWrap,
 :global(html[data-theme='dark']) .stepScene,
 :global(html[data-theme='dark']) .deliverySummary,
-:global(html[data-theme='dark']) .formatTile,
 :global(html[data-theme='dark']) .controlRow,
 :global(html[data-theme='dark']) .cardActionLink,
 :global(html[data-theme='dark']) .stepNextBtn {
@@ -1755,4 +1778,140 @@
 :global(html[data-theme='dark']) .closingCopy p,
 :global(html[data-theme='dark']) .footerNav a {
   color: #94a3b8;
+}
+
+.section .segmentedMini button:is(:hover, :focus-visible) {
+  background: var(--control-hover);
+  color: #fff;
+}
+
+.section .swatchBtn:is(:hover, :focus-visible) {
+  border-color: var(--swatch-border);
+  box-shadow: 0 0 0 2px var(--control-surface), 0 0 0 4px var(--green);
+  transform: scale(1.08);
+}
+
+.section .swatchBtn[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--control-surface), 0 0 0 4px var(--green);
+}
+
+.section :is(.stepNextBtn, .modalCloseBtn, .modalPlayBtn, .faqTrigger):is(:hover, :focus-visible) {
+  background: var(--control-hover);
+  border-color: var(--control-hover);
+  color: #fff;
+}
+
+.section .faqTrigger:is(:hover, :focus-visible) .faqChevron {
+  color: #fff;
+}
+
+.section .templateCardBtn:is(:hover, :focus-visible) {
+  background: #141c2d;
+  border-color: var(--green);
+}
+
+.section :is(.cardActionLink, .modalCta, .deliveryPrimaryBtn):is(:hover, :focus-visible) {
+  background: #16493b;
+  color: #fff;
+  border-color: #16493b;
+}
+
+.section :is(.stepTab, .formatTile, .segmentedMini button, .swatchBtn):focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+:global(html[data-theme='dark']) :is(.wideRangeBadge, .exportPill, .modalCloseBtn, .modalPlayBtn) {
+  background: var(--control-surface);
+  color: var(--ink);
+}
+
+:global(html[data-theme='dark']) :is(.shortTimelineBar, .waveformTrack, .waveformTrackLarge) {
+  background: var(--control-well);
+}
+
+:global(html[data-theme='dark']) .wideRangeBadge[data-active='true'] {
+  background: #205e4d;
+  color: #fff;
+}
+
+/* Starting point cards use matching product headers and working previews. */
+.startCard {
+  background: var(--control-surface);
+  border-radius: 20px;
+  min-width: 0;
+}
+.startCardBody {
+  padding: 20px 20px 14px;
+  gap: 7px;
+}
+.startCardTitleRow h3 { font-size: 24px; }
+.startCardBody p { padding-left: 46px; }
+.startCard .workflowIcon { background: var(--mint); border-color: var(--border); color: var(--green); }
+.startCard .cardActionLink,
+:global(html[data-theme='dark']) .startCard .cardActionLink {
+  color: #fff;
+  background: #205e4d;
+  border-color: #205e4d;
+  white-space: nowrap;
+}
+.startCard .cardActionLink:is(:hover,:focus-visible),
+:global(html[data-theme='dark']) .startCard .cardActionLink:is(:hover,:focus-visible) { background: #16493b; color: #fff; }
+.startCard .visualWell {
+  margin: 0 12px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: radial-gradient(ellipse at 20% 0%, var(--mint), transparent 65%), var(--control-well);
+  padding: clamp(10px, 1.4vw, 18px);
+  min-height: 0;
+  align-items: stretch;
+}
+.startCard .captionerMock, .startCard .clipperMock {
+  background: var(--control-surface);
+  border-color: var(--border);
+  min-width: 0;
+  border-radius: 12px;
+  padding: clamp(10px, 1.4vw, 14px);
+}
+.startCard .captionerMock {
+  grid-template-columns: minmax(120px, .64fr) minmax(0, 1.25fr);
+  align-items: center;
+  gap: 12px;
+}
+.startCard .portraitStage { width: 100%; max-width: 188px; aspect-ratio: 9 / 16; margin-inline: auto; }
+.startCard .captionerControlsPane { justify-content: center; }
+.startCard .controlRow { min-width: 0; }
+.startCard .controlRow select { min-width: 0; min-height: 34px; padding-right: 24px; }
+.startCard .miniCaptionPill { background: rgba(20,28,45,.64); }
+.startCard .clipperMock { justify-content: center; gap: 12px; }
+.clipperReviewDemo { display: grid; grid-template-columns: minmax(110px,.62fr) minmax(0,1fr); align-items: stretch; gap: 12px; }
+.startCard .wideStage { aspect-ratio: 9 / 13; max-width: 156px; width: 100%; margin-inline: auto; }
+.startCard .wideImg { object-position: center 28%; }
+.startCard .wideBadge { inset: auto 6px 6px; text-align: center; font-size: 10px; padding: 4px 5px; }
+.demoClipList { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.demoListHeading { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: var(--ink); font-size: 11px; }
+.demoListHeading span { color: var(--slate); white-space: nowrap; }
+.section .demoClipChoice { display: flex; justify-content: flex-start; align-items: center; gap: 7px; width: 100%; min-height: 49px; padding: 6px; background: var(--control-well); border: 1px solid var(--border); border-radius: 8px; color: var(--ink); text-align: left; white-space: normal; }
+.demoClipChoice img { width: 32px; height: 39px; object-fit: cover; border-radius: 5px; flex-shrink: 0; }
+.demoClipChoice > span { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.demoClipChoice strong { font-size: 11px; line-height: 1.2; }
+.demoClipChoice small { font-size: 10px; color: var(--slate); line-height: 1.35; }
+.demoClipChoice svg { flex-shrink: 0; color: var(--green); }
+.section .demoClipChoice[aria-pressed='true'], .section .demoClipChoice:is(:hover,:focus-visible) { background: var(--mint); border-color: var(--green); color: var(--ink); }
+.startCard .waveformTrack { height: 42px; background: var(--control-well); }
+:global(html[data-theme='dark']) .startCard .waveformImage { filter: grayscale(1) brightness(2.4); opacity: .65; }
+.startCard .trimSelection { background: color-mix(in srgb, var(--green) 21%, transparent); border-color: var(--green); }
+@media (max-width: 560px) {
+  .startCardBody { padding: 14px 12px 12px; }
+  .startCardBody p { padding-left: 0; }
+  .startCardTitleRow { gap: 6px; }
+  .startCardTitleRow h3 { font-size: 19px; }
+  .startCard .cardActionLink { padding-inline: 8px; font-size: 11px; }
+  .startCard .workflowIcon { width: 30px; height: 30px; flex-shrink: 0; }
+  .startCard .visualWell { margin: 0 8px 8px; padding: 7px; }
+  .startCard .captionerMock { grid-template-columns: 1fr; }
+  .startCard .portraitStage { max-width: 145px; }
+  .clipperReviewDemo { grid-template-columns: 1fr; gap: 9px; }
+  .startCard .wideStage { max-width: 138px; }
+  .section .demoClipChoice { min-height: 48px; }
 }

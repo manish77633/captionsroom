@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
+import styles from './theme.module.css';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -108,19 +109,10 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
 
   return (
     <div
-      className="cr-theme-toggle"
+      className={`cr-theme-toggle ${styles.toggle}`}
       role="group"
       aria-label="Color theme"
       data-compact={compact || undefined}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 2,
-        padding: 2,
-        borderRadius: 999,
-        border: '1px solid var(--cr-theme-border, #dce5e1)',
-        background: 'var(--cr-theme-well, rgba(15, 23, 42, 0.05))',
-      }}
     >
       {options.map(opt => {
         const active = preference === opt.id;
@@ -132,23 +124,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
             aria-pressed={active}
             title={`${opt.label} theme`}
             onClick={() => setPreference(opt.id)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 4,
-              minHeight: compact ? 28 : 30,
-              minWidth: compact ? 28 : undefined,
-              padding: compact ? '0 7px' : '0 9px',
-              borderRadius: 999,
-              border: 0,
-              background: active ? 'var(--cr-theme-active-bg, #205e4d)' : 'transparent',
-              color: active ? 'var(--cr-theme-active-ink, #ffffff)' : 'var(--cr-theme-muted, #485364)',
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'background 150ms ease, color 150ms ease',
-            }}
+            className={styles.option}
           >
             {opt.icon}
             {!compact && <span>{opt.label}</span>}

@@ -1,0 +1,52 @@
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--cr-theme-border, #dce5e1);
+  border-radius: 12px;
+  background: var(--cr-theme-well, #edf2ef);
+}
+
+.toggle .option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cr-theme-muted, #485364);
+  font-size: 12px;
+  font-weight: 650;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.toggle[data-compact] .option {
+  min-width: 32px;
+  padding: 0 7px;
+}
+
+.toggle .option svg {
+  width: 16px;
+  height: 16px;
+}
+
+.toggle .option[aria-pressed='true'] {
+  background: var(--cr-theme-active-bg, #205e4d);
+  color: var(--cr-theme-active-ink, #fff);
+  box-shadow: 0 2px 4px #163b3026;
+}
+
+.toggle .option:is(:hover, :focus-visible) {
+  background: #16493b;
+  border-color: #3d826b;
+  color: #fff;
+}
+
+.toggle .option:focus-visible {
+  outline: 2px solid #52a98a;
+  outline-offset: 1px;
+}

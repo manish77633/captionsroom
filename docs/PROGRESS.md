@@ -1,5 +1,40 @@
 # Progress
 
+## Clipper dashboard surface polish
+
+- Updated the Clipper dashboard with a near-black dark background, borderless cards and inset navigation, and reduced main-content spacing. Checked dark and light desktop screenshots, card border widths, and 320 px layout. The focused Clipper review/dashboard regression and diff check passed.
+
+## Dashboard product switch
+
+- Added the shared Captioner/Clipper switch to the two dashboard headers. Removed the mode switch from the editor and Clipper review workspace, retaining editor handoff return navigation. Two focused Edge scenarios passed, including both dashboard directions and editor round-trip. Verified the switch fits at 320 px in both dashboards. Frontend TypeScript, targeted ESLint and the diff check passed.
+
+## Public workflow cards redesign
+
+- Redesigned the Captioner and Clipper starting-point cards with prominent product links, balanced preview layouts, and selectable clip examples that update the displayed frame and source range. Light and dark desktop and 320 px mobile layouts were visually checked. All four landing browser scenarios passed across the suite and desktop rerun. Frontend TypeScript, targeted ESLint and the diff check passed.
+
+## Clipper timeline hover and settings alignment
+
+- Made frame-strip and source-ruler hover colors theme-aware, and aligned clip-length, count, and Apply changes controls using the available panel width. Edge passed the two focused Clipper cases and the hover/alignment regression rerun in light and dark themes. Checked 1920, 1440, 1024, and 320 px without overflow.
+
+## Clipper dashboard and review-first workflow
+
+- Added a dedicated Clipper dashboard and review shell with a shared account menu, product navigation, Clipper-only monthly transcription balance, local draft and favourite summaries. The existing account export-plan limits still apply to MP4 rendering.
+- Moved the whole-video timeline above the review area. Added a compact one-by-one layout, grid and list views, clip search, persistent favourites, editable workspace name, playback/render keyboard shortcuts, and platform post-text copy controls. Removed the Clipper template gallery and subtitle-generation buttons. Captioner handoff retains saved subtitles and can generate new ones using Clipper's audio-transcription allowance.
+- Added a complete public Clipper landing story with review features, use cases and product FAQ, and corrected light-theme frame placeholders, dashboard controls and responsive layout. Existing local drafts remain single-workspace records.
+- Localhost Edge passed all nine Clipper and landing tests, including real single/batch MP4 inspection, Captioner round-trip, review filters, saved names/favourites, 4-to-8 clip discovery, and desktop/320 px mobile light/dark checks. The dashboard account balance was verified with an account fixture. Root/frontend TypeScript, targeted ESLint and 43 focused Vitest cases passed. Live cloud transcription was not exercised; hosted Clipper transcription still depends on the deployment relay.
+
+## Clipper settings and caption preview
+
+- Removed the collapsible Setup panel. Caption and video settings are always visible beneath the source timeline, with Apply changes dedicated to clip length and count (including the new four-clip option). Captions default to plain text, and the active clip's template strip appears directly below the preview after subtitle generation.
+- Re-finding clips preserves existing same-range editors and rebuilds subtitles for new overlapping ranges from the source cues. Template and alignment changes apply to the clip immediately and persist. Paused previews use a visible cue, and playback uses the same caption blocks as export. Shared overlay styles now load directly with the caption renderer, correcting broken line wrapping in Clipper.
+- Aligned preview controls and the trim toolbar, fixed theme-aware clip title inputs, and made the mobile header and suggested clip list more compact.
+- Localhost Edge passed all five Clipper scenarios, including the 4-to-8 clip change without losing ready subtitles, live template changes, paused playback, refresh persistence, light/dark desktop and 320 px mobile layouts, real single and batch MP4 exports using the Studio-plan fixture, and the Captioner round-trip with browser beta enabled. All four landing regression scenarios also passed. Root and frontend TypeScript, targeted ESLint, 43 focused Vitest cases and the diff check passed. Subtitle generation checks reused the bundled transcript; live cloud transcription was not exercised.
+
+## Landing navigation and hover polish
+
+- Widened both landing product switches, styled theme controls, and corrected CTA, workflow, export-format, size and accent hover contrast. Workflow descriptions wrap inside each tab and accent swatches are circular.
+- Localhost Edge checks passed all five focused landing scenarios, with desktop and 320 px mobile navigation verified in light and dark themes. Frontend TypeScript, targeted ESLint and the diff check passed.
+
 ## Main branch verification
 
 - The production webpack build generated all 20 routes. Root and frontend TypeScript, ESLint and 36 focused Vitest cases passed.

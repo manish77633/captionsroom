@@ -22,6 +22,12 @@ test.describe('Landing below-hero sections & responsive audit', () => {
 
     // Interactive style control inside Captioner card
     await page.getByLabel('Captioner demo font').selectOption('Poppins');
+    const clipDemo = page.getByRole('group', { name: 'Clipper demo clips' });
+    await clipDemo.getByRole('button', { name: /Plan your home loan/ }).click();
+    await expect(clipDemo.getByRole('button', { name: /Plan your home loan/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('Source clip timeline')).toContainText('11s selected');
+    await clipDemo.getByRole('button', { name: /Get in touch/ }).click();
+    await expect(page.getByLabel('Source clip timeline')).toContainText('10s selected');
     await page.getByRole('button', { name: 'L', exact: true }).click();
 
     // Section 2: Follow one clip through the workflow (keyboard & click, stationary video frame)
@@ -30,13 +36,19 @@ test.describe('Landing below-hero sections & responsive audit', () => {
     // Wait for section reveal transition to settle before measuring stationary video frame coordinates
     await page.waitForTimeout(450);
     const frameLocator = page.locator('#workflow img[alt="Sample creator reel preview"]');
-    const frameBox1 = await frameLocator.boundingBox();
     const findTab = page.getByRole('tab', { name: /Find the moment/i });
+    await findTab.scrollIntoViewIfNeeded();
     await findTab.focus();
+    const framePosition = () => frameLocator.evaluate(frame => {
+      const box = frame.getBoundingClientRect();
+      const section = frame.closest('#workflow')!.getBoundingClientRect();
+      return { x: box.x - section.x, y: box.y - section.y };
+    });
+    const frameBox1 = await framePosition();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: /Refine the captions/i })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('Trimmed clip · starts at 00:00')).toBeVisible();
-    const frameBox2 = await frameLocator.boundingBox();
+    const frameBox2 = await framePosition();
     expect(Math.abs(frameBox1!.x - frameBox2!.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(frameBox1!.y - frameBox2!.y)).toBeLessThanOrEqual(2);
 
@@ -126,4 +138,60 @@ test.describe('Landing below-hero sections & responsive audit', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
   });
+});
+
+test('Landing control hover colors, swatches and navigation in both themes', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const theme of ['Light', 'Dark']) {
+    await page.goto('/');
+    await page.getByRole('button', { name: theme + ' theme' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+    const nav = page.getByRole('navigation', { name: 'Product mode' });
+    for (const name of ['Captioner', 'Clipper']) {
+      const link = nav.getByRole('link', { name });
+      expect((await link.boundingBox())!.width).toBeGreaterThanOrEqual(100);
+      await link.hover();
+      await expect(link).toHaveCSS('color', 'rgb(255, 255, 255)');
+    }
+    await page.locator('header').first().screenshot({ path: testInfo.outputPath(theme + '-captioner-navbar.png') });
+    const swatches = page.getByRole('group', { name: 'Captioner demo accent' });
+    const teal = swatches.getByRole('button', { name: 'Teal' });
+    await teal.hover();
+    await expect(teal).toHaveCSS('background-color', 'rgb(14, 116, 144)');
+    await expect(teal).toHaveCSS('width', '30px');
+    await expect(teal).toHaveCSS('height', '30px');
+    await teal.click();
+    await expect(teal).toHaveAttribute('aria-pressed', 'true');
+    await swatches.screenshot({ path: testInfo.outputPath(theme + '-accent.png') });
+    const step = page.getByRole('tab', { name: /Refine the captions/i });
+    await step.hover();
+    await expect(step.locator('strong')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(step.locator('small')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    expect(await step.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+    await page.getByRole('tablist', { name: 'Clip workflow steps' }).screenshot({ path: testInfo.outputPath(theme + '-workflow.png') });
+    const format = page.getByRole('radio', { name: /SRT/i });
+    await format.hover();
+    await expect(format).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(format.getByText('.srt')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await page.getByRole('radiogroup').screenshot({ path: testInfo.outputPath(theme + '-formats.png') });
+    await format.click();
+    await expect(format).toHaveAttribute('aria-checked', 'true');
+    await page.goto('/clip');
+    const open = page.getByRole('link', { name: 'Open Clipper', exact: true });
+    await expect(open).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await open.hover();
+    await expect(open).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await page.locator('header').first().screenshot({ path: testInfo.outputPath(theme + '-clipper-navbar.png') });
+    await page.getByRole('navigation', { name: 'Product mode' }).getByRole('link', { name: 'Captioner' }).hover();
+    await expect(page.getByRole('navigation', { name: 'Product mode' }).getByRole('link', { name: 'Captioner' })).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await page.setViewportSize({ width: 320, height: 720 });
+    for (const route of ['/clip', '/']) {
+      await page.goto(route);
+      await expect(page.getByRole('combobox', { name: 'Change theme' })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await page.locator('header').first().screenshot({ path: testInfo.outputPath(theme + (route === '/' ? '-captioner-mobile.png' : '-clipper-mobile.png')) });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
 });

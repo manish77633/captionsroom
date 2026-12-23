@@ -39,9 +39,9 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await expect(page.locator('.clipper-player-frame .safe-guide')).toHaveAttribute('data-profile', 'shorts');
     await page.getByLabel('Alignment guides').selectOption('thirds');
     await expect(page.locator('.clipper-preview-grid')).toHaveAttribute('data-grid', 'thirds');
-    await page.getByRole('button', { name: 'Setup' }).click();
-    await expect(page.getByRole('radio', { name: 'Shadow plate' }).locator('.clipper-caption-overlay')).toContainText('Make');
-    await page.getByRole('button', { name: 'Setup' }).click();
+    await expect(page.getByRole('region', { name: 'Clip settings' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Caption templates' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Apply changes' })).toBeDisabled();
 
     // Record Clip #2's original timestamp text before editing Clip #1
     const clip2OriginalRange = await items.nth(1).locator('.clipper-item-top span').first().textContent();
@@ -84,39 +84,88 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
-  test('3. Generate subtitles for one selected clip (others untouched), then for all clips with live preview', async ({
-    page,
-  }) => {
-    test.setTimeout(90_000);
+  test('3. Review modes, favourites, filtering, discovery settings and mobile themes', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/clipper');
     await page.getByRole('button', { name: 'Load sample reel' }).click();
-
     const items = page.locator('.clipper-item');
     await expect(items.first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('region', { name: 'Caption templates' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open in editor', exact: true })).toBeVisible();
     const total = await items.count();
-    expect(total).toBeGreaterThanOrEqual(2);
-
-    // Deselect all -> selected button disabled -> select ONLY clip #1
-    await page.getByLabel('Select all clips').uncheck();
-    await expect(
-      page.getByRole('button', { name: 'Generate subtitles for selected clips (0)' }),
-    ).toBeDisabled();
-
-    await items.nth(0).locator('input[type="checkbox"]').check();
-    await page.getByRole('button', { name: 'Generate subtitles for selected clips (1)' }).click();
-
-    // Clip #1 gets Subtitles ready; Clip #2 remains No subtitles
-    await expect(items.nth(0)).toContainText(/Subtitles ready/i, { timeout: 15_000 });
-    await expect(items.nth(1)).toContainText(/No subtitles/i);
-
-    // Live CaptionOverlay renders on the active clip preview
-    await expect(page.locator('.clipper-caption-overlay')).toBeVisible();
-    await page.getByLabel('Caption alignment').selectOption('right');
-    await expect(page.locator('.clipper-player-frame .clipper-caption-overlay [style*="text-align: right"]')).toBeVisible();
-
-    // Now generate for ALL clips -> Clip #2 also becomes Subtitles ready
-    await page.getByRole('button', { name: new RegExp(`Generate subtitles for all clips \\(${total}\\)`) }).click();
-    await expect(items.nth(1)).toContainText(/Subtitles ready/i, { timeout: 15_000 });
+    const title = await items.first().locator('.clipper-item-title').textContent();
+    await page.getByLabel('Search clips').fill(title!);
+    await expect(items).toHaveCount(1);
+    await page.getByLabel('Search clips').clear();
+    await expect(items).toHaveCount(total);
+    await page.getByRole('button', { name: 'Add to favourites' }).click();
+    await page.getByRole('button', { name: 'Favourites', exact: true }).click();
+    await expect(items).toHaveCount(1);
+    await page.getByRole('button', { name: 'Favourites', exact: true }).click();
+    for (const view of ['Grid', 'List', 'One by one']) {
+      await page.getByRole('group', { name: 'Clip view' }).getByRole('button', { name: view }).click();
+      await expect(page.getByRole('group', { name: 'Clip view' }).getByRole('button', { name: view })).toHaveAttribute('aria-pressed', 'true');
+    }
+    await page.getByLabel('Workspace name').fill('Finance review');
+    await page.getByLabel('Workspace name').blur();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1).locator('.clipper-item-select-btn')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(300);
+    await page.reload();
+    await expect(page.getByLabel('Workspace name')).toHaveValue('Finance review');
+    await expect(page.getByRole('button', { name: 'Remove favourite' })).toBeVisible();
+    await page.getByRole('group', { name: 'Number of clips' }).getByRole('button', { name: '4', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply changes' }).click();
+    await expect(items).toHaveCount(4);
+    await page.getByRole('group', { name: 'Number of clips' }).getByRole('button', { name: '8', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply changes' }).click();
+    await expect(items).toHaveCount(8);
+    for (const theme of ['Light', 'Dark']) {
+      await page.getByRole('button', { name: theme + ' theme' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+      await expect(page.getByLabel('Clip title')).toHaveCSS('background-color', theme === 'Light' ? 'rgb(244, 246, 245)' : 'rgb(26, 35, 39)');
+      const strip = page.locator('.clipper-source-strip[aria-pressed="false"]').first();
+      await strip.hover();
+      await expect(strip).not.toHaveCSS('background-color', 'rgb(48, 57, 59)');
+      await expect(strip).toHaveCSS('color', theme === 'Light' ? 'rgb(20, 28, 45)' : 'rgb(241, 245, 249)');
+      for (const width of [1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        const controls = page.locator('.clipper-settings-group:last-child .clipper-pill-row, .clipper-apply-discovery');
+        const tops = await controls.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top));
+        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(2);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: testInfo.outputPath(theme + '-review.png'), fullPage: true });
+      await page.setViewportSize({ width: 320, height: 720 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    const account = {
+      name: 'Test editor', email: 'editor@example.test', role: 'user', ...studioAccount,
+      bytes: 0, storageLimit: 5_000_000_000, activeJobs: 0, jobLimit: 2,
+      generation: { usedSeconds: 60, reservedSeconds: 0, limitSeconds: 3600, remainingSeconds: 3540, completed: 1, resetsAt: '2027-01-01T00:00:00Z' },
+    };
+    await page.route('**/api/account', route => route.fulfill({ json: account }));
+    await page.route('**/api/tab/*/account', route => route.fulfill({ json: account }));
+    await page.route('**/api/clipper/usage', route => route.fulfill({ json: { usedSeconds: 120, limitSeconds: 1800, remainingSeconds: 1680, transcriptionAvailable: true } }));
+    await page.route('**/api/tab/*/clipper/usage', route => route.fulfill({ json: { usedSeconds: 120, limitSeconds: 1800, remainingSeconds: 1680, transcriptionAvailable: true } }));
+    await page.goto('/clipper/dashboard');
+    await expect(page.getByRole('heading', { name: 'My Clipper dashboard' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Clipper credits' })).toContainText('28.0 min left');
+    await expect(page.getByRole('link', { name: 'Resume draft' })).toBeVisible();
+    await expect(page.getByText('Finance review', { exact: true })).toBeVisible();
+    const switcher = page.getByRole('navigation', { name: 'Dashboard mode' });
+    await expect(switcher.getByRole('link', { name: 'Clipper' })).toHaveAttribute('aria-current', 'page');
+    await switcher.getByRole('link', { name: 'Captioner' }).click();
+    await page.waitForURL('**/dashboard');
+    await expect(page.getByRole('heading', { name: 'My dashboard', exact: true })).toBeVisible();
+    await expect(switcher.getByRole('link', { name: 'Captioner' })).toHaveAttribute('aria-current', 'page');
+    await switcher.getByRole('link', { name: 'Clipper' }).click();
+    await page.waitForURL('**/clipper/dashboard');
+    await expect(switcher.getByRole('link', { name: 'Clipper' })).toHaveAttribute('aria-current', 'page');
+    await page.setViewportSize({ width: 320, height: 720 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
   test('4. Edit one clip in Captioner -> Back to Clipper -> refresh persists edits; standalone /preview draft stays separate', async ({
@@ -138,8 +187,10 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     );
     expect(standaloneDur).toBeGreaterThan(40);
 
-    // Switch to Clipper, load sample reel, trim Clip #1 to 10s-17s, generate subtitles, Open in Captioner
-    await page.getByRole('link', { name: /Clipper/i }).click();
+    // The standalone editor has no product switch; navigate to Clipper for the Handoff test.
+    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
+    await page.goto('/clipper');
+    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
     await page.waitForURL('**/clipper');
     await page.getByRole('button', { name: 'Load sample reel' }).click();
     const items = page.locator('.clipper-item');
@@ -148,13 +199,12 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await items.nth(0).locator('.clipper-item-select-btn').click();
     await page.getByLabel('Start (s)').fill('10');
     await page.getByLabel('End (s)').fill('17');
-    await page.getByRole('button', { name: /Generate subtitles for all clips/i }).click();
-    await expect(items.nth(0)).toContainText(/Subtitles ready/i);
-
-    await items.nth(0).getByRole('button', { name: 'Open in Captioner' }).click();
+    await page.getByRole('button', { name: 'Open in editor', exact: true }).click();
     await page.waitForURL(/\/preview\?from=clipper&clipId=/, { timeout: 60_000 });
 
-    // Edit template in Captioner and click Back to Clipper
+    await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
+    // Edit the template in Captioner and click Back to Clipper
     const templatesTab = page.getByRole('tab', { name: 'Templates' });
     if (await templatesTab.isVisible()) await templatesTab.click();
     const liquidGlass = page.getByRole('button', { name: /Liquid Glass/i }).first();
@@ -187,7 +237,7 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     expect(preservedDur).toBeGreaterThan(40);
   });
 
-  test('5. Download one middle clip, subtitle-less prompt, and batch MP4 download with real media inspection', async ({
+  test('5. Render one middle clip and batch MP4 download with real media inspection', async ({
     page,
   }, testInfo) => {
     test.setTimeout(240_000);
@@ -207,16 +257,9 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.getByLabel('Start (s)').fill('20');
     await page.getByLabel('End (s)').fill('25');
 
-    // Clicking Download MP4 before subtitles exist must present the explicit choice modal
-    await items.nth(0).getByRole('button', { name: 'Download MP4' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Generate subtitles first' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Download without subtitles' })).toBeVisible();
-
-    // Choose "Generate subtitles first" and capture the real exported MP4 download
+    await items.nth(0).locator('.clipper-item-select-btn').click();
     const singleDownloadPromise = page.waitForEvent('download', { timeout: 120_000 });
-    await dialog.getByRole('button', { name: 'Generate subtitles first' }).click();
+    await page.getByRole('button', { name: 'Render MP4' }).click();
     const singleDownload = await singleDownloadPromise;
     const singlePath = testInfo.outputPath('middle-clip-10-18.mp4');
     await singleDownload.saveAs(singlePath);
@@ -255,12 +298,10 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     expect(playbackCheck.audioDur).toBeLessThan(8.6);
     expect(playbackCheck.maxAbs).toBeGreaterThan(0.02);
 
-    // Batch export: generate subtitles for all and click Download selected (2) -> Completed fallback tray lists both
+    // Batch export: Download selected (2) -> Completed fallback tray lists both
     await page.getByLabel('Select all clips').uncheck();
     await items.nth(0).locator('input[type="checkbox"]').check();
     await items.nth(1).locator('input[type="checkbox"]').check();
-    await page.getByRole('button', { name: /Generate subtitles for selected clips \(2\)/i }).click();
-    await expect(items.nth(1)).toContainText(/Subtitles ready/i);
 
     await page.getByRole('button', { name: 'Download selected (2)' }).click();
     await expect(page.getByText(/Ready to save \(2 MP4s\)/i)).toBeVisible({ timeout: 120_000 });
@@ -317,6 +358,11 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
       .toHaveAttribute('href', '/login?returnTo=%2Fclipper%2Fdashboard');
     expect(await landingHeader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
+    await expect(page.getByRole('heading', { name: 'Common questions' })).toBeVisible();
+    await page.getByText('Can I add captions to a clip?', { exact: true }).click();
+    await expect(page.getByText('Yes. Open the clip in Captioner to add subtitles, select styles and refine word timing.')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
     // Mobile 390px layout check on /clip & /clipper (zero horizontal overflow)
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/clip', { waitUntil: 'domcontentloaded' });
@@ -349,9 +395,7 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await expect(page.locator('.clipper-filmstrip img')).toHaveCount(10, { timeout: 30_000 });
     const player = page.locator('.clipper-player-frame video');
     await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(10, 1);
-    await page.getByRole('button', { name: 'Setup' }).click();
-    await page.getByRole('button', { name: '1:1', exact: true }).click();
-    await page.getByRole('button', { name: 'Setup' }).click();
+    await page.getByRole('region', { name: 'Clip settings' }).getByRole('button', { name: '1:1', exact: true }).click();
     await expect(page.locator('.clipper-player-frame')).toHaveCSS('aspect-ratio', '1 / 1');
     await page.getByRole('slider', { name: 'Clip playback position' }).fill('3');
     await page.getByRole('button', { name: 'Trim end to playhead' }).click();
@@ -360,7 +404,7 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.getByRole('button', { name: 'Play clip' }).click();
     await expect.poll(() => player.evaluate((video: HTMLVideoElement) => ({ paused: video.paused, time: Math.round(video.currentTime*10)/10 })))
       .toEqual({ paused: true, time: 13 });
-    await page.locator('.clipper-item').first().getByRole('button', { name: 'Open in Captioner' }).click();
+    await page.getByRole('button', { name: 'Open in editor', exact: true }).click();
     await page.waitForURL(/\/preview\?from=clipper/, { timeout: 45_000 });
     await expect.poll(() => page.locator('video').first().evaluate((video: HTMLVideoElement) =>
       video.videoWidth && video.videoHeight && video.videoWidth === video.videoHeight && video.duration < 3.2)).toBeTruthy();

@@ -9,6 +9,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
 import { AccountMenu } from './account-menu';
+import { DashboardSwitch } from './dashboard-switch';
 export { Avatar } from './account-menu';
 import './studio.css';
 
@@ -64,7 +65,7 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
     </aside>
     <div className="desk-body">
       <header className="desk-toolbar">
-        <Link href={workspace?.href ?? "/studio"} className="desk-toolbar-label">{workspace?.label ?? "Caption workspace"}</Link>
+        {path === "/dashboard" ? <DashboardSwitch active="captioner" /> : <Link href={workspace?.href ?? "/studio"} className="desk-toolbar-label">{workspace?.label ?? "Caption workspace"}</Link>}
         <div className="desk-toolbar-end">
           {workspace ? workspace.action : account && <Link href="/subscription?tab=web" className="desk-button desk-primary">Upgrade <ArrowUpRight size={15}/></Link>}
           {account ? <AccountMenu account={account} onLogout={onLogout} signingOut={signingOut}/>

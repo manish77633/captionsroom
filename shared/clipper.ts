@@ -40,7 +40,7 @@ export type ClipSegment = z.infer<typeof clipSegmentSchema>;
 export type ClipperTranscriptLang = 'auto' | 'en' | 'hi';
 export type ClipperWritingSystem = 'roman' | 'devanagari';
 export type ClipperLengthPreset = 'auto' | 'under30' | '30to60' | '60to90';
-export type ClipperCountOption = 'auto' | 3 | 5 | 8;
+export type ClipperCountOption = 'auto' | 3 | 4 | 5 | 8;
 export type ClipperAspectRatio = '9:16' | '1:1' | '16:9';
 
 export interface ClipperSetupConfig {
@@ -58,7 +58,7 @@ export const defaultClipperSetup: ClipperSetupConfig = {
   clipLength: 'auto',
   clipCount: 'auto',
   aspectRatio: '9:16',
-  templateName: 'Shadow plate',
+  templateName: 'none',
 };
 
 export interface ClipDetectionOptions {

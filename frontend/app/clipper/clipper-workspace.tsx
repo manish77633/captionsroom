@@ -1,13 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
   Film,
   Loader2,
@@ -15,22 +13,23 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Scissors,
-  SlidersHorizontal,
   Sparkles,
-  Subtitles,
+  Heart,
+  Copy,
+  Search,
+  LayoutGrid,
+  List,
+  PanelTop,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { Brand } from '../brand';
-import { ThemeToggle } from '../theme';
+import { ClipperChrome } from './clipper-chrome';
 import { clipperCrop } from '../../../shared/clipper-framing';
 import { trackClipperFaces } from './clipper-frames';
 import { ClipperTrimTimeline } from './clipper-trim-timeline';
 import { ClipperSourceTimeline } from './clipper-source-timeline';
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from '../editor/preview-controls';
-import { ClipperTemplatePreview } from './clipper-template-preview';
 import {
   buildClipEditorDraft,
   clampClipRange,
@@ -48,8 +47,9 @@ import {
   type ClipperWritingSystem,
   type TranscriptCue,
 } from '../../../shared/clipper';
-import { templates, type BuiltInTemplate } from '../../../shared/editor';
+import { templates } from '../../../shared/editor';
 import { CaptionOverlay } from '../editor/caption-tools';
+import { captionRenderBlocks } from '../../../shared/subtitles';
 import { demoEditor, demoMedia } from '../preview/demo';
 import { readVideoMetadata } from '../preview/video-metadata';
 import {
@@ -96,15 +96,6 @@ type ExportJobState = {
 
 const MIN_CLIP_SECONDS = 2;
 
-const TEMPLATE_CHOICES: Array<{ id: BuiltInTemplate | 'none'; label: string }> = [
-  { id: 'none', label: 'No template' },
-  { id: 'Shadow plate', label: 'Shadow plate' },
-  { id: 'Editorial Word Rise', label: 'Editorial Rise' },
-  { id: 'Rising Words, 2 lines', label: 'Rising 2 lines' },
-  { id: 'Liquid Glass', label: 'Liquid Glass' },
-  { id: 'Jade spotlight', label: 'Jade spotlight' },
-];
-
 function segmentsToClipStates(segments: ClipSegment[]): PersistedClipperClip[] {
   return segments.map(seg => ({
     ...seg,
@@ -123,11 +114,12 @@ function triggerDownloadUrl(url: string, filename: string) {
 
 export function ClipperWorkspace() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const returnScope = searchParams.get('scope') || undefined;
-  const captionerHref = returnScope ? `/editor/${encodeURIComponent(returnScope)}` : '/preview';
 
   const [source, setSource] = useState<LocalSource | null>(null);
+  const [projectName, setProjectName] = useState('');
   const [tracking, setTracking] = useState(false);
   const faceAbort = useRef<AbortController | null>(null);
   useEffect(() => () => faceAbort.current?.abort(), [source]);
@@ -137,7 +129,9 @@ export function ClipperWorkspace() {
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const [setupConfig, setSetupConfig] = useState<ClipperSetupConfig>(defaultClipperSetup);
-  const [setupExpanded, setSetupExpanded] = useState(false);
+  const [discoveryOptions, setDiscoveryOptions] = useState(() => ({
+    clipLength: defaultClipperSetup.clipLength, clipCount: defaultClipperSetup.clipCount,
+  }));
   const ratio = setupConfig.aspectRatio === '9:16' ? 9/16 : setupConfig.aspectRatio === '1:1' ? 1 : 16/9;
 
   const [stage, setStage] = useState<DiscoveryStage>('idle');
@@ -155,17 +149,16 @@ export function ClipperWorkspace() {
   const [currentTime, setCurrentTime] = useState(0);
   const [playerBox, setPlayerBox] = useState({ width: 480, height: 270 });
 
-  const [subtitling, setSubtitling] = useState(false);
+  const [search, setSearch] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(searchParams.get('favorites') === '1');
+  const [view, setView] = useState<'list' | 'grid' | 'focus'>('focus');
+  const [platform, setPlatform] = useState<'YouTube' | 'Instagram' | 'TikTok'>('YouTube');
   const [handoffClipId, setHandoffClipId] = useState<string | null>(null);
   const [handoffProgress, setHandoffProgress] = useState<PreviewExportProgress | null>(null);
 
   // Bounded-concurrency export queue state
   const [exportStates, setExportStates] = useState<Record<string, ExportJobState>>({});
   const [exportQueueRunning, setExportQueueRunning] = useState(false);
-  const [pendingExportModal, setPendingExportModal] = useState<{
-    clipIds: string[];
-    missingCount: number;
-  } | null>(null);
 
   const [restoredSession, setRestoredSession] = useState(false);
 
@@ -183,7 +176,7 @@ export function ClipperWorkspace() {
     () => clips.find(c => c.id === activeId) ?? clips[0] ?? null,
     [clips, activeId],
   );
-  function selectClip(clip: PersistedClipperClip) {
+  const selectClip = useCallback((clip: PersistedClipperClip) => {
     const video = videoRef.current;
     if (video) {
       video.pause();
@@ -192,12 +185,17 @@ export function ClipperWorkspace() {
     setActiveId(clip.id);
     setCurrentTime(clip.start);
     setPlaying(false);
-  }
+  }, []);
+  const visibleClips = useMemo(() => clips.filter(clip => (!favoritesOnly || clip.favorite) && clip.title.toLowerCase().includes(search.trim().toLowerCase())), [clips, favoritesOnly, search]);
+  useEffect(() => {
+    if (visibleClips.length && !visibleClips.some(clip => clip.id === activeClip?.id)) selectClip(visibleClips[0]);
+  }, [visibleClips, activeClip?.id, selectClip]);
   const totalDuration = source?.duration ?? 0;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected = clips.length > 0 && selectedIds.length === clips.length;
 
   // Measure player stage for exact CaptionOverlay sizing
+  const hasActiveClip = Boolean(activeClip);
   useEffect(() => {
     const node = playerFrameRef.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -209,7 +207,7 @@ export function ClipperWorkspace() {
     });
     ro.observe(node);
     return () => ro.disconnect();
-  }, [source]);
+  }, [source, hasActiveClip]);
 
   // Revoke local object URL and release completed export blobs on unmount
   useEffect(() => {
@@ -243,7 +241,7 @@ export function ClipperWorkspace() {
         );
         if (signal.aborted || !thumb) continue;
         setClips(prev =>
-          prev.map(item => (item.id === clip.id && !item.thumbnailDataUrl ? { ...item, thumbnailDataUrl: thumb } : item)),
+          prev.map(item => (item.id === clip.id && item.start === clip.start && item.end === clip.end && !item.thumbnailDataUrl ? { ...item, thumbnailDataUrl: thumb } : item)),
         );
       }
     },
@@ -260,6 +258,7 @@ export function ClipperWorkspace() {
         sourceKind: 'local',
         localFile: source.file,
         localName: source.name,
+        projectName,
         localDuration: source.duration,
         localWidth: source.width,
         localHeight: source.height,
@@ -273,7 +272,7 @@ export function ClipperWorkspace() {
       void saveClipperSession(record).catch(() => {});
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [restoredSession, source, cues, clips, selectedIds, activeId, setupConfig]);
+  }, [restoredSession, source, cues, clips, selectedIds, activeId, setupConfig, projectName]);
 
   // Run automatic clip discovery pipeline for a local video
   const runLocalDiscovery = useCallback(
@@ -281,12 +280,15 @@ export function ClipperWorkspace() {
       localSrc: LocalSource,
       initialCues: TranscriptCue[],
       config: ClipperSetupConfig,
+      previousClips: PersistedClipperClip[] = [],
+      previousActive?: PersistedClipperClip | null,
     ) => {
       discoverAbortRef.current?.abort();
       const controller = new AbortController();
       discoverAbortRef.current = controller;
       setError('');
       setNotice('');
+      videoRef.current?.pause();
 
       const opts = { clipLength: config.clipLength, clipCount: config.clipCount };
       let workingCues = initialCues;
@@ -303,6 +305,7 @@ export function ClipperWorkspace() {
             if (transcribed?.length) {
               workingCues = transcribed;
               setCues(transcribed);
+              void queryClient.invalidateQueries({ queryKey: ['clipper', 'usage'] });
             }
           } catch (err) {
             if (controller.signal.aborted) return;
@@ -335,11 +338,44 @@ export function ClipperWorkspace() {
           return { ...seg, start: clamped.start, end: clamped.end };
         });
 
-        const nextClips = segmentsToClipStates(validated);
+        const readyClips = previousClips.filter(clip => clip.subtitleStatus === 'ready' && clip.editor?.captions.length);
+        const allPreviouslyReady = previousClips.length > 0 && readyClips.length === previousClips.length;
+        const nextClips = segmentsToClipStates(validated).map(clip => {
+          const exact = previousClips.find(previous => previous.start === clip.start && previous.end === clip.end);
+          if (exact) return { ...exact, id: clip.id };
+          const overlap = readyClips
+            .filter(previous => previous.start < clip.end && previous.end > clip.start)
+            .sort((a, b) =>
+              (Math.min(b.end, clip.end) - Math.max(b.start, clip.start)) -
+              (Math.min(a.end, clip.end) - Math.max(a.start, clip.start)))[0];
+          if (!overlap && !allPreviouslyReady) return clip;
+          const editor = buildClipEditorDraft(workingCues, clip.start, clip.end, {
+            templateName: overlap?.editor ? overlap.editor.builtInTemplate ?? 'none' : config.templateName,
+            writingSystem: config.writingSystem,
+          });
+          if (overlap?.editor) editor.style = { ...overlap.editor.style };
+          if (!editor.captions.length) return clip;
+          return {
+            ...clip, editor, subtitleStatus: 'ready' as const,
+            subtitleRange: { start: clip.start, end: clip.end },
+          };
+        });
+        if (previousClips.length) {
+          for (const job of Object.values(exportStatesRef.current)) {
+            if (job.url) URL.revokeObjectURL(job.url);
+            job.release?.();
+          }
+          setExportStates({});
+        }
+        setSetupConfig(previous => ({ ...previous, ...opts }));
         setClips(nextClips);
         setSelectedIds(nextClips.map(c => c.id));
-        setActiveId(nextClips[0]?.id ?? null);
-        setCurrentTime(nextClips[0]?.start ?? 0);
+        const nextActive = nextClips.find(clip => previousActive && clip.start === previousActive.start && clip.end === previousActive.end)
+          ?? nextClips.find(clip => previousActive && clip.start < previousActive.end && clip.end > previousActive.start)
+          ?? nextClips[0];
+        if (videoRef.current && nextActive) videoRef.current.currentTime = nextActive.start;
+        setActiveId(nextActive?.id ?? null);
+        setCurrentTime(nextActive?.start ?? 0);
         setStage('idle');
         setNotice(
           workingCues.length
@@ -350,6 +386,10 @@ export function ClipperWorkspace() {
       } catch (err) {
         if (controller.signal.aborted) return;
         setStage('error');
+        if (previousClips.length) {
+          setError(err instanceof Error ? err.message : 'Could not update clip suggestions.');
+          return;
+        }
         // Keep the video loaded and give a clean manual clip so the user can always continue.
         const fallbackEnd = Number(Math.min(localSrc.duration, 30).toFixed(2));
         const manual: PersistedClipperClip = {
@@ -370,7 +410,7 @@ export function ClipperWorkspace() {
         );
       }
     },
-    [populateThumbnails],
+    [populateThumbnails, queryClient],
   );
 
   const loadLocalFile = useCallback(
@@ -418,6 +458,8 @@ export function ClipperWorkspace() {
         };
 
         setSource(localSrc);
+        setProjectName(file.name.replace(/\.[^./\\]+$/, ''));
+        setDiscoveryOptions({ clipLength: setupConfig.clipLength, clipCount: setupConfig.clipCount });
         setCues(loadedCues);
         setClips([]);
         setSelectedIds([]);
@@ -478,14 +520,16 @@ export function ClipperWorkspace() {
           templateName:
             saved.setup.templateName === 'none' || saved.setup.templateName in templates
               ? (saved.setup.templateName as ClipperSetupConfig['templateName'])
-              : 'Shadow plate',
+              : defaultClipperSetup.templateName,
         };
         setSetupConfig(safeSetup);
+        setDiscoveryOptions({ clipLength: safeSetup.clipLength, clipCount: safeSetup.clipCount });
         setCues(saved.cues ?? []);
         setClips(saved.clips ?? []);
         setSelectedIds(saved.selectedIds ?? []);
         setActiveId(saved.activeId ?? saved.clips?.[0]?.id ?? null);
 
+        setProjectName(saved.projectName ?? saved.localName ?? saved.localFile.name);
         const url = URL.createObjectURL(saved.localFile);
         setSource({
           file: saved.localFile,
@@ -496,6 +540,9 @@ export function ClipperWorkspace() {
           height: saved.localHeight || 1920,
           thumbnail: saved.sourceThumbnail,
         });
+        const controller = new AbortController();
+        discoverAbortRef.current = controller;
+        void populateThumbnails(url, saved.clips ?? [], controller.signal);
       } catch {
         // Start fresh if IndexedDB cannot be read.
       } finally {
@@ -505,7 +552,7 @@ export function ClipperWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [populateThumbnails]);
 
   const clipStart = activeClip?.start;
   const clipEnd = activeClip?.end;
@@ -525,6 +572,7 @@ export function ClipperWorkspace() {
     video.pause();
     if (video.currentTime < clipStart || video.currentTime >= clipEnd) video.currentTime = clipStart;
     setCurrentTime(Math.max(clipStart, video.currentTime));
+    setPlaying(false);
   }, [source, activeClip?.id, clipStart, clipEnd]);
 
   const syncPlayback = useCallback(() => {
@@ -562,10 +610,29 @@ export function ClipperWorkspace() {
     }
   }, [activeClip]);
 
+  const invalidateClipExports = useCallback((ids: string[]) => {
+    const completedIds = ids.filter(id => exportStatesRef.current[id]?.status === 'done');
+    if (!completedIds.length) return;
+    const remaining = { ...exportStatesRef.current };
+    for (const id of completedIds) {
+      const job = remaining[id];
+      if (job.url) URL.revokeObjectURL(job.url);
+      job.release?.();
+      delete remaining[id];
+    }
+    exportStatesRef.current = remaining;
+    setExportStates(previous => {
+      const next = { ...previous };
+      for (const id of completedIds) delete next[id];
+      return next;
+    });
+  }, []);
+
   // Adjust one clip without touching other clips, selections, or generated subtitles
   const updateActiveClip = useCallback(
     (patch: Partial<PersistedClipperClip>) => {
-      if (!activeClip || !totalDuration) return;
+      if (!activeClip || !totalDuration || exportQueueRunning || stage === 'finding' || stage === 'reading' || stage === 'transcribing') return;
+      invalidateClipExports([activeClip.id]);
       setClips(prev =>
         prev.map(clip => {
           if (clip.id !== activeClip.id) return clip;
@@ -586,10 +653,11 @@ export function ClipperWorkspace() {
             } else if (cues.length) {
               // Refresh rebased subtitles automatically from source transcript.
               nextEditor = buildClipEditorDraft(cues, range.start, range.end, {
-                templateName: clip.editor?.builtInTemplate ?? setupConfig.templateName,
+                templateName: clip.editor ? clip.editor.builtInTemplate ?? 'none' : setupConfig.templateName,
                 writingSystem: setupConfig.writingSystem,
               });
               if (clip.editor) nextEditor.style = { ...clip.editor.style };
+              nextSubStatus = nextEditor.captions.length ? 'ready' : 'none';
               nextSubRange = { start: range.start, end: range.end };
             } else {
               nextSubStatus = 'stale';
@@ -608,7 +676,7 @@ export function ClipperWorkspace() {
         }),
       );
     },
-    [activeClip, totalDuration, cues, setupConfig.templateName, setupConfig.writingSystem],
+    [activeClip, totalDuration, cues, setupConfig.templateName, setupConfig.writingSystem, stage, exportQueueRunning, invalidateClipExports],
   );
 
   const toggleSelectClip = useCallback((id: string) => {
@@ -645,94 +713,6 @@ export function ClipperWorkspace() {
     setSelectedIds(prev => prev.filter(id => id !== activeClip.id));
     setActiveId(remaining[0]?.id ?? null);
   }, [activeClip, clips]);
-
-  // Generate subtitles for target clip IDs (reusing the single source transcript or transcribing once)
-  const generateSubtitlesForClips = useCallback(
-    async (targetIds: string[]): Promise<PersistedClipperClip[]> => {
-      if (!source || !targetIds.length) return clips;
-      setError('');
-      setSubtitling(true);
-
-      const targetSet = new Set(targetIds);
-      setClips(prev =>
-        prev.map(c =>
-          targetSet.has(c.id) ? { ...c, subtitleStatus: 'generating', subtitleError: undefined } : c,
-        ),
-      );
-
-      let workingCues = cues;
-      const controller = new AbortController();
-
-      try {
-        if (!workingCues.length) {
-          const transcribed = await transcribeSourceVideoOnce(
-            source.file,
-            setupConfig,
-            controller.signal,
-          );
-          if (transcribed?.length) {
-            workingCues = transcribed;
-            setCues(transcribed);
-          }
-        }
-
-        const updatedList = clips.map(clip => {
-          if (!targetSet.has(clip.id)) return clip;
-          if (!workingCues.length) {
-            return {
-              ...clip,
-              subtitleStatus: 'error' as const,
-              subtitleError: 'Sign in (or load a video with saved captions) to generate speech subtitles automatically.',
-            };
-          }
-          const draft = buildClipEditorDraft(workingCues, clip.start, clip.end, {
-            templateName: setupConfig.templateName,
-            writingSystem: setupConfig.writingSystem,
-          });
-          if (!draft.captions.length) {
-            return {
-              ...clip,
-              subtitleStatus: 'error' as const,
-              subtitleError: 'No speech transcript cues overlap this trim range.',
-            };
-          }
-          return {
-            ...clip,
-            editor: draft,
-            editedInCaptioner: false,
-            subtitleStatus: 'ready' as const,
-            subtitleError: undefined,
-            subtitleRange: { start: clip.start, end: clip.end },
-          };
-        });
-
-        setClips(updatedList);
-        const readyCount = updatedList.filter(c => targetSet.has(c.id) && c.subtitleStatus === 'ready').length;
-        if (readyCount > 0) {
-          setNotice(
-            `Subtitles ready for ${readyCount} clip${readyCount === 1 ? '' : 's'} with ${
-              setupConfig.templateName === 'none' ? 'default style' : setupConfig.templateName
-            }.`,
-          );
-        }
-        return updatedList;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Subtitle generation failed.';
-        setClips(prev =>
-          prev.map(c =>
-            targetSet.has(c.id) && c.subtitleStatus === 'generating'
-              ? { ...c, subtitleStatus: 'error', subtitleError: msg }
-              : c,
-          ),
-        );
-        setError(msg);
-        return clips;
-      } finally {
-        setSubtitling(false);
-      }
-    },
-    [source, clips, cues, setupConfig],
-  );
 
   // Open clip in Captioner (isolated handoff + clipId for round-trip sync)
   const handoffClipToCaptioner = useCallback(
@@ -797,6 +777,7 @@ export function ClipperWorkspace() {
             sourceKind: 'local',
             localFile: source.file,
             localName: source.name,
+            projectName,
             localDuration: source.duration,
             localWidth: source.width,
             localHeight: source.height,
@@ -817,13 +798,20 @@ export function ClipperWorkspace() {
           safeRange.start + Math.max(0.2, trimmedInfo.duration - 0.01),
         );
 
-        const draft =
-          clip.editor && (clip.editedInCaptioner || clip.subtitleStatus === 'ready')
-            ? clampEditorToDuration(clip.editor, trimmedInfo.duration)
-            : buildClipEditorDraft(cues, safeRange.start, effectiveEnd, {
-                templateName: setupConfig.templateName,
-                writingSystem: setupConfig.writingSystem,
-              });
+        const previousStart = clip.subtitleRange?.start ?? clip.start;
+        const offset = previousStart - safeRange.start;
+        const draft = clip.editor && (clip.subtitleStatus === 'ready' || clip.editedInCaptioner)
+          ? clampEditorToDuration({
+              ...clip.editor,
+              captions: clip.editor.captions.map(caption => ({
+                ...caption, start: caption.start + offset, end: caption.end + offset,
+                words: caption.words?.map(word => ({ ...word, start: word.start + offset, end: word.end + offset })),
+              })),
+            }, trimmedInfo.duration)
+          : buildClipEditorDraft(cues, safeRange.start, effectiveEnd, {
+              templateName: 'none',
+              writingSystem: setupConfig.writingSystem,
+            });
 
         await savePreviewVideo({ file: trimmedFile, key, ...trimmedInfo }, targetScope);
         await saveCaptions(key, draft);
@@ -839,7 +827,7 @@ export function ClipperWorkspace() {
         handoffAbortRef.current = null;
       }
     },
-    [source, cues, clips, selectedIds, setupConfig, router, ratio],
+    [source, cues, clips, selectedIds, setupConfig, router, ratio, projectName],
   );
 
   // Bounded-concurrency browser MP4 export queue (concurrency = 1 for WebCodecs stability)
@@ -848,7 +836,6 @@ export function ClipperWorkspace() {
       sourceFile: File,
       sourceDuration: number,
       clipIds: string[],
-      includeSubtitles: boolean,
       clipsSnapshot: PersistedClipperClip[],
     ) => {
       if (!clipIds.length) return;
@@ -890,7 +877,7 @@ export function ClipperWorkspace() {
 
           setExportStates(prev => ({ ...prev, [id]: { status: 'exporting', percent: 0 } }));
           try {
-            const clipHasSubtitles = Boolean(clip.editor?.captions.length);
+            const clipHasSubtitles = clip.subtitleStatus === 'ready' && Boolean(clip.editor?.captions.length);
             const exported = await exportClipMp4InBrowser({
               sourceFile,
               sourceDuration,
@@ -899,7 +886,7 @@ export function ClipperWorkspace() {
               setup: setupConfig,
               framing: { ratio, points: clip.faceFollow && clip.start === clip.faceFollow.start && clip.end === clip.faceFollow.end
                 ? clip.faceFollow.points : [] },
-              includeSubtitles: includeSubtitles || clipHasSubtitles,
+              includeSubtitles: clipHasSubtitles,
               limits,
               signal: controller.signal,
               onProgress: p =>
@@ -940,24 +927,10 @@ export function ClipperWorkspace() {
     [cues, setupConfig, ratio],
   );
 
-  const requestExportClips = useCallback(
-    (clipIds: string[], bypassMissingPrompt = false, clipsOverride?: PersistedClipperClip[]) => {
-      if (!source || !clipIds.length || exportQueueRunning) return;
-      const list = clipsOverride ?? clips;
-      const targets = list.filter(c => clipIds.includes(c.id));
-      const missingCount = targets.filter(
-        c => c.subtitleStatus !== 'ready' || !c.editor?.captions.length,
-      ).length;
-
-      if (!bypassMissingPrompt && missingCount > 0) {
-        setPendingExportModal({ clipIds, missingCount });
-        return;
-      }
-
-      void runExportQueue(source.file, source.duration, clipIds, missingCount === 0, list);
-    },
-    [source, clips, exportQueueRunning, runExportQueue],
-  );
+  const requestExportClips = useCallback((clipIds: string[]) => {
+    if (!source || !clipIds.length || exportQueueRunning || stage === 'finding' || stage === 'transcribing' || stage === 'reading') return;
+    void runExportQueue(source.file, source.duration, clipIds, clips);
+  }, [source, clips, exportQueueRunning, runExportQueue, stage]);
 
   const handleOpenInCaptionerClick = useCallback(
     (clip: PersistedClipperClip) => {
@@ -996,15 +969,20 @@ export function ClipperWorkspace() {
       setTracking(false);
     }
   }
+  const captionBlocks = useMemo(() => activeClip?.subtitleStatus === 'ready' && activeClip.editor
+    ? captionRenderBlocks(activeClip.editor.style, activeClip.editor.captions, activeClip.end - activeClip.start)
+    : [], [activeClip]);
   const activeOverlayCaption = useMemo(() => {
-    const editor = activeClip?.editor;
-    if (!editor?.captions.length) return null;
-    return (
-      editor.captions.find(
-        c => activeClipRelativeTime >= c.start && activeClipRelativeTime <= c.end,
-      ) ?? editor.captions[0]
-    );
-  }, [activeClip, activeClipRelativeTime]);
+    const captions = captionBlocks;
+    if (!captions.length) return null;
+    const current = captions.find(c => activeClipRelativeTime >= c.start && activeClipRelativeTime < c.end);
+    if (current || playing) return current ?? null;
+    return captions.find(c => c.start > activeClipRelativeTime) ?? captions[captions.length - 1];
+  }, [captionBlocks, activeClipRelativeTime, playing]);
+  const overlayTime = activeOverlayCaption && !playing
+    ? Math.max(activeOverlayCaption.start + Math.min(.25, (activeOverlayCaption.end - activeOverlayCaption.start) / 2),
+      Math.min(activeClipRelativeTime, activeOverlayCaption.end - Math.min(.12, (activeOverlayCaption.end - activeOverlayCaption.start) / 2)))
+    : activeClipRelativeTime;
 
   const completedExports = useMemo(
     () =>
@@ -1015,10 +993,31 @@ export function ClipperWorkspace() {
   );
 
   const busyDiscovering = stage === 'reading' || stage === 'transcribing' || stage === 'finding';
+  useEffect(() => {
+    if (!activeClip || !visibleClips.length || busyDiscovering || exportQueueRunning || handoffClipId) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat ||
+        (event.target instanceof Element && event.target.closest('input, textarea, select, button, a, [contenteditable], summary'))) return;
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        const index = visibleClips.findIndex(clip => clip.id === activeClip?.id);
+        const next = visibleClips[index + (event.key === 'ArrowUp' ? -1 : 1)];
+        if (next) { event.preventDefault(); selectClip(next); }
+      } else if (event.code === 'Space') {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key.toLowerCase() === 'd' && activeClip) {
+        event.preventDefault();
+        requestExportClips([activeClip.id]);
+      }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [activeClip, visibleClips, busyDiscovering, exportQueueRunning, handoffClipId, selectClip, togglePlay, requestExportClips]);
+
 
   return (
     <main
-      className="clipper-page"
+      className="clipper-page clipper-shell"
       onDragOver={event => {
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault();
@@ -1029,7 +1028,7 @@ export function ClipperWorkspace() {
       onDragLeave={() => setDragging(false)}
       onDrop={event => {
         setDragging(false);
-        if (!event.dataTransfer.files.length) return;
+        if (!event.dataTransfer.files.length || busyDiscovering || exportQueueRunning || handoffClipId) return;
         event.preventDefault();
         const file = event.dataTransfer.files[0];
         if (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name)) {
@@ -1052,29 +1051,7 @@ export function ClipperWorkspace() {
         }}
       />
 
-      {/* Top Header with Captioner | Clipper switch and Light/Dark/System theme toggle */}
-      <header className="clipper-header">
-        <div className="clipper-header-left">
-          <Brand />
-          <nav className="mode-switcher" aria-label="Workspace mode">
-            <Link href={captionerHref}>Captioner</Link>
-            <Link
-              href={returnScope ? `/clipper?scope=${encodeURIComponent(returnScope)}` : '/clipper'}
-              aria-current="page"
-            >
-              <Scissors size={14} aria-hidden="true" />
-              <span>Clipper</span>
-            </Link>
-          </nav>
-        </div>
-        <div className="clipper-controls-left">
-          <ThemeToggle compact />
-          <Link href="/clipper/dashboard" className="clipper-btn">Dashboard</Link>
-          <Link href="/clip" className="clipper-btn">
-            Overview
-          </Link>
-        </div>
-      </header>
+      <ClipperChrome />
 
       <div className="clipper-container">
         {/* Upload Lead (when no source loaded) */}
@@ -1089,7 +1066,7 @@ export function ClipperWorkspace() {
             </div>
             <h1>Find the best clips in your video</h1>
             <p>
-              Drop a local MP4 or MOV here. Clipper reads the video on your device, finds the strongest moments automatically, and exports captioned MP4s in your browser.
+              Drop a local MP4 or MOV here. Clipper reads the video on your device, finds the strongest moments automatically, and exports clips in your browser. Open a clip in Captioner to add captions.
             </p>
             <div className="clipper-dropzone-actions">
               <button
@@ -1114,7 +1091,7 @@ export function ClipperWorkspace() {
           </section>
         )}
 
-        {/* Loaded Source Summary + Collapsible Setup */}
+        {/* Loaded source summary */}
         {source && (
           <>
             <div className="clipper-source-summary">
@@ -1127,8 +1104,8 @@ export function ClipperWorkspace() {
                   )}
                 </div>
                 <div className="clipper-source-meta">
-                  <strong>{source.name}</strong>
-                  <span>On your device · {(source.file.size / (1024 * 1024)).toFixed(1)} MB · {formatClock(source.duration)}</span>
+                  <input className="clipper-project-name" aria-label="Workspace name" maxLength={100} value={projectName} onChange={e => setProjectName(e.target.value)} onBlur={() => setProjectName(name => name.trim() || source.name)} />
+                  <span>{source.name} · {(source.file.size / (1024 * 1024)).toFixed(1)} MB · {formatClock(source.duration)}</span>
                 </div>
               </div>
 
@@ -1136,7 +1113,7 @@ export function ClipperWorkspace() {
                 <button
                   type="button"
                   className="clipper-btn"
-                  disabled={busyDiscovering || exportQueueRunning}
+                  disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Upload size={14} aria-hidden="true" />
@@ -1145,19 +1122,10 @@ export function ClipperWorkspace() {
                 <button
                   type="button"
                   className="clipper-btn"
-                  aria-expanded={setupExpanded}
-                  onClick={() => setSetupExpanded(prev => !prev)}
-                >
-                  <SlidersHorizontal size={14} aria-hidden="true" />
-                  <span>Setup</span>
-                  {setupExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-                <button
-                  type="button"
-                  className="clipper-btn"
                   title="Clear source"
-                  disabled={busyDiscovering || exportQueueRunning}
+                  disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)}
                   onClick={() => {
+                    discoverAbortRef.current?.abort();
                     setSource(null);
                     setClips([]);
                     setSelectedIds([]);
@@ -1171,159 +1139,6 @@ export function ClipperWorkspace() {
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>
-            </div>
-
-            {/* Collapsible Optional Setup Panel */}
-            <div className="clipper-setup-collapse" hidden={!setupExpanded}>
-              <div className="clipper-setup-collapse-bar">
-                <span className="clipper-timecode">
-                  Defaults: {setupConfig.language.toUpperCase()} ·{' '}
-                  {setupConfig.writingSystem === 'roman' ? 'Roman Hinglish' : 'Devanagari'} ·{' '}
-                  Length: {setupConfig.clipLength} · Clips: {setupConfig.clipCount} · Template:{' '}
-                  {setupConfig.templateName === 'none' ? 'None' : setupConfig.templateName}
-                </span>
-                {setupExpanded && (
-                  <button
-                    type="button"
-                    className="clipper-btn clipper-btn-primary clipper-btn-sm"
-                    disabled={busyDiscovering || exportQueueRunning}
-                    onClick={() => {
-                      setSetupExpanded(false);
-                      void runLocalDiscovery(source, cues, setupConfig);
-                    }}
-                  >
-                    <RefreshCw size={13} aria-hidden="true" />
-                    <span>Apply &amp; re-find clips</span>
-                  </button>
-                )}
-              </div>
-
-              {setupExpanded && (
-                <div className="clipper-setup-inline">
-                  <label className="clipper-setup-field">
-                    <span>Subtitle language</span>
-                    <select
-                      aria-label="Setup spoken language"
-                      value={setupConfig.language}
-                      onChange={e =>
-                        setSetupConfig(prev => ({
-                          ...prev,
-                          language: e.target.value as ClipperTranscriptLang,
-                        }))
-                      }
-                    >
-                      <option value="auto">Auto (EN/HI)</option>
-                      <option value="en">English</option>
-                      <option value="hi">Hindi (हिन्दी)</option>
-                    </select>
-                  </label>
-
-                  <label className="clipper-setup-field">
-                    <span>Writing system</span>
-                    <select
-                      aria-label="Setup writing system"
-                      value={setupConfig.writingSystem}
-                      onChange={e =>
-                        setSetupConfig(prev => ({
-                          ...prev,
-                          writingSystem: e.target.value as ClipperWritingSystem,
-                        }))
-                      }
-                    >
-                      <option value="roman">Roman (Hinglish)</option>
-                      <option value="devanagari">Devanagari (देवनागरी)</option>
-                    </select>
-                  </label>
-
-                  <div className="clipper-setup-field">
-                    <span>Clip length</span>
-                    <div className="clipper-pill-row" role="group" aria-label="Clip length">
-                      {(
-                        [
-                          { id: 'auto', label: 'Auto' },
-                          { id: 'under30', label: 'Under 30s' },
-                          { id: '30to60', label: '30–60s' },
-                          { id: '60to90', label: '60–90s' },
-                        ] as Array<{ id: ClipperLengthPreset; label: string }>
-                      ).map(opt => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className="clipper-pill-btn"
-                          aria-pressed={setupConfig.clipLength === opt.id}
-                          onClick={() => setSetupConfig(prev => ({ ...prev, clipLength: opt.id }))}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="clipper-setup-field">
-                    <span>Number of clips</span>
-                    <div className="clipper-pill-row" role="group" aria-label="Number of clips">
-                      {(['auto', 3, 5, 8] as ClipperCountOption[]).map(opt => (
-                        <button
-                          key={String(opt)}
-                          type="button"
-                          className="clipper-pill-btn"
-                          aria-pressed={setupConfig.clipCount === opt}
-                          onClick={() => setSetupConfig(prev => ({ ...prev, clipCount: opt }))}
-                        >
-                          {opt === 'auto' ? 'Auto' : String(opt)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="clipper-setup-field">
-                    <span>Aspect ratio</span>
-                    <div className="clipper-pill-row" role="group" aria-label="Aspect ratio">
-                      {(['9:16', '1:1', '16:9'] as ClipperAspectRatio[]).map(ratio => (
-                        <button
-                          key={ratio}
-                          type="button"
-                          className="clipper-pill-btn"
-                          aria-pressed={setupConfig.aspectRatio === ratio}
-                          onClick={() => setSetupConfig(prev => ({ ...prev, aspectRatio: ratio }))}
-                        >
-                          {ratio}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="clipper-setup-field" style={{ gridColumn: '1 / -1' }}>
-                    <span>Captionroom template</span>
-                    <div className="clipper-template-grid" role="radiogroup" aria-label="Captionroom template">
-                      {TEMPLATE_CHOICES.map(tpl => {
-                        const selected = setupConfig.templateName === tpl.id;
-                        return (
-                          <button
-                            key={tpl.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            className="clipper-tpl-card"
-                            data-selected={selected}
-                            onClick={() => setSetupConfig(prev => ({ ...prev, templateName: tpl.id }))}
-                          >
-                            <div className="clipper-tpl-preview">
-                              <ClipperTemplatePreview template={tpl.id} />
-                              {selected && (
-                                <span className="clipper-tpl-check" aria-hidden="true">
-                                  <Check size={11} />
-                                </span>
-                              )}
-                            </div>
-                            <span className="clipper-tpl-name">{tpl.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           </>
         )}
@@ -1394,7 +1209,7 @@ export function ClipperWorkspace() {
                 <button
                   type="button"
                   className="clipper-btn clipper-btn-sm"
-                  onClick={() => void runLocalDiscovery(source, cues, setupConfig)}
+                  onClick={() => void runLocalDiscovery(source, cues, { ...setupConfig, ...discoveryOptions }, clips, activeClip)}
                 >
                   Retry
                 </button>
@@ -1456,28 +1271,16 @@ export function ClipperWorkspace() {
               </label>
 
               <div className="clipper-controls-left">
+                <label className="clipper-search"><Search size={15}/><input type="search" aria-label="Search clips" placeholder="Search clips" value={search} onChange={e => setSearch(e.target.value)} /></label>
+                <button className="clipper-btn" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(value => !value)}><Heart size={15}/> Favourites</button>
+                <div className="clipper-view-switch" role="group" aria-label="Clip view">
+                  {([['grid', LayoutGrid, 'Grid'], ['list', List, 'List'], ['focus', PanelTop, 'One by one']] as const).map(([id, Icon, label]) =>
+                    <button key={id} type="button" className="clipper-btn clipper-btn-sm" aria-pressed={view === id} onClick={() => setView(id)}><Icon size={14}/>{label}</button>)}
+                </div>
                 <button
                   type="button"
                   className="clipper-btn"
-                  disabled={selectedIds.length === 0 || subtitling || exportQueueRunning}
-                  onClick={() => void generateSubtitlesForClips(selectedIds)}
-                >
-                  <Subtitles size={14} aria-hidden="true" />
-                  <span>Generate subtitles for selected clips ({selectedIds.length})</span>
-                </button>
-                <button
-                  type="button"
-                  className="clipper-btn clipper-btn-mint"
-                  disabled={subtitling || exportQueueRunning}
-                  onClick={() => void generateSubtitlesForClips(clips.map(c => c.id))}
-                >
-                  <Subtitles size={14} aria-hidden="true" />
-                  <span>Generate subtitles for all clips ({clips.length})</span>
-                </button>
-                <button
-                  type="button"
-                  className="clipper-btn"
-                  disabled={!source || selectedIds.length === 0 || subtitling || exportQueueRunning}
+                  disabled={!source || selectedIds.length === 0 || exportQueueRunning || busyDiscovering}
                   onClick={() => requestExportClips(selectedIds)}
                 >
                   <Download size={14} aria-hidden="true" />
@@ -1486,7 +1289,7 @@ export function ClipperWorkspace() {
                 <button
                   type="button"
                   className="clipper-btn clipper-btn-primary"
-                  disabled={!source || subtitling || exportQueueRunning}
+                  disabled={!source || exportQueueRunning || busyDiscovering}
                   onClick={() => requestExportClips(clips.map(c => c.id))}
                 >
                   <Download size={14} aria-hidden="true" />
@@ -1504,7 +1307,11 @@ export function ClipperWorkspace() {
               </div>
             </div>
 
-            <div className="clipper-main">
+            <ClipperSourceTimeline file={source?.file} clips={clips} activeId={activeClip?.id}
+              duration={totalDuration} currentTime={currentTime} minimum={MIN_CLIP_SECONDS}
+              disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
+              onSelect={selectClip} onTrim={updateActiveClip} />
+            <div className="clipper-main" data-view={view}>
               {/* Left (Desktop) / Top (Mobile): One Active Player + Shared Trim Timeline */}
               <section className="clipper-stage" aria-label="Clip preview and trim">
                 <div className="clipper-card clipper-player-card">
@@ -1536,11 +1343,10 @@ export function ClipperWorkspace() {
                         <CaptionOverlay
                           caption={activeOverlayCaption}
                           style={activeClip.editor.style}
-                          timecode={activeClipRelativeTime}
+                          timecode={overlayTime}
                           width={playerBox.width}
                           height={playerBox.height}
                           paused={!playing}
-                          liveMotion={playing}
                         />
                       </div>
                     )}
@@ -1566,41 +1372,17 @@ export function ClipperWorkspace() {
                       </div>
 
                       <div className="clipper-controls-left">
-                        {activeClip.subtitleStatus === 'stale' && (
-                          <button
-                            type="button"
-                            className="clipper-btn clipper-btn-sm"
-                            disabled={subtitling}
-                            onClick={() => void generateSubtitlesForClips([activeClip.id])}
-                          >
-                            <RefreshCw size={13} />
-                            <span>Regenerate subtitles</span>
-                          </button>
-                        )}
                         {clips.length > 1 && (
                           <button
                             type="button"
                             className="clipper-btn clipper-btn-sm"
-                            disabled={Boolean(handoffClipId) || exportQueueRunning}
+                            disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                             onClick={deleteActiveClip}
                             title="Delete selected clip"
                           >
                             <Trash2 size={14} />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="clipper-btn clipper-btn-primary"
-                          disabled={!source || Boolean(handoffClipId) || exportQueueRunning}
-                          onClick={() => handleOpenInCaptionerClick(activeClip)}
-                        >
-                          <ArrowUpRight size={15} />
-                          <span>
-                            {handoffClipId === activeClip.id
-                              ? `Opening (${handoffProgress?.percent ?? 0}%)…`
-                              : 'Open in Captioner'}
-                          </span>
-                        </button>
                       </div>
                     </div>
                   )}
@@ -1623,17 +1405,6 @@ export function ClipperWorkspace() {
                         <option value="9:16">9:16</option><option value="1:1">1:1</option><option value="16:9">16:9</option>
                       </select>
                     </label>
-                    {activeClip?.editor && <label>Caption alignment
-                      <select aria-label="Caption alignment" value={activeClip.editor.style.alignment}
-                        onChange={event => {
-                          const editor = activeClip.editor;
-                          if (!editor) return;
-                          const alignment = event.currentTarget.value as typeof editor.style.alignment;
-                          updateActiveClip({ editor: { ...editor, style: { ...editor.style, alignment } } });
-                        }}>
-                        <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
-                      </select>
-                    </label>}
                     <PreviewVolume volume={volume} muted={muted} disabled={false} onToggleMute={() => setMuted(value => !value)}
                       onVolume={value => {
                         setVolume(value);
@@ -1648,21 +1419,10 @@ export function ClipperWorkspace() {
                 {/* Shared Trim Timeline */}
                 {activeClip && (
                   <div className="clipper-card clipper-timeline-card" aria-label="Clip trim timeline">
-                    <div className="clipper-timeline-head">
-                      <h3>Trim timeline</h3>
-                      {source && <button className="clipper-btn clipper-btn-sm" type="button"
-                        aria-pressed={Boolean(framingEnabled)} disabled={tracking || exportQueueRunning}
-                        onClick={() => void toggleFaceFollow()}>
-                        {tracking ? 'Finding faces…' : 'Face follow'}
-                      </button>}
-                      <span className="clipper-timecode">
-                        Source: {formatClock(totalDuration)}
-                      </span>
-                    </div>
-
                     <ClipperTrimTimeline key={activeClip.id} file={source?.file} range={activeClip}
                       duration={totalDuration} time={currentTime} minimum={MIN_CLIP_SECONDS}
-                      disabled={Boolean(handoffClipId) || exportQueueRunning}
+                      disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
+                      faceFollow={source ? { active: Boolean(framingEnabled), tracking, onToggle: () => void toggleFaceFollow() } : undefined}
                       onTrim={updateActiveClip} onSeek={seekClip} />
 
                     <div className="clipper-inputs-row">
@@ -1672,7 +1432,7 @@ export function ClipperWorkspace() {
                         value={activeClip.title}
                         aria-label="Clip title"
                         onChange={e => updateActiveClip({ title: e.target.value })}
-                        disabled={Boolean(handoffClipId) || exportQueueRunning}
+                        disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                       />
                       <label className="clipper-field">
                         <span>Source in (s)</span>
@@ -1683,7 +1443,7 @@ export function ClipperWorkspace() {
                           max={Math.max(0, activeClip.end - MIN_CLIP_SECONDS)}
                           value={activeClip.start}
                           onChange={e => updateActiveClip({ start: Number(e.target.value) })}
-                          disabled={Boolean(handoffClipId) || exportQueueRunning}
+                          disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                         />
                       </label>
                       <label className="clipper-field">
@@ -1695,7 +1455,7 @@ export function ClipperWorkspace() {
                           max={totalDuration}
                           value={activeClip.end}
                           onChange={e => updateActiveClip({ end: Number(e.target.value) })}
-                          disabled={Boolean(handoffClipId) || exportQueueRunning}
+                          disabled={Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                         />
                       </label>
                     </div>
@@ -1710,7 +1470,7 @@ export function ClipperWorkspace() {
                   <button
                     type="button"
                     className="clipper-btn clipper-btn-sm"
-                    disabled={busyDiscovering || exportQueueRunning}
+                    disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)}
                     onClick={addManualClip}
                   >
                     <Plus size={14} />
@@ -1719,7 +1479,9 @@ export function ClipperWorkspace() {
                 </div>
 
                 <div className="clipper-list">
+                  {visibleClips.length === 0 && <p className="clipper-empty-list">No matching clips.</p>}
                   {clips.map((clip, idx) => {
+                    if (!visibleClips.includes(clip)) return null;
                     const isActive = activeClip?.id === clip.id;
                     const isSelected = selectedSet.has(clip.id);
                     const job = exportStates[clip.id];
@@ -1789,7 +1551,7 @@ export function ClipperWorkspace() {
                               )}
                               {clip.subtitleStatus === 'stale' && (
                                 <span className="clipper-pill-status" data-tone="warn">
-                                  Range changed — regenerate?
+                                  Range changed — review in editor
                                 </span>
                               )}
                               {clip.subtitleStatus === 'error' && (
@@ -1824,7 +1586,7 @@ export function ClipperWorkspace() {
                           <button
                             type="button"
                             className="clipper-btn clipper-btn-sm"
-                            disabled={!source || Boolean(handoffClipId) || exportQueueRunning}
+                            disabled={!source || Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                             onClick={() => handleOpenInCaptionerClick(clip)}
                           >
                             <ArrowUpRight size={13} />
@@ -1834,30 +1596,19 @@ export function ClipperWorkspace() {
                           <button
                             type="button"
                             className="clipper-btn clipper-btn-mint clipper-btn-sm"
-                            disabled={!source || Boolean(handoffClipId) || exportQueueRunning}
+                            disabled={!source || Boolean(handoffClipId) || exportQueueRunning || busyDiscovering}
                             onClick={() => requestExportClips([clip.id])}
                           >
                             <Download size={13} />
                             <span>Download MP4</span>
                           </button>
 
-                          {clip.subtitleStatus === 'error' && (
-                            <button
-                              type="button"
-                              className="clipper-btn clipper-btn-sm"
-                              disabled={subtitling}
-                              onClick={() => void generateSubtitlesForClips([clip.id])}
-                            >
-                              Retry subtitles
-                            </button>
-                          )}
-
                           {job?.status === 'error' && (
                             <button
                               type="button"
                               className="clipper-btn clipper-btn-sm"
                               disabled={exportQueueRunning}
-                              onClick={() => requestExportClips([clip.id], true)}
+                              onClick={() => requestExportClips([clip.id])}
                             >
                               Retry MP4
                             </button>
@@ -1868,67 +1619,153 @@ export function ClipperWorkspace() {
                   })}
                 </div>
               </aside>
+              {activeClip && <aside className="clipper-card clipper-review-panel" aria-label="Active clip actions">
+                <span className="clipper-review-kicker">Clip {clips.findIndex(clip => clip.id === activeClip.id) + 1} of {clips.length}</span>
+                <h2>{activeClip.title}</h2>
+                <p>{activeClip.score !== undefined ? 'Score ' + activeClip.score.toFixed(1) + ' · ' : ''}{formatPreciseClock(activeClip.end - activeClip.start)} · From {formatClock(activeClip.start)}</p>
+                <div className="clipper-review-actions">
+                  <button className="clipper-btn clipper-btn-primary" disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)} onClick={() => requestExportClips([activeClip.id])}><Download size={16}/> Render MP4</button>
+                  <button className="clipper-btn" disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)} onClick={() => handleOpenInCaptionerClick(activeClip)}><ArrowUpRight size={16}/>{handoffClipId === activeClip.id ? `Opening (${handoffProgress?.percent ?? 0}%)…` : 'Open in editor'}</button>
+                  <button className="clipper-btn" aria-pressed={Boolean(activeClip.favorite)} disabled={busyDiscovering} onClick={() => setClips(items => items.map(clip => clip.id === activeClip.id ? { ...clip, favorite: !clip.favorite } : clip))}><Heart size={16} fill={activeClip.favorite ? 'currentColor' : 'none'}/>{activeClip.favorite ? 'Remove favourite' : 'Add to favourites'}</button>
+                </div>
+                <p className="clipper-key-hint">↑ ↓ Change clip · Space Play · D Render</p>
+                <div className="clipper-post">
+                  <h3>Text for your post</h3>
+                  <div role="group" aria-label="Post platform" className="clipper-view-switch">
+                    {(['YouTube', 'Instagram', 'TikTok'] as const).map(name => <button key={name} className="clipper-btn clipper-btn-sm" aria-pressed={platform === name} onClick={() => setPlatform(name)}>{name}</button>)}
+                  </div>
+                  <p>{platform === 'YouTube' ? activeClip.title : activeClip.title + (platform === 'Instagram' ? ' #reels' : ' #shortvideo')}</p>
+                  <button className="clipper-btn" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(platform === 'YouTube' ? activeClip.title : activeClip.title + (platform === 'Instagram' ? ' #reels' : ' #shortvideo'));
+                      setNotice('Post text copied.');
+                    } catch { setError('Could not copy post text.'); }
+                  }}><Copy size={14}/> Copy text</button>
+                </div>
+              </aside>}
             </div>
-            <ClipperSourceTimeline file={source?.file} clips={clips} activeId={activeClip?.id}
-              duration={totalDuration} currentTime={currentTime} minimum={MIN_CLIP_SECONDS}
-              disabled={Boolean(handoffClipId) || exportQueueRunning}
-              onSelect={selectClip} onTrim={updateActiveClip} />
+            <section className="clipper-card clipper-settings-panel" aria-label="Clip settings">
+              <div className="clipper-panel-head">
+                <h2>Clip settings</h2>
+                <span className="clipper-settings-hint">Language and script guide clip discovery and editor captions.</span>
+              </div>
+              <div className="clipper-settings-body">
+                <fieldset className="clipper-settings-group" disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)}>
+                  <legend>Language &amp; framing</legend>
+                  <div className="clipper-setup-inline">
+                    <label className="clipper-setup-field">
+                      <span>Subtitle language</span>
+                      <select
+                        aria-label="Setup spoken language"
+                        value={setupConfig.language}
+                        onChange={e =>
+                          setSetupConfig(prev => ({
+                            ...prev,
+                            language: e.target.value as ClipperTranscriptLang,
+                          }))
+                        }
+                      >
+                        <option value="auto">Auto (EN/HI)</option>
+                        <option value="en">English</option>
+                        <option value="hi">Hindi (हिन्दी)</option>
+                      </select>
+                    </label>
+
+                    <label className="clipper-setup-field">
+                      <span>Writing system</span>
+                      <select
+                        aria-label="Setup writing system"
+                        value={setupConfig.writingSystem}
+                        onChange={e =>
+                          setSetupConfig(prev => ({
+                            ...prev,
+                            writingSystem: e.target.value as ClipperWritingSystem,
+                          }))
+                        }
+                      >
+                        <option value="roman">Roman (Hinglish)</option>
+                        <option value="devanagari">Devanagari (देवनागरी)</option>
+                      </select>
+                    </label>
+
+                    <div className="clipper-setup-field">
+                      <span>Aspect ratio</span>
+                      <div className="clipper-pill-row" role="group" aria-label="Aspect ratio">
+                        {(['9:16', '1:1', '16:9'] as ClipperAspectRatio[]).map(ratio => (
+                          <button
+                            key={ratio}
+                            type="button"
+                            className="clipper-pill-btn"
+                            aria-pressed={setupConfig.aspectRatio === ratio}
+                            onClick={() => setSetupConfig(prev => ({ ...prev, aspectRatio: ratio }))}
+                          >
+                            {ratio}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                  </div>
+                </fieldset>
+                <fieldset className="clipper-settings-group" disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId) || tracking}>
+                  <legend>Clip discovery</legend>
+                  <div className="clipper-setup-inline">
+                    <div className="clipper-setup-field">
+                      <span>Clip length</span>
+                      <div className="clipper-pill-row" role="group" aria-label="Clip length">
+                        {(
+                          [
+                            { id: 'auto', label: 'Auto' },
+                            { id: 'under30', label: 'Under 30s' },
+                            { id: '30to60', label: '30–60s' },
+                            { id: '60to90', label: '60–90s' },
+                          ] as Array<{ id: ClipperLengthPreset; label: string }>
+                        ).map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="clipper-pill-btn"
+                            aria-pressed={discoveryOptions.clipLength === opt.id}
+                            onClick={() => setDiscoveryOptions(prev => ({ ...prev, clipLength: opt.id }))}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="clipper-setup-field">
+                      <span>Number of clips</span>
+                      <div className="clipper-pill-row" role="group" aria-label="Number of clips">
+                        {(['auto', 3, 4, 5, 8] as ClipperCountOption[]).map(opt => (
+                          <button
+                            key={String(opt)}
+                            type="button"
+                            className="clipper-pill-btn"
+                            aria-pressed={discoveryOptions.clipCount === opt}
+                            onClick={() => setDiscoveryOptions(prev => ({ ...prev, clipCount: opt }))}
+                          >
+                            {opt === 'auto' ? 'Auto' : String(opt)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button type="button" className="clipper-btn clipper-btn-primary clipper-apply-discovery"
+                      disabled={discoveryOptions.clipCount === setupConfig.clipCount && discoveryOptions.clipLength === setupConfig.clipLength}
+                      onClick={() => source && void runLocalDiscovery(source, cues, { ...setupConfig, ...discoveryOptions }, clips, activeClip)}>
+                      <RefreshCw size={13} aria-hidden="true" /> Apply changes
+                    </button>
+                  </div>
+                </fieldset>
+              </div>
+            </section>
+
+
           </>
         )}
       </div>
 
-      {/* Explicit choice when downloading clips that don't have subtitles yet */}
-      {pendingExportModal && (
-        <div
-          className="clipper-modal-backdrop"
-          role="presentation"
-          onClick={e => {
-            if (e.target === e.currentTarget) setPendingExportModal(null);
-          }}
-        >
-          <div className="clipper-modal" role="dialog" aria-modal="true" aria-labelledby="missing-sub-title">
-            <h3 id="missing-sub-title">
-              {pendingExportModal.missingCount} clip
-              {pendingExportModal.missingCount === 1 ? '' : 's'} without subtitles
-            </h3>
-            <p>
-              Would you like to generate subtitles for the missing clips first, or export clean trimmed MP4s without subtitles?
-            </p>
-            <div className="clipper-modal-actions">
-              <button
-                type="button"
-                className="clipper-btn"
-                onClick={() => setPendingExportModal(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="clipper-btn"
-                onClick={() => {
-                  const ids = pendingExportModal.clipIds;
-                  setPendingExportModal(null);
-                  requestExportClips(ids, true);
-                }}
-              >
-                Download without subtitles
-              </button>
-              <button
-                type="button"
-                className="clipper-btn clipper-btn-primary"
-                onClick={async () => {
-                  const ids = pendingExportModal.clipIds;
-                  setPendingExportModal(null);
-                  const updated = await generateSubtitlesForClips(ids);
-                  requestExportClips(ids, true, updated);
-                }}
-              >
-                Generate subtitles first
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

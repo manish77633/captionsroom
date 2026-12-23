@@ -86,6 +86,7 @@ export interface PersistedClipperClip {
   reason?: string;
   source: 'suggested' | 'manual';
   thumbnailDataUrl?: string;
+  favorite?: boolean;
   subtitleStatus: 'none' | 'generating' | 'ready' | 'stale' | 'error';
   subtitleError?: string;
   editor?: Editor;
@@ -100,6 +101,7 @@ export interface PersistedClipperSession {
   sourceKind: 'local' | 'youtube';
   localFile?: File;
   localName?: string;
+  projectName?: string;
   localDuration?: number;
   localWidth?: number;
   localHeight?: number;
@@ -122,7 +124,7 @@ export interface PersistedClipperSession {
     language: 'auto' | 'en' | 'hi';
     writingSystem: 'roman' | 'devanagari';
     clipLength: 'auto' | 'under30' | '30to60' | '60to90';
-    clipCount: 'auto' | 3 | 5 | 8;
+    clipCount: 'auto' | 3 | 4 | 5 | 8;
     aspectRatio: '9:16' | '1:1' | '16:9';
     templateName: string;
   };
