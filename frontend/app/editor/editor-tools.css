@@ -386,3 +386,53 @@
   .timeline-lane-labels .track-remove { margin-inline-start: 0; }
   .timeline-lane-labels > span:has(.track-remove) > svg { display: none; }
 }
+
+.editor-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.editor-mode-switch span.active,
+.editor-mode-switch a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.4;
+}
+.editor-mode-switch span.active {
+  background: #14532d;
+  color: #ffffff;
+}
+.editor-mode-switch a {
+  color: inherit;
+  opacity: 0.78;
+}
+.editor-mode-switch a:hover {
+  opacity: 1;
+}
+
+.editor-back-clipper {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(20, 83, 45, 0.35);
+  color: #ecfdf5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.editor-back-clipper:hover {
+  background: rgba(20, 83, 45, 0.65);
+}

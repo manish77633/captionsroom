@@ -25,7 +25,7 @@ export type BrowserCustomFont={family:string;bytes:ArrayBuffer};
 export type BrowserBrollAsset={id:string;kind:'image'|'video';blob:Blob};
 type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
   customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];replacementAudio?:Blob};
-type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob};
+type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number}|{kind:'analyze';file:Blob;binSeconds?:number};
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
 export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob} | {error:string};
 
@@ -100,9 +100,28 @@ async function cachedSpeech(file:Blob,signal:AbortSignal){
   }
 }
 
-export async function browserMedia(kind:MediaRequest['kind'],file:Blob,signal:AbortSignal){
+export async function browserMedia(kind:'proxy'|'speech'|'transcription',file:Blob,signal:AbortSignal){
   if(kind==='proxy') return runWorker({kind,file},signal);
   const wav=await cachedSpeech(file,signal);
   if(kind==='speech') return wav;
   return runWorker({kind:'transcription',file:wav},signal);
+}
+
+export async function browserTrimClip(
+  file:Blob,
+  start:number,
+  end:number,
+  signal:AbortSignal,
+  report?:(progress:PreviewExportProgress)=>void,
+){
+  return runWorker({kind:'trim',file,start,end},signal,report);
+}
+
+export async function browserAnalyzeAudioEnergy(
+  file:Blob,
+  signal:AbortSignal,
+  binSeconds=0.5,
+):Promise<{binSeconds:number;duration:number;bins:number[]}>{
+  const blob=await runWorker({kind:'analyze',file,binSeconds},signal);
+  return JSON.parse(await blob.text()) as {binSeconds:number;duration:number;bins:number[]};
 }

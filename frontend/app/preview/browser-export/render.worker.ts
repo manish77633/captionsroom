@@ -121,7 +121,77 @@ async function render(request:BrowserExportRequest){
   using input=new Input({source:new BlobSource(request.file),formats:ALL_FORMATS});
   const [picture,audio]=await Promise.all([input.getPrimaryVideoTrack(),input.getPrimaryAudioTrack()]);
   const duration=await input.computeDuration([picture,audio].filter(track=>track!==null));
-  if(!Number.isFinite(duration) || duration<=0 || duration>maxBrowserMediaSeconds+.001){
+  if(!Number.isFinite(duration) || duration<=0){
+    throw new Error('Could not read the selected media duration.');
+  }
+  if(request.kind==='analyze'){
+    const binSeconds=Math.max(0.2,Math.min(2,request.binSeconds??0.5));
+    const binCount=Math.max(1,Math.ceil(duration/binSeconds));
+    const sumSq=new Float64Array(binCount);
+    const counts=new Uint32Array(binCount);
+    if(audio && (await audio.canDecode())){
+      const aSink=new AudioSampleSink(audio);
+      for await (const aSample of aSink.samples(0,duration)){
+        const frames=aSample.numberOfFrames;
+        const sr=aSample.sampleRate || 48000;
+        const t0=Math.max(0,aSample.timestamp);
+        const ch0=new Float32Array(frames);
+        aSample.copyTo(ch0,{planeIndex:0,format:'f32-planar'});
+        // Stride by 8 samples for ultra-fast envelope scanning with negligible accuracy loss.
+        for(let f=0;f<frames;f+=8){
+          const idx=Math.min(binCount-1,Math.floor((t0+f/sr)/binSeconds));
+          const v=ch0[f];
+          sumSq[idx]+=v*v;
+          counts[idx]+=1;
+        }
+        aSample.close();
+      }
+    }
+    const bins=Array.from({length:binCount},(_,i)=>counts[i]>0?Number(Math.sqrt(sumSq[i]/counts[i]).toFixed(5)):0);
+    return new Blob([JSON.stringify({binSeconds,duration,bins})],{type:'application/json'});
+  }
+  if(request.kind==='trim'){
+    if(!picture || !(await picture.canDecode()) || typeof VideoEncoder==='undefined'){
+      throw new Error('This browser cannot trim or encode the selected video with WebCodecs.');
+    }
+    const trimStart=Math.max(0,Math.min(request.start,duration));
+    const trimEnd=Math.max(trimStart,Math.min(request.end,duration));
+    const clipLen=trimEnd-trimStart;
+    if(clipLen<0.25) throw new Error('Choose a clip at least 0.25 seconds long.');
+    if(clipLen>maxBrowserMediaSeconds+.001) throw new Error('Trimmed clips must be 15 minutes or shorter.');
+    const target=new BufferTarget();
+    const output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
+    const hasAudio=Boolean(audio && (await audio.canDecode()));
+    const trimmed=await Conversion.init({
+      input,
+      output,
+      tracks:'primary',
+      trim:{start:trimStart,end:trimEnd},
+      video:{
+        codec:'avc',
+        quality:new Quality('high'),
+        keyFrameInterval:2,
+        allowTransformationMetadata:false,
+      },
+      audio:hasAudio?{codec:'aac',quality:new Quality('high')}:{discard:true},
+      showWarnings:false,
+    });
+    if(!trimmed.isValid || trimmed.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
+      throw new Error('This browser could not trim the selected clip.');
+    }
+    let previous=-1;
+    trimmed.onProgress=progress=>{
+      const percent=Math.floor(progress*100);
+      if(percent===previous) return;
+      previous=percent;
+      send({progress:{stage:percent>=100?'finalizing':'rendering',percent:Math.min(99,percent)}});
+    };
+    send({progress:{stage:'rendering',percent:0}});
+    await trimmed.execute();
+    if(!target.buffer) throw new Error('The browser produced no trimmed MP4 data.');
+    return new Blob([target.buffer],{type:'video/mp4'});
+  }
+  if(duration>maxBrowserMediaSeconds+.001){
     throw new Error('Choose media up to 15 minutes long.');
   }
   if(request.kind==='speech' || request.kind==='transcription'){

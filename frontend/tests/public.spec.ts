@@ -50,7 +50,7 @@ test('a saved draft accepts a replacement video and retains its timed subtitles'
 test('the landing page leads to signup and account recovery',async({page})=>{
   await page.goto('/');
   await expect(page.getByRole('heading',{level:1})).toBeVisible();
-  await page.getByRole('link',{name:'Get started',exact:true}).first().click();
+  await page.getByRole('link',{name:'Start captioning',exact:true}).first().click();
   await expect(page.getByRole('heading',{name:'Create your account'})).toBeVisible();
   await expect(page.getByLabel('Email')).toBeVisible();
   await page.getByRole('link',{name:'Back to log in'}).click();
@@ -63,11 +63,12 @@ test('the landing page fits a mobile viewport',async({page})=>{
   await page.goto('/');
   await expect(page.getByRole('heading',{level:1})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
 });
 
 test('the public editor edits, styles, saves and exports sample captions',async({page})=>{
   await page.goto('/');
-  await page.getByRole('link',{name:'Try the editor',exact:true}).first().click();
+  await page.getByRole('link',{name:'Try sample editor',exact:true}).first().click();
   await expect(page).toHaveURL(/\/preview$/);
   await expect(page.locator('.frame video')).toHaveAttribute('src','/mr-finance-demo.mp4');
   await expect(page.locator('.compact-caption')).toHaveCount(28);
@@ -218,19 +219,42 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
 
 
 
-test('landing landmarks and scrollable export sample stay keyboard accessible without stale animation warnings',async({page})=>{
-  const stale:string[]=[];
-  page.on('console',message=>{
-    if(message.type()==='warning'&&message.text().includes('cr-export-diagram')) stale.push(message.text());
-  });
+test('the landing hero embeds an independent light editor with Roman captions and real waveform',async({page})=>{
   await page.goto('/');
-  const landmark=page.getByRole('main');
-  await expect(landmark.getByRole('heading',{level:1})).toBeVisible();
-  const sample=landmark.getByRole('region',{name:'Sample SRT text'});
-  await sample.focus();
-  await expect(sample).toBeFocused();
-  await expect(landmark.locator('.cr-cover-card[aria-pressed=true] .cr-cover-line')).toHaveAttribute('aria-hidden','true');
-  await landmark.getByRole('button',{name:'Next template'}).click();
-  await expect(landmark.locator('.cr-cover-card[aria-pressed=true]')).toHaveCount(1);
-  expect(stale).toEqual([]);
+  const hero=page.getByRole('region',{name:'Interactive Captionroom editor'});
+  await expect(hero.locator('.workspace-light')).toBeVisible();
+  for(const [name,key] of [['Resize editing rail','Home'],['Resize inspector panel','Home'],['Resize caption list','End']]){
+    const divider=hero.getByRole('separator',{name,exact:true});
+    await divider.press(key);
+    await expect.poll(()=>divider.evaluate((element,bound)=>element.getAttribute('aria-valuenow')===element.getAttribute(bound),key==='Home'?'aria-valuemin':'aria-valuemax')).toBe(true);
+  }
+  const tracks=hero.locator('.timeline');
+  for(const lane of ['.timeline-video-lane','.timeline-audio-lane']){
+    expect(await tracks.evaluate((element,selector)=>{
+      const bounds=element.getBoundingClientRect();
+      const track=element.querySelector(selector)!.getBoundingClientRect();
+      return track.height>0 && track.top>=bounds.top && track.bottom<=bounds.bottom;
+    },lane)).toBe(true);
+  }
+  const tabs=hero.locator('.inspector-tabs');
+  expect(await tabs.evaluate(element=>Array.from(element.querySelectorAll('button span')).every(label=>{
+    const bounds=label.getBoundingClientRect();
+    const button=label.closest('button')!.getBoundingClientRect();
+    return bounds.left>=button.left && bounds.right<=button.right;
+  }))).toBe(true);
+  await expect(hero.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',/apna ghar kharidne ka dream/i);
+  await expect(hero.locator('.compact-caption').first()).not.toHaveAttribute('data-caption-text',/[\u0900-\u097f]/u);
+  await expect(hero.getByRole('img',{name:'Audio waveform'}).locator('path')).toHaveAttribute('d',/^M/);
+  const video=hero.locator('.frame video');
+  await video.click();
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeGreaterThan(0);
+  await hero.getByRole('button',{name:'Pause',exact:true}).click();
+  await hero.locator('.compact-caption').first().getByRole('button',{name:'Edit line or word style'}).click();
+  await hero.getByRole('textbox',{name:'Caption text'}).fill('Apna dream ghar.');
+  await expect(hero.locator('.frame .video-caption')).toContainText('Apna dream ghar.',{useInnerText:true});
+  await hero.getByRole('button',{name:/^templates$/i}).click();
+  await hero.getByRole('button',{name:'Liquid Glass',exact:true}).click();
+  await expect(hero.getByRole('region',{name:'Liquid Glass settings'})).toBeVisible();
+  await page.goto('/preview');
+  await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text',/[\u0900-\u097f]/u);
 });

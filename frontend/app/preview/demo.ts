@@ -1,4 +1,5 @@
 import { editorSchema, templates } from '../../../shared/editor';
+import { romanizeHindi } from '../../../shared/roman-hindi';
 import captions from './demo-captions.json';
 
 export const demoMedia={
@@ -7,3 +8,16 @@ export const demoMedia={
 };
 
 export const demoEditor=editorSchema.parse({style:{...templates['Speech highlight'],size:4.6},captions});
+
+const conversationalWords:Record<string,string>={
+  सपना:'dream', सपने:'dream', बजट:'budget', पैसों:'funds', सुविधा:'option', लोन:'loan', फाइनेंस:'Finance',
+};
+
+function landingWord(text:string){
+  return text.replace(/\p{Script=Devanagari}+/gu,word=>conversationalWords[word]??romanizeHindi(word))
+    .replace(/।/g,'.');
+}
+
+export const landingDemoEditor={...demoEditor,style:{...demoEditor.style,font:'Figtree' as const},captions:demoEditor.captions.map(cue=>({
+  ...cue,text:landingWord(cue.text),words:cue.words?.map(word=>({...word,text:landingWord(word.text)})),
+}))};

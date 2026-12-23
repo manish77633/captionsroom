@@ -1,4 +1,4 @@
-body:has(.studio) {
+body:has(.studio):not(:has(.landing-studio)) {
   overflow: hidden;
   overscroll-behavior: none;
   --canvas: #08090a;

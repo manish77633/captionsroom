@@ -76,3 +76,87 @@ export async function listLocalExports(owner:string){
   const exports=await accessPreviewStore(exportStore,IDBKeyRange.bound(owner+':',owner+':\uffff')) as LocalExport[];
   return exports.sort((a,b)=>b.createdAt-a.createdAt);
 }
+
+export interface PersistedClipperClip {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+  score?: number;
+  reason?: string;
+  source: 'suggested' | 'manual';
+  thumbnailDataUrl?: string;
+  subtitleStatus: 'none' | 'generating' | 'ready' | 'stale' | 'error';
+  subtitleError?: string;
+  editor?: Editor;
+  editedInCaptioner?: boolean;
+  subtitleRange?: { start: number; end: number };
+}
+
+export interface PersistedClipperSession {
+  version: 1;
+  updatedAt: number;
+  sourceKind: 'local' | 'youtube';
+  localFile?: File;
+  localName?: string;
+  localDuration?: number;
+  localWidth?: number;
+  localHeight?: number;
+  sourceThumbnail?: string;
+  youtubeData?: {
+    videoId: string;
+    title: string;
+    author: string;
+    thumbnailUrl: string;
+    duration: number | null;
+    transcriptAvailable: boolean;
+    transcriptLanguage?: string;
+    note?: string;
+  };
+  cues: Array<{ start: number; end: number; text: string; words?: Array<{ start: number; end: number; text: string }> }>;
+  clips: PersistedClipperClip[];
+  selectedIds: string[];
+  activeId: string | null;
+  setup: {
+    language: 'auto' | 'en' | 'hi';
+    writingSystem: 'roman' | 'devanagari';
+    clipLength: 'auto' | 'under30' | '30to60' | '60to90';
+    clipCount: 'auto' | 3 | 5 | 8;
+    aspectRatio: '9:16' | '1:1' | '16:9';
+    templateName: string;
+  };
+}
+
+const clipperSessionKey = 'captionroom-clipper-session-v1';
+
+export async function saveClipperSession(session: PersistedClipperSession | null) {
+  await accessPreviewStore(mediaStore, clipperSessionKey, session);
+}
+
+export async function loadClipperSession(): Promise<PersistedClipperSession | undefined> {
+  return (await accessPreviewStore(mediaStore, clipperSessionKey)) as PersistedClipperSession | undefined;
+}
+
+/**
+ * Syncs an edited Captioner draft back into the matching clip inside the saved Clipper session
+ * so returning to /clipper and batch downloading uses the edited captions and template.
+ */
+export async function syncClipperClipEditor(clipId: string, editor: Editor) {
+  const session = await loadClipperSession();
+  if (!session) return;
+  const idx = session.clips.findIndex(c => c.id === clipId);
+  if (idx < 0) return;
+  const updatedClips = session.clips.map(clip =>
+    clip.id === clipId
+      ? {
+          ...clip,
+          editor,
+          editedInCaptioner: true,
+          subtitleStatus: editor.captions.length ? ('ready' as const) : ('none' as const),
+          subtitleError: undefined,
+          subtitleRange: { start: clip.start, end: clip.end },
+        }
+      : clip,
+  );
+  await saveClipperSession({ ...session, updatedAt: Date.now(), clips: updatedClips });
+}

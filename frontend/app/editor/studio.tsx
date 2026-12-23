@@ -240,7 +240,7 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink}:{
+export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
@@ -248,6 +248,8 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
   browserBeta?:boolean;
   proxyVideo?:string;
   rendererLink?:{href:string;label:string};
+  embedded?:boolean;
+  onReturnToClipper?:()=>Promise<void>;
   exportProjectId?:string;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
@@ -269,14 +271,16 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
     preview={media ?? demoMedia} exportProjectId={exportProjectId} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
-    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink}/>;
+    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink} embedded={embedded} onReturnToClipper={onReturnToClipper}/>;
 }
 
-function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink}:{
+function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper}:{
   exportProjectId?:string;
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   browserOnly?:boolean;browserBeta?:boolean;proxyVideo?:string;
   rendererLink?:{href:string;label:string};
+  embedded?:boolean;
+  onReturnToClipper?:()=>Promise<void>;
   onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
@@ -360,10 +364,13 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [captionsWidth,setCaptionsWidth]=useState<number>();
   const [inspectorWidth,setInspectorWidth]=useState<number>();
   const [editorWidth,setEditorWidth]=useState(1200);
-  const maxInspectorWidth=Math.max(190,editorWidth-450);
-  const effectiveInspectorWidth=Math.min(inspectorWidth??Math.round(editorWidth*.23),maxInspectorWidth);
-  const maxCaptionsWidth=Math.max(260,editorWidth-effectiveInspectorWidth-190);
-  const effectiveCaptionsWidth=Math.min(captionsWidth??Math.round(editorWidth*.52),maxCaptionsWidth);
+  const minInspectorWidth=embedded ? 280 : 190;
+  const minCaptionsWidth=embedded ? 330 : 260;
+  const maxInspectorWidth=Math.max(minInspectorWidth,editorWidth-minCaptionsWidth-190);
+  const effectiveInspectorWidth=clamp(inspectorWidth??Math.round(editorWidth*(embedded ? .29 : .23)),minInspectorWidth,maxInspectorWidth);
+  const maxCaptionsWidth=Math.max(minCaptionsWidth,editorWidth-effectiveInspectorWidth-190);
+  const effectiveCaptionsWidth=clamp(captionsWidth??Math.round(editorWidth*(embedded ? .34 : .52)),minCaptionsWidth,maxCaptionsWidth);
+  const timelineReserve=embedded ? 120+trackHeight*3 : 170;
   const [captionHeight,setCaptionHeight]=useState<number>();
   const [expandedHeight,setExpandedHeight]=useState<number>();
   const [expandedCaptionsWidth,setExpandedCaptionsWidth]=useState<number>();
@@ -430,7 +437,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>(embedded ? 'style' : 'templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -1540,14 +1547,15 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       setDefaultCaptionHeight(pane.offsetHeight);
       setMeasuredCaptionsWidth(pane.offsetWidth);
       const grid=rail.parentElement;
-      setMaxCaptionHeight(Math.max(145,(rail.clientHeight || (grid?.clientHeight??0)-25)-170));
+      const height=embedded && timelineExpanded?(grid?.clientHeight??0):rail.clientHeight || (grid?.clientHeight??0)-25;
+      setMaxCaptionHeight(Math.max(145,height-timelineReserve-(embedded?12:0)));
       if(grid) setEditorWidth(grid.clientWidth-parseFloat(getComputedStyle(grid).paddingInlineStart)-parseFloat(getComputedStyle(grid).paddingInlineEnd));
     });
     observer.observe(pane);
     observer.observe(rail);
     if(rail.parentElement) observer.observe(rail.parentElement);
     return ()=>observer.disconnect();
-  },[]);
+  },[embedded,timelineExpanded,timelineReserve]);
   useEffect(()=>{
     const grid=editorGrid.current, picker=mobilePanePicker.current;
     const handle=grid?.querySelector<HTMLElement>('.mobile-pane-divider');
@@ -1585,8 +1593,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const maxMobilePreview=mobilePaneSpace-Math.min(156,Math.round(mobilePaneSpace*.42));
   const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
 
-  return <main className="studio">
-    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link><span className="project-name">{project.name}</span></div>
+  const StudioRoot=embedded ? 'div' : 'main';
+  return <StudioRoot className="studio">
+    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" onClick={()=>void onReturnToClipper()}>← Back to Clipper</button>}{!embedded && !onReturnToClipper && <nav className="editor-mode-switch" aria-label="Workspace mode"><span className="active">Captioner</span><Link href={exportProjectId?`/clipper?scope=${encodeURIComponent(exportProjectId)}`:'/clipper'}><Scissors size={13}/>Clipper</Link></nav>}<span className="project-name">{project.name}</span></div>
       <div className="row editor-nav-actions"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}
           title={preview?'Save draft':'Save'} disabled={busy || mediaBusy || !duration}
@@ -1603,7 +1612,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
       '--mobile-preview-height':mobilePaneSpace?mobilePreviewHeight+'px':undefined,
       '--expanded-height':expandedHeight===undefined?undefined:expandedHeight+'px',
-      '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:expandedCaptionsWidth+'px'} as CSSProperties}>
+      '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:clamp(expandedCaptionsWidth,minCaptionsWidth,maxCaptionsWidth)+'px',
+      '--captions-min-width':minCaptionsWidth+'px','--timeline-reserve':timelineReserve+'px'} as CSSProperties}>
       <div className="editing-rail">
       <aside className="panel captions" ref={captionPane}><div className="pane-title"><Captions size={18}/><h2>Captions</h2>
         {(!preview || previewTranscriber || onRequestGeneration) && <button type="button" className="caption-generate-toggle"
@@ -1803,7 +1813,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         </div>
       </div>
       <PaneDivider label="Resize editing rail" axis="x"
-        value={timelineExpanded?Math.min(measuredCaptionsWidth,maxCaptionsWidth):effectiveCaptionsWidth} min={260} max={maxCaptionsWidth}
+        value={timelineExpanded?clamp(measuredCaptionsWidth,minCaptionsWidth,maxCaptionsWidth):effectiveCaptionsWidth} min={minCaptionsWidth} max={maxCaptionsWidth}
         onResize={timelineExpanded?setExpandedCaptionsWidth:setCaptionsWidth}/>
       <section className="panel monitor" ref={monitor} data-theater={theater || undefined}>
         {project.video && <div className="preview-toolbar" role="group" aria-label="Preview options">
@@ -1824,7 +1834,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {project.video ? <div className="frame" ref={stage} style={{aspectRatio:project.width+'/'+project.height,
           width:'min(100%, calc(var(--frame-height-limit, 450px) * '+((project.width || 1)/(project.height || 1))+'))'}}>
           <div className="video-picture" style={pictureStyle}>
-          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} preload="metadata" playsInline autoPlay={repeatPlayback} loop={repeatPlayback}
+          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback} loop={repeatPlayback}
             onClick={togglePlayback} style={{cursor:'pointer'}}
             onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
             onLoadedMetadata={event=>{
@@ -1835,7 +1845,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 player.currentTime=Math.min(restorePlayhead.current,player.duration);
                 restorePlayhead.current=undefined;
               }
-              if(repeatPlayback && player.paused) void player.play().catch(error=>{
+              if(!embedded && repeatPlayback && player.paused) void player.play().catch(error=>{
                 if(error?.name!=='NotAllowedError' || player!==video.current || player.muted) return;
                 player.muted=true;
                 setMonitorMuted(true);
@@ -1958,7 +1968,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {([['captions','Captions',Captions],['timeline','Timeline',Clapperboard],['inspector','Inspector',Type]] as const).map(([id,label,Icon])=>
           <button key={id} type="button" aria-pressed={compactPane===id} onClick={()=>setCompactPane(id)}><Icon aria-hidden="true" size={14}/>{label}</button>)}
       </div>
-      <PaneDivider label="Resize inspector panel" axis="x" direction={-1} value={effectiveInspectorWidth} min={190} max={maxInspectorWidth} onResize={setInspectorWidth}/>
+      <PaneDivider label="Resize inspector panel" axis="x" direction={-1} value={effectiveInspectorWidth} min={minInspectorWidth} max={maxInspectorWidth} onResize={setInspectorWidth}/>
       <aside className="panel inspector">
         {!exportOpen ? <><div className="inspector-nav">
           <div className="inspector-modes" role="group" aria-label="Inspector mode">
@@ -2373,6 +2383,6 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  </main>;
+  </StudioRoot>;
 }
 
