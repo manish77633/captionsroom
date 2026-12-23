@@ -15,17 +15,33 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
 
     await page.getByLabel('Choose video for Clipper').setInputFiles(sampleVideoPath);
 
-    // Source filename & duration displayed, required review banner appears, and >=3 auto clips generated
+    // Source filename is displayed and at least three clips are generated.
     await expect(page.getByText('mr-finance-demo.mp4')).toBeVisible({ timeout: 30_000 });
-    await expect(
-      page.getByText(
-        'Review your clips and adjust the start or end if you’d like. You can also keep the suggested cuts and add subtitles right away.',
-      ),
-    ).toBeVisible({ timeout: 30_000 });
-
     const items = page.locator('.clipper-item');
-    const count = await items.count();
-    expect(count).toBeGreaterThanOrEqual(3);
+    await expect(items.nth(2)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.clipper-filmstrip img')).toHaveCount(10, { timeout: 30_000 });
+    const overview = page.getByRole('region', { name: 'All clips timeline' });
+    await expect(overview.locator('.clipper-source-strip')).toHaveCount(await items.count());
+    await overview.scrollIntoViewIfNeeded();
+    await expect(overview.locator('.clipper-source-strip').first().locator('img')).toHaveCount(4, { timeout: 30_000 });
+    await overview.getByRole('button', { name: /^Clip 2 / }).click();
+    await expect(items.nth(1).locator('.clipper-item-select-btn')).toHaveAttribute('aria-pressed', 'true');
+    await overview.getByRole('slider', { name: 'Source timeline zoom' }).fill('4');
+    const currentIn = Number(await page.getByLabel('Start (s)').inputValue());
+    const sourceHandle = overview.getByRole('button', { name: 'Trim source clip start' });
+    await sourceHandle.press('ArrowRight');
+    await expect(page.getByLabel('Start (s)')).toHaveValue(String(Math.round((currentIn+.5)*100)/100));
+    await sourceHandle.press('ArrowLeft');
+    await page.getByRole('button', { name: 'Safe View', exact: true }).click();
+    await expect(page.locator('.clipper-player-frame .safe-guide')).toBeVisible();
+    await page.getByRole('button', { name: 'Safe View presets' }).click();
+    await page.getByRole('button', { name: 'YouTube Shorts' }).click();
+    await expect(page.locator('.clipper-player-frame .safe-guide')).toHaveAttribute('data-profile', 'shorts');
+    await page.getByLabel('Alignment guides').selectOption('thirds');
+    await expect(page.locator('.clipper-preview-grid')).toHaveAttribute('data-grid', 'thirds');
+    await page.getByRole('button', { name: 'Setup' }).click();
+    await expect(page.getByRole('radio', { name: 'Shadow plate' }).locator('.clipper-caption-overlay')).toContainText('Make');
+    await page.getByRole('button', { name: 'Setup' }).click();
 
     // Record Clip #2's original timestamp text before editing Clip #1
     const clip2OriginalRange = await items.nth(1).locator('.clipper-item-top span').first().textContent();
@@ -39,6 +55,33 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await expect(items.nth(0)).toContainText('00:10 – 00:18');
     const clip2AfterRange = await items.nth(1).locator('.clipper-item-top span').first().textContent();
     expect(clip2AfterRange).toBe(clip2OriginalRange);
+
+    await page.getByRole('button', { name: 'Show surrounding frames' }).click();
+    const startHandle = page.getByRole('slider', { name: 'Trim clip start' });
+    await startHandle.press('ArrowRight');
+    await expect(page.getByLabel('Start (s)')).toHaveValue('10.1');
+    await startHandle.scrollIntoViewIfNeeded();
+    const handleBox = await startHandle.boundingBox();
+    const trackBox = await page.locator('.clipper-timeline-track').boundingBox();
+    expect(handleBox && trackBox).toBeTruthy();
+    const x = handleBox!.x + handleBox!.width / 2;
+    const y = handleBox!.y + handleBox!.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(trackBox!.x + trackBox!.width * 0.1875, y, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => Number(await page.getByLabel('Start (s)').inputValue())).toBeCloseTo(9, 1);
+    await page.getByRole('button', { name: 'Fit selected clip' }).click();
+
+    const activateClip = items.first().locator('.clipper-item-select-btn');
+    for (const theme of ['Light', 'Dark']) {
+      await page.getByRole('button', { name: `${theme} theme` }).click();
+      await activateClip.hover();
+      await expect(activateClip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    await expect(page.locator('.clipper-page')).toHaveCSS('background-color', 'rgb(12, 17, 19)');
+    await page.setViewportSize({ width: 320, height: 720 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
   test('3. Generate subtitles for one selected clip (others untouched), then for all clips with live preview', async ({
@@ -68,6 +111,8 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
 
     // Live CaptionOverlay renders on the active clip preview
     await expect(page.locator('.clipper-caption-overlay')).toBeVisible();
+    await page.getByLabel('Caption alignment').selectOption('right');
+    await expect(page.locator('.clipper-player-frame .clipper-caption-overlay [style*="text-align: right"]')).toBeVisible();
 
     // Now generate for ALL clips -> Clip #2 also becomes Subtitles ready
     await page.getByRole('button', { name: new RegExp(`Generate subtitles for all clips \\(${total}\\)`) }).click();
@@ -221,23 +266,21 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await expect(page.getByText(/Ready to save \(2 MP4s\)/i)).toBeVisible({ timeout: 120_000 });
   });
 
-  test('6. Both landing pages (/ and /clip), switcher + Back/refresh, YouTube secondary flow, mobile layout & theme persistence', async ({
+  test('6. Both landing pages (/ and /clip), switcher + Back/refresh, upload-only entry, mobile layout & theme persistence', async ({
     page,
   }) => {
     test.setTimeout(90_000);
 
     // Start at Captioner homepage (/) -> switch to Clipper landing (/clip)
-    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
     const modeNav = page.getByRole('navigation', { name: 'Product mode' });
     await expect(modeNav.getByRole('link', { name: 'Captioner' })).toHaveAttribute('aria-current', 'page');
     await modeNav.getByRole('link', { name: 'Clipper' }).click();
     await page.waitForURL('**/clip');
 
-    // Verify Clipper landing story, primary CTA, and YouTube original-file requirement
+    // Verify Clipper landing story, primary CTA and upload-only entry
     await expect(page.getByRole('link', { name: /Find clips in my video/i }).first()).toBeVisible();
-    await expect(
-      page.getByText('For MP4 export, open the selected range with your original video file.'),
-    ).toBeVisible();
+    await expect(page.getByLabel('YouTube link')).toHaveCount(0);
 
     // Switch theme to Dark -> persists across refresh, navigation to /clipper, and browser Back
     await page.getByRole('button', { name: 'Dark theme' }).click();
@@ -256,54 +299,75 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.waitForURL(/\/$/);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
+    await page.setViewportSize({ width: 320, height: 720 });
+    const mobileTheme = page.getByRole('combobox', { name: 'Change theme' });
+    const landingHeader = page.locator('header').filter({ has: mobileTheme });
+    await expect(landingHeader.getByRole('link')).toHaveCount(3);
+    await expect(landingHeader.getByRole('button')).toHaveCount(0);
+    await expect(mobileTheme).toBeVisible();
+    expect(await landingHeader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await mobileTheme.selectOption('light');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    await landingHeader.getByRole('link', { name: 'Clipper' }).click();
+    await page.waitForURL('**/clip');
+    await expect(landingHeader.getByRole('link')).toHaveCount(3);
+    await expect(landingHeader.getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true }))
+      .toHaveAttribute('href', '/login?returnTo=%2Fclipper%2Fdashboard');
+    expect(await landingHeader.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+
     // Mobile 390px layout check on /clip & /clipper (zero horizontal overflow)
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/clip', { waitUntil: 'networkidle' });
+    await page.goto('/clip', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('link', { name: /Find clips in my video/i }).first()).toBeVisible();
     const clipLandingOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(clipLandingOverflow).toBeLessThanOrEqual(0);
 
-    await page.goto('/clipper', { waitUntil: 'networkidle' });
+    await page.goto('/clipper', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('button', { name: 'Load sample reel' })).toBeVisible();
     const clipperOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(clipperOverflow).toBeLessThanOrEqual(0);
 
-    // YouTube secondary flow check (manual fallback & short original file error)
-    await page.route('**/api/clipper/youtube', async route => {
-      await route.fulfill({
-        json: {
-          videoId: 'TESTYT12345',
-          title: 'Long Podcast Episode',
-          author: 'Creator',
-          thumbnailUrl: 'https://i.ytimg.com/vi/TESTYT12345/hqdefault.jpg',
-          duration: 120,
-          transcriptAvailable: true,
-          cues: [{ start: 60, end: 70, text: 'Late clip cue' }],
-          clips: [
-            {
-              id: 'yt-late',
-              title: 'Late moment beyond 44s',
-              start: 60,
-              end: 75,
-              score: 9.0,
-              reason: 'Hook',
-              source: 'suggested',
-            },
-          ],
-        },
-      });
+    // Old deep links land on the upload panel without requesting transcript metadata.
+    const transcriptRequests: string[] = [];
+    page.on('request', request => {
+      if (request.url().includes('/api/clipper/youtube')) transcriptRequests.push(request.url());
     });
-    await page.getByLabel('YouTube video link').fill('https://www.youtube.com/watch?v=TESTYT12345');
-    await page.getByRole('button', { name: 'Load link' }).click();
-    await expect(page.locator('.clipper-item')).toHaveCount(1);
-
-    // Trigger short original file error
+    await page.goto('/clipper?yt=TESTYT12345');
+    await expect(page.getByLabel('YouTube video link')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Load sample reel' })).toBeVisible();
+    await page.getByLabel('Choose video for Clipper').setInputFiles(sampleVideoPath);
+    await expect(page.locator('.clipper-item').first()).toBeVisible();
+    await page.getByLabel('End (s)').fill('15');
+    await page.getByLabel('Start (s)').fill('10');
+    expect(transcriptRequests).toEqual([]);
+    await expect(page.locator('.clipper-filmstrip img')).toHaveCount(10, { timeout: 30_000 });
+    const player = page.locator('.clipper-player-frame video');
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(10, 1);
+    await page.getByRole('button', { name: 'Setup' }).click();
+    await page.getByRole('button', { name: '1:1', exact: true }).click();
+    await page.getByRole('button', { name: 'Setup' }).click();
+    await expect(page.locator('.clipper-player-frame')).toHaveCSS('aspect-ratio', '1 / 1');
+    await page.getByRole('slider', { name: 'Clip playback position' }).fill('3');
+    await page.getByRole('button', { name: 'Trim end to playhead' }).click();
+    await expect(page.getByLabel('End (s)')).toHaveValue('13');
+    await page.getByRole('slider', { name: 'Clip playback position' }).fill('2.55');
+    await page.getByRole('button', { name: 'Play clip' }).click();
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => ({ paused: video.paused, time: Math.round(video.currentTime*10)/10 })))
+      .toEqual({ paused: true, time: 13 });
     await page.locator('.clipper-item').first().getByRole('button', { name: 'Open in Captioner' }).click();
-    await page.getByLabel('Select original video file for export').setInputFiles(sampleVideoPath);
-    await expect(page.locator('.clipper-banner-error')).toContainText(
-      /Selected clip starts at 01:00, but this video is only 00:4[34] long/i,
-    );
+    await page.waitForURL(/\/preview\?from=clipper/, { timeout: 45_000 });
+    await expect.poll(() => page.locator('video').first().evaluate((video: HTMLVideoElement) =>
+      video.videoWidth && video.videoHeight && video.videoWidth === video.videoHeight && video.duration < 3.2)).toBeTruthy();
+    await page.getByRole('button', { name: /Back to Clipper/i }).click();
+    await page.waitForURL('**/clipper');
+    await page.reload();
+    await expect(page.locator('.clipper-player-frame video')).toBeVisible();
+    await expect(page.getByLabel('End (s)')).toHaveValue('13');
   });
 });

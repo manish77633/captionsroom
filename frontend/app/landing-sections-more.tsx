@@ -8,8 +8,6 @@ import {
   FileCode2,
   FileText,
   Film,
-  Link2,
-  Sparkles,
   Subtitles,
 } from 'lucide-react';
 import {
@@ -17,11 +15,7 @@ import {
   LANDING_FAQ,
   RECURRING_CAPTION_TEXT,
   SAMPLE_POSTER_SRC,
-  SAMPLE_WAVEFORM_SRC,
-  YOUTUBE_DEMO_DURATION,
-  YOUTUBE_DEMO_SUGGESTIONS,
   type DeliveryFormatOption,
-  type DemoTranscriptLang,
 } from './landing-below-data';
 import s from './landing-below-hero.module.css';
 
@@ -61,229 +55,8 @@ function useInViewOnce(ref: React.RefObject<HTMLElement | null>, threshold = 0.2
   return seen;
 }
 
-function formatClock(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const m = String(Math.floor(safe / 60)).padStart(2, '0');
-  const rem = String(safe % 60).padStart(2, '0');
-  return `${m}:${rem}`;
-}
-
 /* ============================================================================
-   SECTION 4: Show what a YouTube link can do
-   ============================================================================ */
-export function YouTubeLinkSection() {
-  const sectionRef = useRef<HTMLElement>(null);
-  const inView = useInViewOnce(sectionRef, 0.2);
-  const reduced = useReducedMotionPref();
-
-  const [transcriptState, setTranscriptState] = useState<'available' | 'unavailable'>('available');
-  const [lang, setLang] = useState<DemoTranscriptLang>('auto');
-  const [selectedSuggestionId, setSelectedSuggestionId] = useState(YOUTUBE_DEMO_SUGGESTIONS[0].id);
-  const [manualStart, setManualStart] = useState(10);
-  const [manualEnd, setManualEnd] = useState(18);
-
-  const selectedSuggestion =
-    YOUTUBE_DEMO_SUGGESTIONS.find(item => item.id === selectedSuggestionId) ?? YOUTUBE_DEMO_SUGGESTIONS[0];
-
-  const activeStart = transcriptState === 'available' ? selectedSuggestion.start : manualStart;
-  const activeEnd = transcriptState === 'available' ? selectedSuggestion.end : manualEnd;
-  const leftPct = (activeStart / YOUTUBE_DEMO_DURATION) * 100;
-  const widthPct = Math.max(8, ((activeEnd - activeStart) / YOUTUBE_DEMO_DURATION) * 100);
-
-  return (
-    <section
-      ref={sectionRef}
-      id="youtube-link"
-      className={s.section}
-      data-visible={inView || reduced}
-      aria-labelledby="yt-heading"
-    >
-      <div className={s.container}>
-        <header className={s.sectionHeader}>
-          <p className={s.kicker}>Zero-VPS link discovery</p>
-          <h2 id="yt-heading" className={s.sectionTitle}>
-            Start with a YouTube link.
-          </h2>
-        </header>
-
-        <div className={s.ytSplitCard} data-connected={inView || reduced}>
-          {/* Left column: link field + language selector + state toggle */}
-          <div className={s.ytLeftCol}>
-            <div className={s.ytInputCard}>
-              <label className={s.ytFieldLabel} htmlFor="landing-yt-demo-url">
-                <Link2 size={14} aria-hidden="true" />
-                <span>YouTube link</span>
-              </label>
-              <input
-                id="landing-yt-demo-url"
-                type="text"
-                readOnly
-                value="https://youtu.be/mr-finance-home-guide"
-                className={s.ytReadonlyInput}
-              />
-
-              <div className={s.ytLangRow}>
-                <span className={s.ytFieldLabel}>Transcript language</span>
-                <div className={s.segmentedMini} role="group" aria-label="YouTube demo transcript language">
-                  {(
-                    [
-                      { id: 'auto', label: 'Auto' },
-                      { id: 'en', label: 'English' },
-                      { id: 'hi', label: 'Hindi' },
-                    ] as const
-                  ).map(opt => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={lang === opt.id}
-                      onClick={() => setLang(opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className={s.ytStateToggle} role="group" aria-label="Transcript availability preview">
-                <button
-                  type="button"
-                  aria-pressed={transcriptState === 'available'}
-                  onClick={() => setTranscriptState('available')}
-                >
-                  Transcript available
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={transcriptState === 'unavailable'}
-                  onClick={() => setTranscriptState('unavailable')}
-                >
-                  Transcript unavailable
-                </button>
-              </div>
-            </div>
-
-            <div className={s.ytExportRequirement}>
-              <Link href="/clipper" className={s.ytPrimaryBtn}>
-                Open in Clipper <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-              <p>For MP4 export, open the selected range with your original video file.</p>
-            </div>
-          </div>
-
-          {/* Animated thin mint bridge line */}
-          <div className={s.ytBridgeWrap} aria-hidden="true">
-            <span className={s.ytBridgeLine} data-drawn={inView || reduced} />
-            <span className={s.ytBridgeDot} />
-          </div>
-
-          {/* Right column: embedded preview + trim range + suggestions or manual controls */}
-          <div className={s.ytRightCol}>
-            <div className={s.ytEmbedBox}>
-              <div className={s.ytEmbedFrame}>
-                <img
-                  src={SAMPLE_POSTER_SRC}
-                  alt="Embedded YouTube preview of sample creator"
-                  className={s.ytEmbedImg}
-                />
-                <span className={s.ytEmbedBadge}>
-                  Preview · {formatClock(activeStart)} – {formatClock(activeEnd)}
-                </span>
-                <span className={s.ytEmbedCaption}>
-                  {transcriptState === 'available'
-                    ? selectedSuggestion.captionPreview
-                    : RECURRING_CAPTION_TEXT}
-                </span>
-              </div>
-
-              {/* Active trim bar */}
-              <div className={s.ytTrimBar}>
-                <div className={s.waveformMetaRow}>
-                  <span>Start: {formatClock(activeStart)}</span>
-                  <span className={s.waveformHighlightText}>{activeEnd - activeStart}s selected</span>
-                  <span>End: {formatClock(activeEnd)}</span>
-                </div>
-                <div className={s.ytTrack}>
-                  <img
-                    src={SAMPLE_WAVEFORM_SRC}
-                    alt=""
-                    aria-hidden="true"
-                    className={s.waveformImage}
-                  />
-                  <div
-                    className={s.ytTrackRange}
-                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  >
-                    <span className={`${s.trimHandle} ${s.trimHandleLeft}`} />
-                    <span className={`${s.trimHandle} ${s.trimHandleRight}`} />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {transcriptState === 'available' ? (
-              <div className={s.ytSuggestionsList} role="list" aria-label="Suggested clip moments">
-                {YOUTUBE_DEMO_SUGGESTIONS.map((item, idx) => {
-                  const selected = item.id === selectedSuggestion.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={s.ytSuggestionItem}
-                      data-selected={selected}
-                      style={{ transitionDelay: reduced ? '0ms' : `${idx * 90}ms` }}
-                      onClick={() => setSelectedSuggestionId(item.id)}
-                    >
-                      <span className={s.ytSuggestionTop}>
-                        <span>
-                          {formatClock(item.start)} – {formatClock(item.end)}
-                        </span>
-                        <span className={s.ytScoreChip}>
-                          <Sparkles size={11} aria-hidden="true" /> {item.score}
-                        </span>
-                      </span>
-                      <strong>{item.titles[lang]}</strong>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className={s.ytManualBox} role="status">
-                <p className={s.ytManualHeading}>
-                  Transcript unavailable — preview stays open for manual selection.
-                </p>
-                <div className={s.ytManualSliders}>
-                  <label>
-                    <span>Start ({formatClock(manualStart)})</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(2, manualEnd - 4)}
-                      value={manualStart}
-                      onChange={e => setManualStart(Number(e.target.value))}
-                    />
-                  </label>
-                  <label>
-                    <span>End ({formatClock(manualEnd)})</span>
-                    <input
-                      type="range"
-                      min={Math.min(YOUTUBE_DEMO_DURATION, manualStart + 4)}
-                      max={YOUTUBE_DEMO_DURATION}
-                      value={manualEnd}
-                      onChange={e => setManualEnd(Number(e.target.value))}
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ============================================================================
-   SECTION 5: Export and delivery
+   SECTION 4: Export and delivery
    ============================================================================ */
 export function ExportDeliverySection() {
   const sectionRef = useRef<HTMLElement>(null);
@@ -409,7 +182,7 @@ export function ExportDeliverySection() {
               <p className={s.deliveryDetail}>{selected.detail}</p>
 
               <div className={s.deliveryActionRow}>
-                <Link href={selected.href} className={s.ytPrimaryBtn}>
+                <Link href={selected.href} className={s.deliveryPrimaryBtn}>
                   {selected.actionLabel} <ArrowRight size={15} aria-hidden="true" />
                 </Link>
                 <span className={s.deliveryPolicyNote}>
@@ -427,7 +200,7 @@ export function ExportDeliverySection() {
 }
 
 /* ============================================================================
-   SECTION 6: FAQ, Closing CTA, and Compact Footer
+   SECTION 5: FAQ, Closing CTA, and Compact Footer
    ============================================================================ */
 export function FaqAndClosingSection() {
   const sectionRef = useRef<HTMLElement>(null);
@@ -494,7 +267,7 @@ export function FaqAndClosingSection() {
               <p>
                 Open the sample editor to test live templates, word timing, and exports right in your browser.
               </p>
-              <Link href="/preview" className={s.ytPrimaryBtn}>
+              <Link href="/preview" className={s.deliveryPrimaryBtn}>
                 Try sample editor <ArrowRight size={16} aria-hidden="true" />
               </Link>
             </div>

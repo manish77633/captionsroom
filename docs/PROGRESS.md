@@ -1,5 +1,62 @@
 # Progress
 
+## Main branch verification
+
+- The production webpack build generated all 20 routes. Root and frontend TypeScript, ESLint and 36 focused Vitest cases passed.
+- The Edge run passed seven Clipper and landing scenarios. The trim test now scrolls the handle into view before dragging and passed two focused reruns.
+
+## Compact mobile landing navigation
+
+- The Captioner and Clipper public landing headers fit the brand, product switch and one Light/Dark/System theme control in one row on mobile. Clipper's hero links to sign-in and returns signed-in users to the Clipper dashboard.
+- Four targeted Edge landing checks passed, including both 320 px headers, theme switching, the hero sign-in destination and desktop/tablet/mobile layouts. Frontend TypeScript and targeted ESLint passed.
+
+## Upload-only Clipper
+
+- Removed link entry points, link playback prompts, and the YouTube walkthrough from the Clipper workspace and landing pages. Old `?yt=` URLs open the file picker screen without querying YouTube. Saved drafts with local video files still restore.
+- All eight Clipper and landing Edge scenarios passed, including local upload, frame strips, trimming, subtitle generation, Captioner handoff, and real single and batch MP4 export. Frontend TypeScript, targeted ESLint, and the diff check passed.
+
+## Whole-video timeline and Clipper preview controls
+
+- Added a zoomable source timeline with every clip range and a whole-video playhead. Scrollable frame strips sample each clip from the attached file and switch the active preview. The selected clip can be trimmed from the source ruler or the detailed trim strip using pointer or keyboard controls.
+- Made Play clip visible after attachment and exposed Attach video to play in the same toolbar for transcript-only sources. Added Captioner Safe View presets and opacity, center and thirds alignment guides, aspect ratio, volume and mute, and caption alignment for generated clips. Fixed the selected clip button surface in light mode.
+- Five Clipper Edge scenarios passed, including real frame strips, clip switching, clip-bound playback and Captioner handoff. The focused rerun verified source-ruler trimming and caption alignment. Frontend TypeScript, targeted ESLint and the diff check passed. YouTube imports still require a local video file for playback and frame sampling.
+
+## Local stack restart
+
+- Stopped the competing CareAcross frontend on port 3000 and restarted Captionroom on 3000, its media renderer on 5001, and its account API on 5002. The Captionroom homepage, Clipper, login page, and both proxied health routes returned HTTP 200 through `localhost:3000`.
+
+## Linked clips, bounded playback and trim workbench (2026-12-23)
+
+- Removed the YouTube embed from Clipper. A link supplies transcript suggestions. Attaching the original video once keeps the suggested ranges, enables local playback and export, and opens the trimmed file directly in Captioner. If browser storage cannot retain a linked source, the suggestions and edits are saved so the source can be reattached.
+- The selected clip now has a local playback clock and scrubber, ten decoded source frames, and a moving playhead. Playback stops at the trim out-point. Drag or keyboard trim handles adjust the source range, the playhead can set either trim boundary, and the surrounding-frames control exposes nearby source footage.
+- Selected aspect ratio applies to the native preview, Clipper MP4 and Captioner handoff. The handoff exports only the selected range with its crop and rebases captions to the trimmed clip. Clip cards constrain long titles and reasons.
+- All five Clipper Edge cases passed, including drag and keyboard trimming, rejecting a short attachment, real source frames, stopping at the selected out-point, and handing off a 3-second square clip with the original attachment surviving return and reload. The YouTube metadata response used a fixture. Frontend TypeScript, targeted ESLint and 12 focused Vitest tests passed.
+
+## Clipper Studio, local media and face follow (2026-12-23)
+
+- Restarted Captionroom on port 3000 with the local renderer on 5001 and the account preview on 5002. Browser login redirected to the Clipper dashboard, and the same tab reached the administrator API with HTTP 200.
+- Added the Clipper dashboard using the Captionroom session and a separate 30-minute monthly audio balance. Source video and drafts stay in the browser. The local account preview accepts extracted Opus speech for cloud transcription. A real Hindi request returned four cues, charged eight Clipper seconds, and left Captioner credits unchanged. Hosted Clipper transcription requires a backend deployment with the transcription relay.
+- Added decoded source frames to the trim timeline, rendered template captions with the editor overlay, refined clip cards and mobile landing typography, and bundled DM Serif Text and Space Mono for preview and export.
+- Transcript suggestions prioritize complete endings and independent starts and reject overlapping ranges. Audio-only fallback identifies candidates by energy and pauses. Silent ranges are marked for manual review.
+- Face follow samples the selected clip in the browser and tracks one face with a smoothed crop. The track is saved per clip and reused for direct Clipper MP4 export. Edge activated face follow on real footage and exported a 720 × 720, 5.01-second MP4 that matched the square preview. Active-speaker switching and transferring the crop into Captioner are pending.
+- Edge passed 8 Clipper and landing scenarios. The loaded workspace and dashboard fit 320 px. TypeScript, targeted ESLint and the focused Vitest suite passed.
+
+## Local admin login on custom ports (2026-12-23)
+
+- Fixed the account preview origin check for the alternate loopback hostname on the configured port. After restarting the account preview, real admin login, account and admin API requests returned HTTP 200 through both `localhost:3100` and `127.0.0.1:3100`. A different port still returned HTTP 403. Root TypeScript and targeted ESLint passed.
+
+## Compact Clipper and mobile homepage navigation (2026-12-23)
+
+- Fixed Clipper's dark palette selector and prevented global button hover styling from covering clip titles. Tightened the source, batch controls, preview, trim and results layout. Setup details now stay collapsed until opened.
+- Added a mobile homepage menu for the workspace demo, sample editor and sign-in. The product switch, theme controls and Studio entry remain directly accessible.
+- Edge passed all five Clipper scenarios on port 3100, including computed dark background and hover checks, the loaded workspace and homepage menu at 320 px, and real MP4 export with a Studio plan fixture. Frontend TypeScript, targeted ESLint and the diff check passed. Live cloud transcription remains unverified.
+
+## Local Clipper acceptance check (2026-12-23)
+
+- Restarted Captionroom at `http://localhost:3100/clipper` with browser beta enabled. Port `3000` was serving CareAcross. The frontend proxies to the local media service on `5001` and the account preview on `5002`. Both proxied health endpoints and `/clipper` returned HTTP 200.
+- Edge verified local upload and suggestions, independent trims, sample subtitles and preview, the Captioner round-trip and reload persistence, and real single and batch MP4 exports. The landing, mobile, theme persistence and YouTube fixture test passed after replacing network-idle waits with page readiness assertions. All five Clipper scenarios passed across the suite run and the focused rerun. The two related Vitest files passed all 12 tests.
+- MP4 tests used a Studio plan fixture, and the YouTube test used a transcript fixture. Live cloud transcription and signed-in export remain unverified. Turbopack warned about the dark theme selector in `clipper.css`.
+
 ## Complete Captionroom Clipper flow, round-trip persistence, `/clip` landing, and Light/Dark/System themes (2026-12-23)
 
 - **Separate public landing pages & mode switcher:** Added a visible `Captioner | Clipper` switch to the public homepage header (`/` in `frontend/app/captionroom-landing.tsx`) and created a dedicated Clipper public landing page at `/clip` (`frontend/app/clip/page.tsx`, `frontend/app/clip/clipper-landing.tsx`, `frontend/app/clip/clipper-landing.module.css`) telling the 4-step story (`Upload a video` → `Review suggested clips` → `Add subtitles` → `Download`) with primary CTA **Find clips in my video** (`/clipper`) and secondary YouTube link input (`?yt=...`) displaying `"For MP4 export, open the selected range with your original video file."`.

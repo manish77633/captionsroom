@@ -1200,112 +1200,7 @@
   background: #184f3e;
 }
 
-/* ============================================================================
-   4. YouTube Link Split Card
-   ============================================================================ */
-.ytSplitCard {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1.15fr);
-  align-items: stretch;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: 0 6px 20px rgba(20, 28, 45, 0.05);
-  padding: clamp(18px, 2.4vw, 28px);
-  gap: 10px;
-}
-
-.ytLeftCol {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.ytInputCard {
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: #fafbfa;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.ytFieldLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--slate);
-}
-
-.ytInputCard input.ytReadonlyInput {
-  width: 100%;
-  height: 42px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: #ffffff;
-  background-color: #ffffff;
-  color: var(--ink);
-  font-size: 13.5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.ytLangRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.ytStateToggle {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ytStateToggle button {
-  min-height: 40px;
-  padding: 6px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: #ffffff;
-  color: var(--slate);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
-}
-
-.ytStateToggle button[aria-pressed='true'] {
-  background: var(--mint);
-  border-color: #93c4ad;
-  color: var(--green-dark);
-}
-
-.ytExportRequirement {
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: #f5fbf8;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.ytExportRequirement p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--slate);
-}
-
-.ytPrimaryBtn {
+.deliveryPrimaryBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1323,223 +1218,12 @@
   transition: background 180ms ease;
 }
 
-.ytPrimaryBtn:hover {
+.deliveryPrimaryBtn:hover {
   background: #184f3e;
   color: #ffffff;
 }
 
 /* Thin mint connector bridge */
-.ytBridgeWrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-}
-
-.ytBridgeLine {
-  width: 100%;
-  height: 2px;
-  background: var(--green);
-  transform-origin: left center;
-  transform: scaleX(0);
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
-}
-
-.ytBridgeLine[data-drawn='true'] {
-  transform: scaleX(1);
-}
-
-.ytBridgeDot {
-  position: absolute;
-  right: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--green);
-  box-shadow: 0 0 0 4px var(--mint);
-}
-
-.ytRightCol {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-.ytEmbedBox {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: #fafbfa;
-}
-
-.ytEmbedFrame {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: 10px;
-  overflow: hidden;
-  background: #141c2d;
-}
-
-.ytEmbedImg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 22%;
-  display: block;
-}
-
-.ytEmbedBadge {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  padding: 4px 9px;
-  border-radius: 7px;
-  background: rgba(20, 28, 45, 0.8);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.ytEmbedCaption {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 10px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: rgba(20, 28, 45, 0.82);
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.ytTrimBar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ytTrack {
-  position: relative;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: #eef3f0;
-  overflow: hidden;
-}
-
-.ytTrackRange {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  border-radius: 6px;
-  background: rgba(224, 244, 234, 0.78);
-  border: 2px solid var(--green);
-  transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.ytSuggestionsList {
-  display: grid;
-  gap: 8px;
-}
-
-.ytSuggestionItem {
-  text-align: left;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--border);
-  background: #fafbfa;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: background 180ms ease, border-color 180ms ease, opacity 320ms ease, transform 320ms ease;
-}
-
-.ytSuggestionItem:hover {
-  background: #ffffff;
-  border-color: #b7cfc4;
-}
-
-.ytSuggestionItem[data-selected='true'] {
-  background: var(--mint);
-  border-color: var(--green);
-}
-
-.ytSuggestionTop {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--slate);
-  font-variant-numeric: tabular-nums;
-}
-
-.ytSuggestionItem strong {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--ink);
-}
-
-.ytScoreChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: #ffffff;
-  color: var(--green-dark);
-  border: 1px solid #c5dfd2;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.ytManualBox {
-  padding: 14px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: #fafbfa;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ytManualHeading {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.ytManualSliders {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.ytManualSliders label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--slate);
-  font-variant-numeric: tabular-nums;
-}
-
-.ytManualSliders input[type='range'] {
-  accent-color: var(--green);
-}
 
 /* ============================================================================
    5. Export and Delivery
@@ -1911,31 +1595,6 @@
   .formatGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .ytSplitCard {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-
-  .ytBridgeWrap {
-    height: 22px;
-  }
-
-  .ytBridgeLine {
-    width: 2px;
-    height: 100%;
-    transform-origin: top center;
-    transform: scaleY(0);
-  }
-
-  .ytBridgeLine[data-drawn='true'] {
-    transform: scaleY(1);
-  }
-
-  .ytBridgeDot {
-    right: auto;
-    bottom: 0;
-  }
 }
 
 @media (max-width: 860px) {
@@ -1980,14 +1639,9 @@
     grid-template-columns: 1fr;
   }
 
-  .ytManualSliders {
-    grid-template-columns: 1fr;
-  }
-
   .segmentedMini button,
   .cardActionLink,
-  .stepNextBtn,
-  .ytStateToggle button {
+  .stepNextBtn {
     min-height: 44px;
   }
 }
@@ -2001,9 +1655,6 @@
   .workflowIcon,
   .trimSelection,
   .stepProgressFill,
-  .ytBridgeLine,
-  .ytTrackRange,
-  .ytSuggestionItem,
   .faqCollapse,
   .faqChevron,
   .templateCardBtn,
@@ -2032,10 +1683,6 @@
   .exportArrowSvg {
     animation: none !important;
   }
-
-  .ytBridgeLine {
-    transform: none !important;
-  }
 }
 
 /* Dark mode overrides for below-hero landing sections */
@@ -2052,7 +1699,6 @@
 
 :global(html[data-theme='dark']) .startCard,
 :global(html[data-theme='dark']) .workflowPanel,
-:global(html[data-theme='dark']) .ytSplitCard,
 :global(html[data-theme='dark']) .deliveryCard,
 :global(html[data-theme='dark']) .faqItem,
 :global(html[data-theme='dark']) .captionerMock,
@@ -2070,16 +1716,11 @@
 :global(html[data-theme='dark']) .dottedWell,
 :global(html[data-theme='dark']) .stepBarWrap,
 :global(html[data-theme='dark']) .stepScene,
-:global(html[data-theme='dark']) .ytInputCard,
-:global(html[data-theme='dark']) .ytEmbedBox,
-:global(html[data-theme='dark']) .ytManualBox,
 :global(html[data-theme='dark']) .deliverySummary,
 :global(html[data-theme='dark']) .formatTile,
-:global(html[data-theme='dark']) .ytSuggestionItem,
 :global(html[data-theme='dark']) .controlRow,
 :global(html[data-theme='dark']) .cardActionLink,
-:global(html[data-theme='dark']) .stepNextBtn,
-:global(html[data-theme='dark']) .ytStateToggle button {
+:global(html[data-theme='dark']) .stepNextBtn {
   background-color: #1a2327;
   border-color: #253238;
   color: #f1f5f9;
@@ -2089,7 +1730,6 @@
   background: radial-gradient(ellipse 80% 72% at 50% 45%, transparent 45%, #1a2327 100%);
 }
 
-:global(html[data-theme='dark']) .ytInputCard input.ytReadonlyInput,
 :global(html[data-theme='dark']) .controlRow select {
   background: #0c1113;
   background-color: #0c1113;
@@ -2097,8 +1737,7 @@
   color: #f1f5f9;
 }
 
-:global(html[data-theme='dark']) .selectedCueRow,
-:global(html[data-theme='dark']) .ytExportRequirement {
+:global(html[data-theme='dark']) .selectedCueRow {
   background: rgba(36, 120, 94, 0.16);
   border-color: #2b4a40;
 }

@@ -83,8 +83,8 @@ export async function captureVideoThumbnail(
 }
 
 function mapSetupToTranscribeParams(setup: ClipperSetupConfig): { spoken: string; script: string } {
-  const spoken = setup.language === 'en' ? 'en' : setup.language === 'hi' ? 'hi' : 'hi-en';
-  const script = setup.writingSystem === 'devanagari' ? 'devanagari' : 'roman';
+  const spoken = setup.language === 'en' ? 'English' : setup.language === 'hi' ? 'Hindi' : 'auto';
+  const script = setup.writingSystem === 'devanagari' ? 'Devanagari' : 'Roman Hindi';
   return { spoken, script };
 }
 
@@ -97,72 +97,31 @@ export async function transcribeSourceVideoOnce(
   file: File,
   setup: ClipperSetupConfig,
   signal: AbortSignal,
-  projectScope?: string,
+
 ): Promise<TranscriptCue[] | null> {
   const { spoken, script } = mapSetupToTranscribeParams(setup);
   const query = new URLSearchParams({ spoken, script });
 
-  // Determine an active project scope if signed in.
-  let targetProjectId = projectScope;
-  if (!targetProjectId) {
-    try {
-      const list = await accountRequest<{ projects?: Array<{ id?: string; _id?: string }> }>(
-        '/projects',
-        { signal },
-      );
-      const first = list?.projects?.[0];
-      targetProjectId = first?.id || first?._id;
-    } catch {
-      targetProjectId = undefined;
-    }
-  }
-
-  let endpoint: string | null = null;
-  let useAccountClient = false;
-  if (targetProjectId) {
-    endpoint = `/projects/${encodeURIComponent(targetProjectId)}/local-transcribe?${query}`;
-    useAccountClient = true;
-  } else if (process.env.NODE_ENV === 'development') {
-    const localHealthy = await fetch('/api/local-preview/health', { signal })
-      .then(async r => r.ok && (await r.json()).available === true, () => false)
-      .catch(() => false);
-    if (localHealthy) {
-      endpoint = `/api/local-preview/transcribe?${query}`;
-    }
-  }
-
-  if (!endpoint) return null;
-
+  const usage = await accountRequest<{ transcriptionAvailable: boolean; remainingSeconds: number }>('/clipper/usage', { signal }).catch(() => null);
+  if (!usage?.transcriptionAvailable) return null;
+  if (usage.remainingSeconds < 1) throw new Error('Monthly Clipper allowance exceeded');
+  const endpoint = `/clipper/transcribe?${query}`;
   const ogg = await browserMedia('transcription', file, signal);
   signal.throwIfAborted();
 
-  let captions: Array<{
+  type Captions = Array<{
     start: number;
     end: number;
     text: string;
     words?: Array<{ start: number; end: number; text: string }>;
-  }> | undefined;
+  }>;
 
-  if (useAccountClient) {
-    const result = await accountRequest<{ captions?: typeof captions }>(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/ogg' },
-      body: ogg,
-      signal,
-    });
-    captions = result?.captions;
-  } else {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/ogg' },
-      body: ogg,
-      signal,
-    });
-    if (!response.ok) return null;
-    const result = (await response.json().catch(() => null)) as { captions?: typeof captions } | null;
-    captions = result?.captions;
-  }
-
+  const { captions } = await accountRequest<{ captions?: Captions }>(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'audio/ogg' },
+    body: ogg,
+    signal,
+  });
   if (!Array.isArray(captions) || !captions.length) return null;
   return captions.map(c => ({
     start: c.start,
@@ -236,6 +195,7 @@ export async function exportClipMp4InBrowser(params: {
   sourceCues: TranscriptCue[];
   setup: ClipperSetupConfig;
   includeSubtitles: boolean;
+  framing?: import('../../../shared/clipper-framing').ClipperFraming;
   limits: MediaLimits;
   signal: AbortSignal;
   onProgress: (progress: PreviewExportProgress) => void;
@@ -313,6 +273,10 @@ export async function exportClipMp4InBrowser(params: {
       settings,
       maxSeconds: limits.clipSeconds,
       tier: limits.tier,
+      clipperFraming: params.framing && {
+        ratio: params.framing.ratio,
+        points: params.framing.points.map(point => ({ ...point, time: point.time - safeRange.start })),
+      },
     },
     p => onProgress({
       stage: p.stage,

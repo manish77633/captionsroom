@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Captions, Clapperboard, Scissors } from 'lucide-react';
 import { api } from './api';
-import { ThemeToggle } from './theme';
+import { ThemeSelect, ThemeToggle } from './theme';
 import { PreviewWorkspace } from './preview/workspace';
 import {
   ClipWorkflowSection,
@@ -15,7 +15,6 @@ import {
   ExportDeliverySection,
   FaqAndClosingSection,
   LandingCompactFooter,
-  YouTubeLinkSection,
 } from './landing-sections-more';
 import s from './captionroom-landing.module.css';
 
@@ -38,6 +37,7 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
         {!account.data && <Link href="/login">Sign in</Link>}
         <Link className={s.primary} href={studio}>Open Studio</Link>
       </div>
+      <div className={s.mobileTheme}><ThemeSelect /></div>
     </header>
     <main>
       <section className={s.hero} aria-labelledby="landing-title">
@@ -63,7 +63,6 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
       <StartingPointSection />
       <ClipWorkflowSection />
       <TemplateGallerySection />
-      <YouTubeLinkSection />
       <ExportDeliverySection />
       <FaqAndClosingSection />
     </main>

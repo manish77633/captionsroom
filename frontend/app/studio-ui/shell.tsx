@@ -4,7 +4,7 @@ import {formatGenerationMinutes as minutes} from './generation';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, AudioLines, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, Puzzle, Search, Shield, Users } from 'lucide-react';
+import { ArrowUpRight, AudioLines, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, Puzzle, Scissors, Search, Shield, Users } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
@@ -15,6 +15,7 @@ import './studio.css';
 const links = [
   ['/studio', 'Projects', House],
   ['/dashboard', 'My dashboard', LayoutDashboard],
+  ['/clipper/dashboard', 'Clipper Studio', Scissors],
   ['/tutorials', 'Tutorials', GraduationCap],
   ['/subscription', 'Plans & usage', CreditCard],
   ['/plugins', 'Plugins', Puzzle],

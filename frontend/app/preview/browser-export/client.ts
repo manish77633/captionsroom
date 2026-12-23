@@ -24,8 +24,9 @@ export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,
 export type BrowserCustomFont={family:string;bytes:ArrayBuffer};
 export type BrowserBrollAsset={id:string;kind:'image'|'video';blob:Blob};
 type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
+  clipperFraming?:import('../../../../shared/clipper-framing').ClipperFraming;
   customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];replacementAudio?:Blob};
-type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number}|{kind:'analyze';file:Blob;binSeconds?:number};
+type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number;framing?:import('../../../../shared/clipper-framing').ClipperFraming}|{kind:'analyze';file:Blob;binSeconds?:number};
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
 export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob} | {error:string};
 
@@ -113,8 +114,9 @@ export async function browserTrimClip(
   end:number,
   signal:AbortSignal,
   report?:(progress:PreviewExportProgress)=>void,
+  framing?:import('../../../../shared/clipper-framing').ClipperFraming,
 ){
-  return runWorker({kind:'trim',file,start,end},signal,report);
+  return runWorker({kind:'trim',file,start,end,framing},signal,report);
 }
 
 export async function browserAnalyzeAudioEnergy(

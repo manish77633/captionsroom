@@ -91,6 +91,7 @@ export interface PersistedClipperClip {
   editor?: Editor;
   editedInCaptioner?: boolean;
   subtitleRange?: { start: number; end: number };
+  faceFollow?: { start: number; end: number; points: import('../../../shared/clipper-framing').FacePoint[] };
 }
 
 export interface PersistedClipperSession {
@@ -130,7 +131,14 @@ export interface PersistedClipperSession {
 const clipperSessionKey = 'captionroom-clipper-session-v1';
 
 export async function saveClipperSession(session: PersistedClipperSession | null) {
-  await accessPreviewStore(mediaStore, clipperSessionKey, session);
+  try {
+    await accessPreviewStore(mediaStore, clipperSessionKey, session);
+  } catch (problem) {
+    if (!(problem instanceof DOMException) || problem.name !== 'QuotaExceededError' || !session?.localFile || !session.youtubeData) {
+      throw problem;
+    }
+    await accessPreviewStore(mediaStore, clipperSessionKey, { ...session, sourceKind: 'youtube', localFile: undefined });
+  }
 }
 
 export async function loadClipperSession(): Promise<PersistedClipperSession | undefined> {

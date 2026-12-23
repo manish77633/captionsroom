@@ -324,7 +324,7 @@ function scoreWindowText(text: string, duration: number): { score: number; reaso
   const bounded = Number(Math.min(9.8, Math.max(6.2, score)).toFixed(1));
   return {
     score: bounded,
-    reason: reasons.slice(0, 2).join(' · ') || 'Clean standalone segment',
+    reason: reasons.slice(0, 2).join(' · ') || 'Transcript segment',
   };
 }
 
@@ -361,7 +361,6 @@ export function suggestClipsFromTranscript(
       title: makeClipTitle(validCues.map(c => c.text).join(' '), 1),
       start: Number(validCues[0].start.toFixed(2)),
       end: Number(totalDuration.toFixed(2)),
-      score: 8.2,
       reason: 'Full short segment',
       source: 'suggested',
     }];
@@ -377,20 +376,21 @@ export function suggestClipsFromTranscript(
 
   for (let i = 0; i < validCues.length; i++) {
     const start = validCues[i].start;
-    let end = validCues[i].end;
-    const parts: string[] = [validCues[i].text.trim()];
-    let j = i + 1;
-    while (j < validCues.length && validCues[j].end - start <= maxLen) {
-      end = validCues[j].end;
-      parts.push(validCues[j].text.trim());
-      if (end - start >= targetLen && /[.!?।]$/.test(validCues[j].text.trim())) break;
-      j++;
+    const parts: string[] = [];
+    for (let j = i; j < validCues.length; j++) {
+      const cue = validCues[j];
+      const len = cue.end - start;
+      if (len > maxLen || (j > i && cue.start - validCues[j-1].end > 3)) break;
+      parts.push(cue.text.trim());
+      if (len < minLen) continue;
+      const text = parts.join(' ');
+      const complete = /[.!?।][”"']?$/.test(text);
+      const standalone = !/^(and|but|so|because|also|aur|toh|kyunki|और|लेकिन|तो|क्योंकि)\s/i.test(parts[0]);
+      const {score,reason} = scoreWindowText(text,len);
+      const ranked = score + (complete ? 0.45 : 0) + (standalone ? 0.3 : -0.5) - 0.5*Math.abs(len-targetLen)/maxLen;
+      candidates.push({start,end:cue.end,text,score:Math.min(10,Math.round(ranked*10)/10),
+        reason:complete ? `${reason} · Complete ending` : reason});
     }
-    const len = end - start;
-    if (len < minLen) continue;
-    const text = parts.join(' ');
-    const { score, reason } = scoreWindowText(text, len);
-    candidates.push({ start, end, text, score, reason });
   }
 
   if (!candidates.length) {
@@ -402,9 +402,8 @@ export function suggestClipsFromTranscript(
       title: makeClipTitle(text, 1),
       start: Number(start.toFixed(2)),
       end: Number(end.toFixed(2)),
-      score: 7.8,
-      reason: 'Opening highlight',
-      source: 'suggested',
+      reason: 'No complete segment at this length · manual review',
+      source: 'manual',
     }];
   }
 
@@ -412,7 +411,7 @@ export function suggestClipsFromTranscript(
   const picked: Candidate[] = [];
   for (const candidate of candidates) {
     if (picked.length >= maxClips) break;
-    const overlaps = picked.some(p => Math.min(p.end, candidate.end) - Math.max(p.start, candidate.start) > 4);
+    const overlaps = picked.some(p => candidate.start < p.end && candidate.end > p.start);
     if (!overlaps) picked.push(candidate);
   }
 
@@ -471,18 +470,16 @@ export function suggestClipsFromAudioEnergy(
   if (!bins.length || binSeconds <= 0 || maxEnergy < 1e-4) {
     const count = Math.max(1, Math.min(desiredCount, Math.floor(safeDuration / Math.max(2, minLen))));
     const span = safeDuration / count;
-    const labels = ['Opening moment', 'Midpoint highlight', 'Key segment', 'Late highlight', 'Closing moment'];
     return Array.from({ length: count }, (_, idx) => {
       const start = Number((idx * span).toFixed(2));
       const end = Number(Math.min(safeDuration, start + Math.min(targetLen, span - 0.25)).toFixed(2));
       return {
         id: `suggested-${idx + 1}`,
-        title: labels[idx] ?? `Moment ${idx + 1}`,
+        title: `Review range ${idx + 1}`,
         start,
         end: Math.max(start + 1, end),
-        score: Number((8.4 - idx * 0.2).toFixed(1)),
-        reason: 'Auto-segmented timeline moment',
-        source: 'suggested',
+        reason: 'No speech detected · manual review',
+        source: 'manual',
       };
     });
   }

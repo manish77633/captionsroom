@@ -84,6 +84,20 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
+export function ThemeSelect() {
+  const { preference, setPreference } = useTheme();
+  const Icon = preference === 'light' ? Sun : preference === 'dark' ? Moon : Monitor;
+  return <>
+    <Icon size={16} aria-hidden="true" />
+    <select aria-label="Change theme" value={preference}
+      onChange={event => setPreference(event.currentTarget.value as ThemePreference)}>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="system">System</option>
+    </select>
+  </>;
+}
+
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const { preference, setPreference } = useTheme();
   const options: Array<{ id: ThemePreference; label: string; icon: ReactNode }> = [

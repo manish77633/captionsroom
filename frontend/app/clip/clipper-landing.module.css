@@ -191,60 +191,10 @@
 .heroCtaWrap {
   margin-top: 24px;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-}
-
-.ytSecondaryCard {
-  width: min(100%, 600px);
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid var(--landing-line);
-  background: var(--landing-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ytRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
-}
-
-.ytRow input {
-  flex: 1 1 220px;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 9px;
-  border: 1px solid var(--landing-line);
-  background: var(--landing-well);
-  color: var(--landing-ink);
-  font-size: 13.5px;
-}
-
-.ytRow button {
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 9px;
-  border: 1px solid var(--landing-line);
-  background: var(--landing-well);
-  color: var(--landing-ink);
-  font-size: 13px;
-  font-weight: 620;
-  cursor: pointer;
-}
-
-.ytRow button:hover {
-  border-color: var(--landing-green);
-}
-
-.ytReqNote {
-  margin: 0;
-  font-size: 12px;
-  color: var(--landing-muted);
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 4-step Clipper Story Grid */
@@ -456,25 +406,54 @@
   color: var(--landing-green);
 }
 
-@media (max-width: 620px) {
-  .page {
-    overflow-x: clip;
-  }
+.mobileTheme { display: none; }
+.heroAccount {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--landing-green);
+  font-size: 13px;
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+.heroAccount:hover { text-decoration: underline; }
+
+@media (max-width: 760px) {
   .header {
-    width: calc(100% - 24px);
-    padding: 8px 10px;
-    gap: 8px;
-    flex-wrap: wrap;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: nowrap;
+    width: calc(100% - 16px);
+    padding: 4px 6px;
+    gap: 4px;
   }
-  .brandGroup {
-    gap: 6px;
-    flex-wrap: wrap;
+  .brandGroup { display: contents; }
+  .header .brand { font-size: 14px; gap: 4px; min-height: 44px; }
+  .header .brand b { width: 20px; height: 20px; font-size: 13px; }
+  .header > nav, .header .navActions { display: none; }
+  .header .modeSwitch { display: inline-flex; flex: 0 0 auto; gap: 1px; padding: 2px; }
+  .header .modeSwitch a { min-height: 40px; padding: 0 6px; font-size: 11px; }
+  .header .modeSwitch svg { display: none; }
+  .mobileTheme {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    height: 44px;
+    border: 1px solid var(--landing-line);
+    border-radius: 8px;
+    color: var(--landing-ink);
   }
-  .navActions {
-    gap: 6px;
-    margin-left: auto;
-  }
-  .navActions a:not(.primary) {
-    display: none;
-  }
+  .mobileTheme select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; appearance: none; opacity: 0; cursor: pointer; }
+  .mobileTheme:focus-within { outline: 2px solid var(--landing-green); outline-offset: 1px; }
+}
+
+@media (max-width: 620px) {
+  .page { overflow-x: clip; }
+  .hero h1 { font-size: clamp(32px, 8.6vw, 43px); }
+  .hero :is(.primary,.secondary) { min-height: 44px; padding: 7px 11px; font-size: 13px; }
+  .storyCard { padding: 13px; gap: 7px; }
+  .footerNav { flex-wrap: wrap; gap: 0 14px; }
 }

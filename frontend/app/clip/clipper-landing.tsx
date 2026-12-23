@@ -1,26 +1,15 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ArrowRight, Download, Link2, Scissors, SlidersHorizontal, Subtitles, Upload } from 'lucide-react';
-import { ThemeToggle } from '../theme';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, Download, Scissors, SlidersHorizontal, Subtitles, Upload } from 'lucide-react';
+import { api } from '../api';
+import { ThemeSelect, ThemeToggle } from '../theme';
+import { loginLink } from '../../../shared/auth-destination';
 import s from './clipper-landing.module.css';
 
 export function ClipperLandingPage() {
-  const router = useRouter();
-  const [ytLink, setYtLink] = useState('');
-
-  const handleYouTubeLaunch = (event: React.FormEvent) => {
-    event.preventDefault();
-    const trimmed = ytLink.trim();
-    if (!trimmed) {
-      router.push('/clipper');
-      return;
-    }
-    router.push(`/clipper?yt=${encodeURIComponent(trimmed)}`);
-  };
-
+  const account = useQuery({ queryKey: ['landing-account'], queryFn: () => api<{role:string}>('/account'), retry: false });
   return (
     <div className={s.page}>
       <header className={s.header}>
@@ -39,11 +28,12 @@ export function ClipperLandingPage() {
 
         <div className={s.navActions}>
           <ThemeToggle compact />
-          <Link href="/preview">Sample editor</Link>
+          <Link href="/clipper/dashboard">Dashboard</Link>
           <Link className={s.primary} href="/clipper">
             Open Clipper
           </Link>
         </div>
+        <div className={s.mobileTheme}><ThemeSelect /></div>
       </header>
 
       <main className={s.wrap}>
@@ -63,25 +53,9 @@ export function ClipperLandingPage() {
             <Link href="/clipper" className={s.primary}>
               Find clips in my video <ArrowRight size={16} aria-hidden="true" />
             </Link>
-
-            <form className={s.ytSecondaryCard} onSubmit={handleYouTubeLaunch} aria-label="Secondary YouTube link input">
-              <div className={s.ytRow}>
-                <input
-                  type="url"
-                  value={ytLink}
-                  onChange={e => setYtLink(e.target.value)}
-                  placeholder="Or paste a YouTube link to discover timestamp ranges"
-                  aria-label="YouTube link"
-                />
-                <button type="submit">
-                  <Link2 size={14} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                  Open link
-                </button>
-              </div>
-              <p className={s.ytReqNote}>
-                For MP4 export, open the selected range with your original video file.
-              </p>
-            </form>
+            <Link href={account.data ? '/clipper/dashboard' : loginLink('/clipper/dashboard')} className={s.heroAccount}>
+              {account.data ? 'Clipper dashboard' : 'Sign in'}
+            </Link>
           </div>
         </section>
 
@@ -174,6 +148,7 @@ export function ClipperLandingPage() {
             <nav className={s.footerNav} aria-label="Clipper footer navigation">
               <Link href="/">Captioner</Link>
               <Link href="/clipper">Clipper workspace</Link>
+              <Link href="/clipper/dashboard">Clipper dashboard</Link>
               <Link href="/preview">Sample editor</Link>
               <Link href="/#faq">FAQ</Link>
             </nav>

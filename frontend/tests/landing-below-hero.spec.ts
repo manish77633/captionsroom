@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-const artifactDir =
-  'C:/Users/thasa/.gemini/antigravity/brain/74862c00-75bf-4b23-9b40-c070280e3924';
-
 test.describe('Landing below-hero sections & responsive audit', () => {
-  test('Desktop 1440px: hero preserved, all 6 interactive sections, keyboard modal Escape + focus return, zero overflow', async ({
+  test('Desktop 1440px: hero preserved, all 5 interactive sections, keyboard modal Escape + focus return, zero overflow', async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     // Hero untouched
     await expect(page.getByRole('heading', { level: 1, name: /Good captions change the cut/i })).toBeVisible();
@@ -59,20 +56,7 @@ test.describe('Landing below-hero sections & responsive audit', () => {
     await expect(dialog).toHaveCount(0);
     await expect(templateTrigger).toBeFocused();
 
-    // Section 4: YouTube link split card (available + unavailable states & export note)
-    const ytHeading = page.getByRole('heading', { name: 'Start with a YouTube link.' });
-    await ytHeading.scrollIntoViewIfNeeded();
-    await expect(
-      page.getByText('For MP4 export, open the selected range with your original video file.'),
-    ).toBeVisible();
-    await page.getByRole('button', { name: 'Hindi', exact: true }).click();
-    await expect(page.getByText(/अपना घर खरीदने का सपना/)).toBeVisible();
-    await page.getByRole('button', { name: /00:24 – 00:36/ }).click();
-    await expect(page.getByText('Start: 00:24')).toBeVisible();
-    await page.getByRole('button', { name: 'Transcript unavailable' }).click();
-    await expect(page.getByText(/Transcript unavailable — preview stays open/i)).toBeVisible();
-
-    // Section 5: Export and delivery (4 formats selectable)
+    // Section 4: Export and delivery (4 formats selectable)
     const deliveryHeading = page.getByRole('heading', { name: 'Ready for the next cut.' });
     await deliveryHeading.scrollIntoViewIfNeeded();
     await page.getByRole('radio', { name: /SRT/i }).click();
@@ -80,12 +64,12 @@ test.describe('Landing below-hero sections & responsive audit', () => {
     await page.getByRole('radio', { name: /ASS/i }).click();
     await expect(page.getByRole('link', { name: /Export ASS in sample editor/i })).toBeVisible();
 
-    // Section 6: 4 FAQs + Closing CTA + Compact footer
+    // Section 5: 4 FAQs + Closing CTA + Compact footer
     const faqHeading = page.getByRole('heading', { name: 'Common questions' });
     await faqHeading.scrollIntoViewIfNeeded();
     await expect(page.locator('#faq button[aria-expanded]')).toHaveCount(4);
     await page.getByRole('button', { name: 'What if a transcript is unavailable?' }).click();
-    await expect(page.getByText(/switches cleanly to manual selection/i)).toBeVisible();
+    await expect(page.getByText(/suggest ranges using audio activity/i)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your next reel starts here.' })).toBeVisible();
     const footerNav = page.getByRole('navigation', { name: 'Footer navigation' });
     for (const label of ['Studio', 'Clipper', 'Templates', 'FAQ']) {
@@ -97,12 +81,12 @@ test.describe('Landing below-hero sections & responsive audit', () => {
     expect(overflow).toBeLessThanOrEqual(0);
 
     // Save desktop visual review screenshot (below-hero focus)
-    await page.screenshot({ path: `${artifactDir}/landing_desktop_1440.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('landing_desktop_1440.png'), fullPage: true });
   });
 
   test('Tablet 1024px: 2-column template gallery and zero horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 900 });
-    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
     const cards = page.locator('#templates button[aria-label^="Preview "]');
     await expect(cards).toHaveCount(4);
     const [c0, c1, c2] = await Promise.all([
@@ -122,7 +106,7 @@ test.describe('Landing below-hero sections & responsive audit', () => {
   }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
 
     const startCards = page.locator('#starting-point article');
     const [m0, m1] = await Promise.all([startCards.nth(0).boundingBox(), startCards.nth(1).boundingBox()]);

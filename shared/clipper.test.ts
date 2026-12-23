@@ -98,7 +98,7 @@ describe('suggestClipsFromTranscript', () => {
     expect(clips.length).toBeGreaterThanOrEqual(3);
     expect(clips.length).toBeLessThanOrEqual(5);
     for (let i = 1; i < clips.length; i++) {
-      expect(clips[i].start).toBeGreaterThanOrEqual(clips[i - 1].end - 4);
+      expect(clips[i].start).toBeGreaterThanOrEqual(clips[i - 1].end);
     }
     expect(clips.every(c => c.source === 'suggested' && c.end > c.start)).toBe(true);
   });
@@ -134,6 +134,7 @@ describe('suggestClipsFromAudioEnergy', () => {
 
     const silentClips = suggestClipsFromAudioEnergy([], 0.5, 90, 5);
     expect(silentClips.length).toBeGreaterThanOrEqual(3);
+    expect(silentClips.every(clip => clip.source === 'manual' && clip.score === undefined)).toBe(true);
   });
 });
 

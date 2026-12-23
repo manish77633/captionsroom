@@ -6,7 +6,7 @@ import {exportFrameRates,exportQualities,exportResolutions} from './export-polic
 import {advancedPresets} from './advanced-presets.ts';
 
 const multiFaceFonts=['Poppins','Barlow','Barlow Condensed','Figtree'] as const;
-const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton'] as const;
+const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton','DM Serif Text','Space Mono'] as const;
 export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', ...multiFaceFonts, ...displayFonts] as const;
 export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold'} as const;
 const fontWeights=[400,500,600,700,800] as const;

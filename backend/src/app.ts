@@ -92,7 +92,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(accountPreview && env.NODE_ENV==='production') throw new Error('Account preview requires development mode');
   const app = express();
   const log = pino();
-  const origin = new URL(env.FRONTEND_URL).origin;
+  const frontendUrl = new URL(env.FRONTEND_URL);
+  const origin = frontendUrl.origin;
   function requestAudit(req:Request) {
     return {ip:req.ip?.slice(0,128),userAgent:req.get('User-Agent')?.slice(0,300)};
   }
@@ -102,7 +103,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       .catch(()=>log.error({action},'Audit event could not be recorded'));
   }
   const acceptedOrigins = new Set([origin]);
-  if(accountPreview && origin==='http://localhost:3000') acceptedOrigins.add('http://127.0.0.1:3000');
+  if(accountPreview && (frontendUrl.hostname==='localhost' || frontendUrl.hostname==='127.0.0.1')) {
+    frontendUrl.hostname=frontendUrl.hostname==='localhost'?'127.0.0.1':'localhost';
+    acceptedOrigins.add(frontendUrl.origin);
+  }
   const bucket = env.R2_BUCKET_NAME;
   const billing = createBilling(env);
   type PlanAccount={role?:string;adminWebPlan?:string|null};
@@ -787,11 +791,21 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
     res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res),res.locals.user)));
   });
-  if(accountPreview) routes.post('/projects/:id/local-transcribe',transcribeLimit,async(req,res)=>{
+  function clipperAllowance(account:{clipperUsage?:{month?:string|null;seconds?:number|null}|null},now=new Date()) {
+    const month=now.toISOString().slice(0,7);
+    const limitSeconds=1800;
+    const usedSeconds=account.clipperUsage?.month===month ? account.clipperUsage.seconds ?? 0 : 0;
+    return {month,limitSeconds,usedSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds)};
+  }
+  routes.get('/clipper/usage',(_req,res)=>res.json({...clipperAllowance(res.locals.user),transcriptionAvailable:accountPreview}));
+  if(accountPreview) routes.use('/clipper/transcribe',express.raw({type:'audio/ogg',limit:'8mb',inflate:false}));
+  if(accountPreview) routes.post(['/projects/:id/local-transcribe','/clipper/transcribe'],transcribeLimit,async(req,res)=>{
     requireVerifiedEmail(res);
-    const project=await findProject(req,res);
+    const clipper=!req.params.id;
+    const project=clipper?undefined:await findProject(req,res);
     const contentType=req.is(['audio/ogg','audio/wav','application/octet-stream']);
-    if(!contentType) return fail(415,'Send browser speech audio or use the existing video upload.');
+    if(!contentType || (clipper && contentType!=='audio/ogg')) return fail(415,'Send extracted browser speech audio.');
+    if(clipper && (!Buffer.isBuffer(req.body) || !req.body.length)) return fail(400,'Send extracted browser speech audio.');
     const preferences=language.parse(req.query);
     const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
     const query=new URLSearchParams({spoken:preferences.spoken,script:preferences.script});
@@ -800,11 +814,13 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const user=owner(res);
       await jobLimit(res);
       const {clipSeconds}=await mediaLimits(user,res.locals.user);
-      const remaining=(await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds;
-      if(remaining<1) return fail(429,'Monthly subtitle generation allowance exceeded');
+      const clipperUsage=clipper?clipperAllowance(await User.findById(user).select('clipperUsage').lean() ?? {}):undefined;
+      const remaining=clipperUsage?.remainingSeconds ??
+        (await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds;
+      if(remaining<1) return fail(429,clipper?'Monthly Clipper allowance exceeded':'Monthly subtitle generation allowance exceeded');
       const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local transcription service is unavailable'));
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
-        body:Readable.toWeb(req) as ReadableStream,
+        body:clipper?new Uint8Array(req.body):Readable.toWeb(req) as ReadableStream,
         headers:{'Content-Type':contentType,Origin:req.get('Origin')!,[localRenderAccessHeader]:renderAccess,
           'X-Generation-Allowance-Seconds':String(remaining),'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal:AbortSignal.timeout(150_000)};
@@ -815,6 +831,13 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       const seconds=z.number().int().min(1).max(Math.min(remaining,clipSeconds)).safeParse(data?.generationSeconds);
       const parsed=z.array(captionSchema).min(1).max(2000).safeParse(data?.captions);
       if(!seconds.success||!parsed.success) return fail(502,'Local transcription returned an invalid result');
+      if(clipperUsage) {
+        await User.updateOne({_id:user},{$set:{clipperUsage:{
+          month:clipperUsage.month,seconds:clipperUsage.usedSeconds+seconds.data,
+        }}});
+        return {captions:parsed.data};
+      }
+      if(!project) return fail(404,'Project unavailable');
       const latest=await Project.exists({_id:project._id,owner:user,deleted:false});
       if(!latest) return fail(404,'Project unavailable');
       await Processing.create({owner:user,project:project._id,kind:'transcription',status:'completed',active:false,

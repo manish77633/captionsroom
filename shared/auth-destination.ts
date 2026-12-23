@@ -1,4 +1,4 @@
-const workspacePath=/^\/(?:admin|account|dashboard|studio|projects|profile|subscription|support|tutorials)(?:\/|$)/;
+const workspacePath=/^\/(?:admin|account|dashboard|studio|clipper|projects|profile|subscription|support|tutorials)(?:\/|$)/;
 const editorPath=/^\/editor\/[a-f\d]{24}\/?$/i;
 
 /** Limit post-login navigation to this application's workspace. */

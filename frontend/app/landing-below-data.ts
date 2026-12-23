@@ -92,58 +92,6 @@ export const WORKFLOW_STEPS: WorkflowStepItem[] = [
   },
 ];
 
-export type DemoTranscriptLang = 'auto' | 'en' | 'hi';
-
-export interface YouTubeDemoSuggestion {
-  id: string;
-  start: number;
-  end: number;
-  score: string;
-  titles: Record<DemoTranscriptLang, string>;
-  captionPreview: string;
-}
-
-export const YOUTUBE_DEMO_DURATION = 60;
-
-export const YOUTUBE_DEMO_SUGGESTIONS: YouTubeDemoSuggestion[] = [
-  {
-    id: 'yt-1',
-    start: 10,
-    end: 18,
-    score: '9.4',
-    titles: {
-      auto: 'Apna ghar kharidne ka dream',
-      en: 'Why your home-buying dream stalls',
-      hi: 'अपना घर खरीदने का सपना कैसे पूरा करें',
-    },
-    captionPreview: 'Apna ghar kharidne ka dream.',
-  },
-  {
-    id: 'yt-2',
-    start: 24,
-    end: 36,
-    score: '9.1',
-    titles: {
-      auto: 'Home loan EMI planning in 12 seconds',
-      en: 'Simple home loan EMI breakdown',
-      hi: 'होम लोन ईएमआई की सही प्लानिंग',
-    },
-    captionPreview: 'Agar aap home loan ki talash kar rahe hain.',
-  },
-  {
-    id: 'yt-3',
-    start: 42,
-    end: 54,
-    score: '8.8',
-    titles: {
-      auto: 'Zero tension approval checklist',
-      en: 'Three checks before you apply',
-      hi: 'अप्लाई करने से पहले 3 ज़रूरी बातें',
-    },
-    captionPreview: 'Ab aapko zyada pareshan hone ki zaroorat nahi.',
-  },
-];
-
 export interface DeliveryFormatOption {
   id: 'mp4' | 'srt' | 'vtt' | 'ass';
   label: string;
@@ -207,16 +155,15 @@ export const LANDING_FAQ: FaqEntry[] = [
       'Yes. Open the sample editor or Clipper right in your browser with no sign-up required. You can edit captions, test templates, trim local clips, and export subtitle files immediately.',
   },
   {
-    id: 'youtube-link',
-    question: 'Can I paste a YouTube link?',
-    answer:
-      'Yes. Paste any YouTube link in Clipper to preview the video, choose Auto, English, or Hindi transcript language, and review suggested timestamp ranges. For MP4 export, attach your original video file and Captionroom applies your selected timestamps automatically.',
+    id: 'video-files',
+    question: 'What video files can I use in Clipper?',
+    answer: 'Choose an MP4, MOV, or WebM file from your device. You can preview and trim it in your browser before exporting.',
   },
   {
     id: 'no-transcript',
     question: 'What if a transcript is unavailable?',
     answer:
-      'The YouTube preview stays open and Clipper switches cleanly to manual selection so you can drag trim handles or enter exact start and end times before opening the clip with your original file.',
+      'Clipper can suggest ranges using audio activity. You can also drag the trim handles or enter exact start and end times in the timeline.',
   },
   {
     id: 'what-export',

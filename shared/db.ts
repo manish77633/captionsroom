@@ -14,6 +14,7 @@ export const User = model('User', new Schema({
   adminWebPlan:{type:String,enum:['web-creator','web-studio']}, deletionStartedAt:Date,
   storageLimit:{type:Number,default:5*1024**3}, jobLimit:{type:Number,default:2},
   quotaLeaseUntil:Date, quotaLeaseToken:String,
+  clipperUsage:{month:String,seconds:Number},
   sessionVersion:{type:Number,default:0}, adminChanges:[adminChange], generationCredits:[new Schema({key:String,month:Date,minutes:Number},{_id:false})],
   emailVerifiedAt:Date, emailVerificationHash:{type:String,select:false},
   emailVerificationExpires:Date, emailVerificationSentAt:Date, emailVerificationDeliveredAt:Date,

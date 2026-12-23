@@ -31,12 +31,13 @@ import {
 } from '../../../../shared/subtitles';
 import { speechSampleRate, speechWav, maxBrowserMediaSeconds } from '../../../../shared/browser-speech';
 import type { BrowserExportRequest, BrowserExportResult } from './client';
+import { clipperCrop } from '../../../../shared/clipper-framing';
 
 const worker=self as DedicatedWorkerGlobalScope;
 const send=(result:BrowserExportResult)=>worker.postMessage(result);
 const exportQuality={standard:new Quality('medium'),high:new Quality('high'),maximum:new Quality('very-high')};
 const EMOJI_FALLBACK='"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
-const NO_ITALIC_FAMILIES=new Set(['Noto Sans Devanagari','Anton','Archivo Black','Bangers','Bebas Neue']);
+const NO_ITALIC_FAMILIES=new Set(['Noto Sans Devanagari','Anton','Archivo Black','Bangers','Bebas Neue','Space Mono']);
 
 async function extractSpeech(input:Input,duration:number){
   const pcm=new Int16Array(Math.ceil(duration*speechSampleRate));
@@ -162,6 +163,14 @@ async function render(request:BrowserExportRequest){
     const target=new BufferTarget();
     const output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
     const hasAudio=Boolean(audio && (await audio.canDecode()));
+    const framing=request.framing;
+    const [sourceWidth,sourceHeight]=await Promise.all([picture.getDisplayWidth(),picture.getDisplayHeight()]);
+    const firstCrop=framing?clipperCrop(sourceWidth,sourceHeight,framing,trimStart):undefined;
+    const frame=firstCrop?new OffscreenCanvas(
+      Math.max(2,Math.round(firstCrop.width/2)*2),
+      Math.max(2,Math.round(firstCrop.height/2)*2),
+    ):undefined;
+    const frameContext=frame?.getContext('2d');
     const trimmed=await Conversion.init({
       input,
       output,
@@ -172,6 +181,15 @@ async function render(request:BrowserExportRequest){
         quality:new Quality('high'),
         keyFrameInterval:2,
         allowTransformationMetadata:false,
+        ...(framing && frame && frameContext ? {
+          processedWidth:frame.width,
+          processedHeight:frame.height,
+          process:(sample:import('mediabunny').VideoSample)=>{
+            const crop=clipperCrop(sourceWidth,sourceHeight,framing,trimStart+sample.timestamp);
+            sample.draw(frameContext,crop.x,crop.y,crop.width,crop.height,0,0,frame.width,frame.height);
+            return frame;
+          },
+        } : {}),
       },
       audio:hasAudio?{codec:'aac',quality:new Quality('high')}:{discard:true},
       showWarnings:false,
@@ -231,7 +249,9 @@ async function render(request:BrowserExportRequest){
   const clip=editor.video;
   const transformed=Boolean(clip && hasVideoTransform(clip));
   const policy=exportPolicies[tier];
-  const [width,height]=outputDimensions(sourceWidth,sourceHeight,settings.resolution,policy.maxShortEdge);
+  const framing=request.clipperFraming;
+  const frame=framing?clipperCrop(sourceWidth,sourceHeight,framing,0):{width:sourceWidth,height:sourceHeight};
+  const [width,height]=outputDimensions(frame.width,frame.height,settings.resolution,policy.maxShortEdge);
   const sourceFps=settings.fps==='source'?(await picture.computePacketStats(180)).averagePacketRate:0;
   const frameRate=renderFrameRate(settings.fps,sourceFps,policy.maxFps,speed);
   const filter=videoFilter(clip?.grade);
@@ -748,11 +768,18 @@ async function render(request:BrowserExportRequest){
   };
 
   const renderFrame=async(sample:import('mediabunny').VideoSample)=>{
+    const drawSource=(target:OffscreenCanvasRenderingContext2D)=>{
+      if(!framing) sample.draw(target,0,0,width,height);
+      else {
+        const crop=clipperCrop(sourceWidth,sourceHeight,framing,sample.timestamp);
+        sample.draw(target,crop.x,crop.y,crop.width,crop.height,0,0,width,height);
+      }
+    };
     if(transformed && clip && clipCanvas && clipCtx && clipMaskCanvas && clipMaskCtx){
       context.fillStyle='#000';
       context.fillRect(0,0,width,height);
       clipCtx.clearRect(0,0,width,height);
-      sample.draw(clipCtx,0,0,width,height);
+      drawSource(clipCtx);
       if(hasClipMask && clipMaskCanvas){
         clipCtx.save();
         clipCtx.globalCompositeOperation='destination-in';
@@ -769,7 +796,7 @@ async function render(request:BrowserExportRequest){
       context.restore();
     } else {
       if(filter!=='none') context.filter=filter;
-      sample.draw(context,0,0,width,height);
+      drawSource(context);
       if(filter!=='none') context.filter='none';
     }
     const time=sample.timestamp;
