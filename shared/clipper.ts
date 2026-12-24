@@ -9,6 +9,7 @@ import {
   type Editor,
 } from './editor.ts';
 import { romanizeHindi } from './roman-hindi.ts';
+import { addClipperEmphasis } from './caption-emphasis.ts';
 
 export const transcriptWordSchema = z.object({
   start: z.number().min(0),
@@ -272,7 +273,7 @@ export function buildClipEditorDraft(
           words: cue.words?.map(w => ({ ...w, text: convertCueScript(w.text, 'roman') })),
         }))
       : cues;
-  const captions = rebaseCaptionsForClip(normalizedCues, clipStart, clipEnd);
+  const captions = rebaseCaptionsForClip(normalizedCues, clipStart, clipEnd).map(addClipperEmphasis);
   const chosenTemplate =
     options?.templateName && options.templateName !== 'none' && options.templateName in templates
       ? options.templateName

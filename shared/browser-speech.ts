@@ -1,5 +1,5 @@
 export const speechSampleRate=16000;
-export const maxBrowserMediaSeconds=900;
+export const maxBrowserMediaSeconds=3600;
 const headerBytes=44;
 export const maxSpeechWavBytes=headerBytes+maxBrowserMediaSeconds*speechSampleRate*2;
 

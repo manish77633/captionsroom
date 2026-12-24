@@ -275,10 +275,15 @@ describe('API boundaries',()=>{
       expect((await render('4k','maximum','60')).status).toBe(422);
       tier='free';
       account.role='admin';
-      media.duration=900;
-      expect((await render('4k','maximum','60')).body.error).toBe('Storage allowance exceeded');
       media.duration=901;
-      expect((await render('4k','maximum','60')).status).toBe(422);
+      const adminCreate=vi.spyOn(Processing,'create').mockResolvedValue({_id:project} as never);
+      const adminLease=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
+      const adminExists=vi.spyOn(Project,'exists').mockResolvedValue({_id:project} as never);
+      try {
+        expect((await render('4k','maximum','60')).status).toBe(202);
+      } finally {
+        adminCreate.mockRestore();adminLease.mockRestore();adminExists.mockRestore();
+      }
     } finally {
       mocks.forEach(mock=>mock.mockRestore());
       await deployment.close();
@@ -612,6 +617,31 @@ describe('API boundaries',()=>{
       expect(aggregate.mock.calls[0][0]?.[0]).toMatchObject({$match:{owner:expect.objectContaining({}),kind:'transcription'}});
     } finally {
       [...mocks,aggregate].forEach(mock=>mock.mockRestore());
+    }
+  });
+  it('enables browser-first local media for new projects while keeping existing R2 projects readable',async()=>{
+    const browserApp=createApp(envSchema.parse({...testEnv,BROWSER_FIRST_MEDIA:'1'}));
+    const owner='0123456789abcdef01234567', localId='0123456789abcdef01234561', r2Id='0123456789abcdef01234562';
+    const access=jwt.sign({sid:'0123456789abcdef01234568'},testEnv.JWT_ACCESS_SECRET,{subject:owner});
+    const mocks=[
+      vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
+      vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'admin',jobLimit:2,storageLimit:1000000} as never),
+      vi.spyOn(Project,'findOne')
+        .mockResolvedValueOnce({_id:localId,owner,name:'Local Clip',revision:0,editor:{captions:[],style:{}}} as never)
+        .mockResolvedValueOnce({_id:r2Id,owner,name:'Old R2 Clip',source:'users/x/orig',revision:1,editor:{captions:[],style:{}}} as never),
+    ];
+    try {
+      const localRes=await request(browserApp.app).get('/api/projects/'+localId).set('Cookie',`cr_access=${access}`);
+      expect(localRes.status).toBe(200);
+      expect(localRes.body.accountPreview).toBe(true);
+      expect(localRes.body.browserProject).toBe(true);
+      const r2Res=await request(browserApp.app).get('/api/projects/'+r2Id).set('Cookie',`cr_access=${access}`);
+      expect(r2Res.status).toBe(200);
+      expect(r2Res.body.accountPreview).toBeUndefined();
+      expect(r2Res.body.uploaded).toBe(true);
+    } finally {
+      mocks.forEach(mock=>mock.mockRestore());
+      await browserApp.close();
     }
   });
 });

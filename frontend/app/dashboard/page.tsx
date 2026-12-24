@@ -30,14 +30,17 @@ function UserDashboard({account}:{account:StudioAccount}) {
       <h2>Monthly usage</h2>
       <dl>{[
         ['Successful generations',generation.completed],['Used',minutes(generation.usedSeconds)],
-        ['Reserved',minutes(generation.reservedSeconds)],['Remaining',minutes(generation.remainingSeconds)],
-        ['Monthly allowance',minutes(generation.limitSeconds)],['Next reset',new Date(generation.resetsAt).toLocaleString()],
+        ['Reserved',minutes(generation.reservedSeconds)],
+        ['Remaining',account.role==='admin'?'Unlimited':minutes(generation.remainingSeconds)],
+        ['Monthly allowance',account.role==='admin'?'Unlimited (Admin)':minutes(generation.limitSeconds)],
+        ['Next reset',new Date(generation.resetsAt).toLocaleString()],
       ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </section>
     <section className="desk-panel my-dashboard-panel">
       <h2>Account details</h2>
       <dl>{[
-        ['Storage',storage(account.bytes)+' / '+storage(account.storageLimit)],['Active jobs',account.activeJobs+' / '+account.jobLimit],
+        ['Storage',account.role==='admin'?storage(account.bytes)+' / Unlimited':storage(account.bytes)+' / '+storage(account.storageLimit)],
+        ['Active jobs',account.role==='admin'?String(account.activeJobs)+' / Unlimited':account.activeJobs+' / '+account.jobLimit],
         ['Joined',account.createdAt?new Date(account.createdAt).toLocaleDateString():'—'],
         ['Last sign-in',account.lastSeen?new Date(account.lastSeen).toLocaleString():'—'],
       ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>

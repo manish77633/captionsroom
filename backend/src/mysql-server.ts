@@ -38,9 +38,9 @@ const origin=new URL(env.FRONTEND_URL).origin;
 const smtp=nodemailer.createTransport(env.SMTP_URL);
 const makeId=()=>randomBytes(12).toString('hex');
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
-const sessionAge=14*24*60*60*1000;
+const sessionAge=7*24*60*60*1000;
 const cookieName='cr_mysql_session';
-const cookie=(res:Response)=>({httpOnly:true,secure:true,sameSite:'lax' as const,path:res.locals.cookiePath??'/api'});
+const cookie=(res:Response)=>({httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax' as const,path:res.locals.cookiePath??'/api'});
 const email=z.email().max(254).transform(value=>value.toLowerCase());
 const password=z.string().max(72).refine(value=>Buffer.byteLength(value)<=72);
 const credentials=z.object({email,password,returnTo:z.string().max(512).optional(),challenge:z.string().max(2048).optional()}).strict();
@@ -211,9 +211,9 @@ routes.get('/account',async(req,res)=>{
   res.json({
     name:user.name,email:user.email,role:user.role,picture:user.picture??undefined,googleAccount:Boolean(user.google_subject),
     createdAt:user.created_at,lastSeen:user.last_seen_at,
-    verificationRequired:!user.email_verified_at,verificationEmailSentAt:user.email_verification_delivered_at,
+    verificationRequired:user.role!=='admin' && !user.email_verified_at,verificationEmailSentAt:user.email_verification_delivered_at,
     accountPreview:true,previewOwner:user.id,mediaLimits:await mysqlMediaLimits(pool,user),
-    generation:await mysqlGenerationUsage(pool,user.id,await mysqlGenerationLimit(pool,user.id,env.MONTHLY_GENERATION_MINUTES)),
+    generation:await mysqlGenerationUsage(pool,user.id,await mysqlGenerationLimit(pool,user.id,env.MONTHLY_GENERATION_MINUTES),false,user.role==='admin'),
     storageLimit:user.storage_limit,jobLimit:user.job_limit,templates:[],bytes:0,sourceBytes:0,
     previewBytes:0,exportBytes:0,pendingBytes:0,jobs:0,activeJobs:0,
   });

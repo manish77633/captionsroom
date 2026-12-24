@@ -10,7 +10,7 @@ The first release targets upload, transcription, caption editing, and export. Se
 | Creator | 5 minutes | 120 minutes | 1080p at 60 fps |
 | Studio | 15 minutes | 300 minutes | 4K at 60 fps |
 
-Administrator accounts receive Studio web entitlements through their role. Their subscription history still reflects actual purchases.
+Administrator accounts have unrestricted access across Captioner and Clipper (no clip duration, upload size, transcription minute, storage, job, or single-project slot restrictions). Their subscription history still reflects actual purchases. Normal users share one login account (7-day persistent session across tabs and restarts) while keeping separate Captioner and Clipper dashboards, plans, and usage allowances.
 
 Match source respects the plan ceiling. Selecting an explicit higher resolution upscales the original. Selecting 60 fps for a slower source repeats frames. Paid plans provide both 30 and 60 fps options. Clip duration and export choices are checked before generation or rendering, and cloud uploads are checked against actual media metadata.
 
@@ -29,7 +29,10 @@ Match source respects the plan ceiling. Selecting an explicit higher resolution 
 - [x] Show adjustable title-safe guides for standard video, Instagram Reels, Story and Feed, TikTok, and YouTube Shorts. The profiles are editing guides and platform overlays can vary by device.
 - [x] Offer searchable built-in presets and saved presets. The appearance modes include full phrase, word reveal, one word at a time, fade, rise, drop, and fade with rise. Browser preview and MP4 export use shared timing and layout logic.
 - [x] Apply letter case, underline, and a separate font to the highlighted word using bundled fonts.
-- [x] Tap a caption word or a word on the video to open its inspector. Edit the word, emphasize, highlight, spotlight, mask, add emoji, or adjust motion and position. Split at its timestamp, move an edge word to the adjacent caption, find the word in the transcript, or show it on the word track.
+- [x] Tap a caption word or a word on the video to open its inspector. Edit the word, emphasize, highlight, spotlight, mask, add emoji, word box color, font, underline, or adjust smooth motion (`Bounce`, `Blur rise`, `Slam`, `Float`) and position. Toggle **This word** vs **All emphasized** or click **Apply to all emphasized** to copy styling across every emphasized word in one click. Split at its timestamp, move an edge word to the adjacent caption, find the word in the transcript, or show it on the word track.
+- [x] **Auto-emphasis** in both Captioner and Clipper (runs automatically on newly generated captions, with one-click **Auto emphasis** and **Clear emphasis** controls in the Captions rail).
+- [x] Compact, icon-driven **Text box** controls (**BG color**, **Opacity**, **Width**, **Height**, **Radius**) available on **any template** (in both `Text -> Effects` and every template's settings panel) with matching live preview and browser MP4 export.
+- [x] Four kinetic creator templates (**Clean Box Sweep**, **Clean Rise**, **Editorial Hero**, **Kinetic Glow**) with smooth cubic ease-out and spring overshoot word/line animations.
 - [x] Per-line text color, highlight color, and copy/paste style (`Copy`, `Paste`, `To next`, `To all`).
 - [x] Bilingual EN/HI/Hinglish suggested and manual emoji overlays with 1-click add and 1-click remove (per-word, per-line, and global), rendered via Pillow PNG overlays in MP4 export.
 - [x] Custom `.ttf`/`.otf` font upload stored in IndexedDB with `FontFace` preview and matching `caption-fonts/` + `assScale` FFmpeg export.
@@ -76,3 +79,10 @@ Use **Edit** to change the source clip's linked or independent zoom, position, r
 The expanded desktop timeline keeps the resize dividers. An enabled text effect keeps its controls visible at zero. Applying a preset keeps the current caption's size, position and alignment while applying the preset's appearance.
 
 On localhost, use **Add audio** to replace the video's soundtrack with an uploaded audio file. The input starts at the video start and is padded or trimmed to its duration. Hover or focus a track label to remove it. **Restore audio** re-enables the active soundtrack. **Use source audio** discards the replacement. Video removal clears the workspace with saved captions retained for reopening the same input. Imported soundtracks and audio cleanup are session-scoped. **AI Audio** runs local FFmpeg noise reduction and compression with an A/B toggle, and MP4 export uses the same filter when enabled.
+
+## Multi-lane B-roll and Audio editing (Clipper editor)
+
+- [x] **B-roll** and **Audio gallery** tabs in the Clipper editor left rail (searchable Stock and Your uploads/Your media, cached video thumbnails, favourites, preview, and one-click timeline insertion). The main Captioner editor remains focused on captions.
+- [x] Multi-lane timeline (`Video 1..N` above captions and `Audio 1..N` below audio) with body-drag move, edge trim, 6 px playhead/caption snapping, split at playhead, duplicate, lane up/down, delete, and an **In/Out points** source trim modal.
+- [x] Direct preview transform bounding box with corner resize and edge crop handles, **Full frame** mode (`cover` / `contain`) to hide the original background video, **Picture in picture**, rotation, horizontal/vertical flips, rounded corners, opacity, linear fade-in/out, and optional unmuting of B-roll video audio with matching browser MP4 export.
+- [ ] Cloud/server FFmpeg export and cross-device media sync for IndexedDB B-roll/audio assets.

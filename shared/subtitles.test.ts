@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStyle, editorSchema, estimateWordTimings, exportedTemplates, splitCaption, splitCaptionAt, templates, type Caption, type Editor } from './editor.js';
-import { activeWordIndex, captionPlayback, captionPlaybackWords, captionPresentation, captionRenderBlocks, captionRunFont, editorialWordMotion, glassBackdropMasks, glassWordPaint, outputDimensions, risingGradientSlots, subtitleFile, templateDisplayCues, subjectAccentCue, subtitleLayerFile } from './subtitles.js';
+import { activeWordIndex, captionBoxMetrics, captionPlayback, captionPlaybackWords, captionPresentation, captionRenderBlocks, captionRunFont, captionWordMotion, editorialWordMotion, glassBackdropMasks, glassWordPaint, outputDimensions, risingGradientSlots, subtitleFile, templateDisplayCues, subjectAccentCue, subtitleLayerFile, templateWordEffect } from './subtitles.js';
 
 it('attributes rendered captions to their project or caption template after style edits',()=>{
   const captions:Caption[]=[
@@ -283,5 +283,34 @@ describe('subtitle serialization', ()=>{
     expect(parts[0].untimedWordStyles).toBeUndefined();
     expect(parts[1].untimedWordStyles).toBeUndefined();
     expect(parts[1].words?.[0].style).toEqual({scale:1.4});
+  });
+  it('supports customizable background box dimensions and the four new kinetic templates',()=>{
+    const cue:Caption={id:'kinetic',start:0,end:3,text:'Welcome to Kalakar studio',timingSource:'manual',
+      words:[
+        {text:'Welcome',start:0,end:.6},
+        {text:'to',start:.6,end:1.1},
+        {text:'Kalakar',start:1.1,end:2.0,emphasis:'soft'},
+        {text:'studio',start:2.0,end:3.0,emphasis:'strong',style:{background:'#1e293b',underline:true}},
+      ]};
+    for(const name of ['Clean Box Sweep','Clean Rise','Editorial Hero','Kinetic Glow'] as const){
+      const preset=templates[name];
+      expect(editorSchema.safeParse({style:preset,captions:[cue]}).success).toBe(true);
+      const layout=captionPresentation(preset,cue,1080,1920);
+      expect(layout.style.appearance).toBe(preset.appearance);
+      const words=captionPlaybackWords(cue,layout.style);
+      expect(words).toHaveLength(4);
+      const motion=captionWordMotion(layout.style,words[2],1.2,true);
+      expect(motion).toBeDefined();
+      expect(subtitleFile('ass',{style:preset,captions:[cue]},1080,1920)).toContain('Dialogue:');
+    }
+    const hero=templates['Editorial Hero'];
+    expect(templateWordEffect(hero,cue,2,false)).toMatchObject({color:'#ef4444',marker:'soft'});
+    expect(captionRunFont('Kalakar',hero,true)).toBe('Anton');
+    const boxed={...defaultStyle,templateId:'minimal-clean' as const,background:'#123456',backgroundOpacity:.9,
+      boxPaddingX:.6,boxPaddingY:.3,boxRadius:.4,
+      motionOverrides:['background' as const,'backgroundOpacity' as const,'boxPaddingX' as const,'boxPaddingY' as const,'boxRadius' as const]};
+    const resolved=captionPresentation(boxed,cue,1080,1920);
+    expect(resolved.style).toMatchObject({background:'#123456',backgroundOpacity:.9,boxPaddingX:.6,boxPaddingY:.3,boxRadius:.4});
+    expect(captionBoxMetrics(resolved.style,50)).toEqual({padX:30,padY:15,radius:20});
   });
 });

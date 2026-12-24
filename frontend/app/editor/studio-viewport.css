@@ -34,7 +34,10 @@ body:has(.studio):not(:has(.landing-studio)) {
 
 .studio > .appnav, .studio > .studio-alert { flex: none; }
 .studio .editgrid { flex: 1; min-height: 0; padding: .4rem; }
-.studio .panel { border-radius: .55rem; }
+.studio .panel { border: 0; border-radius: .55rem; box-shadow: none; }
+.studio :is(.appnav, .pane-title, .inspector-nav) { border-block-end: 0; }
+.studio :is(.caption-setup, .inspector-modes, .caption-item, .inspector-caption-copy) { border: 0; }
+.studio .caption-item:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
 .studio .appnav { background: #0b0d0e; }
 .studio .monitor-body { background: #08090a; }
 .studio button, body:has(.studio) .modal button { font-weight: 520; }
@@ -58,6 +61,36 @@ body:has(.studio):not(:has(.landing-studio)) {
 .studio .monitor-body { container-type: size; min-height: 0; --frame-height-limit: 100cqh; }
 .studio .monitor .frame { overflow: hidden; background: #000; position: relative; }
 .video-picture { position: absolute; inset: 0; z-index: 1; }
+.broll-layer-stack { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.broll-layer-backdrop { position: absolute; inset: 0; background: #000; }
+.broll-layer-box { position: absolute; overflow: hidden; pointer-events: none; }
+.broll-layer-box.is-pip { box-shadow: 0 8px 22px rgba(0, 0, 0, .45); }
+.broll-layer-media { position: absolute; max-width: none; max-height: none; object-fit: fill; pointer-events: none; }
+.media-transform-overlay {
+  position: absolute;
+  z-index: 12;
+  border: 1.5px solid #70c9aa;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45);
+  cursor: move;
+  touch-action: none;
+}
+.media-transform-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1.5px solid #101b17;
+  transform: translate(-50%, -50%);
+}
+.media-transform-handle.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.media-transform-handle.is-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.media-transform-handle.is-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.media-transform-handle.is-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.media-transform-handle.is-n { left: 50%; top: 0; cursor: ns-resize; border-radius: 2px; width: 14px; height: 6px; }
+.media-transform-handle.is-s { left: 50%; top: 100%; cursor: ns-resize; border-radius: 2px; width: 14px; height: 6px; }
+.media-transform-handle.is-w { left: 0; top: 50%; cursor: ew-resize; border-radius: 2px; width: 6px; height: 14px; }
+.media-transform-handle.is-e { left: 100%; top: 50%; cursor: ew-resize; border-radius: 2px; width: 6px; height: 14px; }
 .broll-preview-overlay { position: absolute; z-index: 2; object-fit: cover; pointer-events: none; }
 .broll-preview-overlay.is-cutaway { inset: 0; width: 100%; height: 100%; }
 .broll-preview-overlay.is-pip { border-radius: .45rem; border: 1.5px solid rgba(255, 255, 255, .28); box-shadow: 0 8px 22px rgba(0, 0, 0, .45); }

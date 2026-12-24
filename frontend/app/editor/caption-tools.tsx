@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAttributes } from 'react';
 import { captionEmphasisAt, captionFontWeight, estimateWordTimings, tokenizeCaption, writeCaptionEmphasis, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
-import { activeWordIndex, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
+import { activeWordIndex, captionBoxMetrics, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordMotion, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
 import {useReducedMotion} from 'motion/react';
 import {positionedCaptionLayers,wordPose,wordPresentation,wordTypography} from '../../../shared/subtitles';
 import {untimedWordStyles} from '../../../shared/editor';
@@ -169,7 +169,8 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
   const playback=captionPlayback(shown,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
   const opacity=s.opacity*(glass?(editing || paused?1:glassOpacity(shown,glass,timecode)):playback.opacity);
   const pillWord=s.appearance==='wordPill';
-  const lineBox=s.backgroundOpacity>0 && !pillWord;
+  const lineBox=s.backgroundOpacity>0 && !pillWord && !glass;
+  const boxMetrics=captionBoxMetrics(s,data.fontSize);
   const shadow=captionShadow(s,height);
   const layers=captionEffectLayers(s,height);
   if(s.shadow && !lineBox) layers.push({...shadow,radius:0});
@@ -187,41 +188,52 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
       fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:liveMotion&&s.templateId?'calc(var(--live-base-opacity) * var(--live-opacity,1))':opacity,
       fontWeight:rising&&s.bold&&!s.fontWeight?700:captionFontWeight(s),fontStyle:s.italic?'italic':'normal',textAlign:s.alignment,
       lineHeight:data.lineHeight+'px',letterSpacing:data.letterSpacing,
+      filter:!editing && playback.blur>.05?`blur(${playback.blur.toFixed(2)}px)`:undefined,
       backgroundColor:glass&&!glass.sheen?glassFill(1):visible&&lineBox?s.background+Math.round(s.backgroundOpacity*255).toString(16).padStart(2,'0'):undefined,
       backgroundImage:glass?.sheen?`linear-gradient(${glassFill(1.45)},${glassFill(.8)})`:undefined,
       backdropFilter:glass?`blur(${glass.blur}px) saturate(1.4)`:undefined,
-      borderRadius:glass?`${glass.radius}em`:undefined,
+      borderRadius:glass?`${glass.radius}em`:lineBox?`${boxMetrics.radius}px`:undefined,
       boxShadow:glass?`inset 0 0 0 1px rgba(255,255,255,${glass.edge})${glass.shadow?', 0 8px 28px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.22)':''}`:undefined,
-      padding:glass?`${glass.paddingY}em ${glass.paddingX}em`:lineBox?'0.08em 0.16em':undefined,WebkitTextStroke:(lineBox?0:data.stroke*2)+'px '+s.outlineColor,
+      padding:glass?`${glass.paddingY}em ${glass.paddingX}em`:lineBox?`${boxMetrics.padY}px ${boxMetrics.padX}px`:undefined,WebkitTextStroke:(lineBox?0:data.stroke*2)+'px '+s.outlineColor,
       textShadow:textShadow || undefined,
       '--subtitle-highlight':s.highlightColor??undefined,
       '--subtitle-pill':pillWord?s.background+Math.round((s.backgroundOpacity||.94)*255).toString(16).padStart(2,'0'):undefined,
+      '--subtitle-pill-px':pillWord && s.boxPaddingX!==undefined?`${s.boxPaddingX}em`:undefined,
+      '--subtitle-pill-py':pillWord && s.boxPaddingY!==undefined?`${s.boxPaddingY}em`:undefined,
+      '--subtitle-pill-radius':pillWord && s.boxRadius!==undefined?`${s.boxRadius}em`:undefined,
     } as CSSProperties}>
     {(playback.lines.length?playback.lines:[[]]).map((line,index)=><span className="caption-copy-line" key={index} style={rising || glass?{whiteSpace:'nowrap'}:undefined}>
       {line.length?line.map(({text,index:word},i)=>{
         const emphasis=word===current;
         const wordOverride=shown.words?.[word]?.style;
         const typography=wordTypography(s,shown.words?.[word]);
-        const font=captionRunFont(text,typography,emphasis);
         const effect=templateWordEffect(s,shown,word,emphasis);
+        const useEmphasisStyle=emphasis || Boolean(effect);
+        const font=captionRunFont(text,typography,useEmphasisStyle);
         const entry=s.appearance==='editorialRise' && !editing && !reduced
-          ? editorialWordMotion(words[word],timecode,s.transitionDuration,rising):undefined;
+          ? editorialWordMotion(words[word],timecode,s.transitionDuration,rising)
+          : !editing && !reduced ? captionWordMotion(s,words[word],timecode,Boolean(effect)) : undefined;
         const slot=gradient.get(word);
         const paint=glass&&!editing?glassWordPaint(s,glass,words[word],timecode):undefined;
-        const wordColor=emphasis
-          ?(wordOverride?.highlightColor??paint?.color??effect?.color??(s.highlightColor?s.highlightColor:wordOverride?.color))
-          :(wordOverride?.color??paint?.color??effect?.color);
-        const filter=[entry && entry.blur>0?`blur(${entry.blur}px)`:'',rising?.shadow?'drop-shadow(0 1px 8px rgba(0,0,0,.55))':''].filter(Boolean).join(' ');
+        const wordColor=(emphasis
+          ?(wordOverride?.highlightColor??wordOverride?.color??paint?.color??effect?.color??s.highlightColor)
+          :(wordOverride?.color??paint?.color??effect?.color)) ?? undefined;
+        const wordBg=wordOverride?.background ?? (effect?.chip==='fill' && !(emphasis && pillWord) ? effect.border : undefined);
         const wordEmoji=wordOverride?.emoji;
         const sourceWord=shown.words?.[word];
         const sourceIndex=sourceWord?storedWords.findIndex(item=>item.start===sourceWord.start && item.text===sourceWord.text):word;
         const stacked=s.displayLayout?.startsWith('stack');
         const nextRow=stacked?words[playback.lines[index+1]?.[0]?.index]?.start:undefined;
-        const motion=editing?{opacity:1,scale:1,x:0,y:0}:wordPresentation(words[word],timecode,nextRow);
+        const motion=editing?{opacity:1,scale:1,x:0,y:0,blur:0}:wordPresentation(words[word],timecode,nextRow);
+        const blurPx=(entry?.blur??0)+(motion.blur??0);
+        const filter=[blurPx>.05?`blur(${blurPx.toFixed(2)}px)`:'',rising?.shadow?'drop-shadow(0 1px 8px rgba(0,0,0,.55))':''].filter(Boolean).join(' ');
         const pose=wordPose(s.arc??0,wordOverride?.tilt??0,i,line.length,data.fontSize);
-        const transform=[entry && `translateY(${entry.offset}em) scale(${entry.scale})`,pose.offset && `translateY(${pose.offset}px)`,
+        const transform=[entry && (entry.offset || entry.scale!==1) && `translateY(${entry.offset}em) scale(${entry.scale})`,pose.offset && `translateY(${pose.offset}px)`,
           (motion.x || motion.y) && `translate(${motion.x*data.fontSize}px,${motion.y*data.fontSize}px)`,
           pose.angle && `rotate(${pose.angle}deg)`,motion.scale!==1 && `scaleY(${motion.scale})`].filter(Boolean).join(' ');
+        const underline=wordOverride?.underline ?? (effect?.underline || (useEmphasisStyle?s.emphasisUnderline??s.underline:s.underline));
+        const baseOpacity=s.appearance==='colorSweep' && entry ? entry.opacity
+          : (paint?.opacity??(rising?.spotlight && !editing && word!==spotlightWord ? .58 : (emphasis || Boolean(effect)?1:s.inactiveWordOpacity??1))*(entry?.opacity ?? (editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis))));
         return <Fragment key={i}>
         {i>0?' ':''}<span className={'caption-preview-word'+(word===current?' is-current'+(pillWord?' is-pill':''):'')+(onWordClick?' is-interactive':'')}
           data-word-index={sourceIndex>=0?sourceIndex:undefined}
@@ -229,15 +241,16 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
           data-timing-cue={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?caption.id:undefined}
           data-timing-word={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?word:undefined}
           data-timing-start={process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_SYNC_DEBUG==='1'?words[word]?.start:undefined}
-          style={{color:wordColor,fontFamily:font,fontStyle:typography.italic?'italic':'normal',fontWeight:rising&&s.bold&&!shown.words?.[word]?.style?.fontWeight?700:captionFontWeight(typography,font,emphasis),fontSize:data.fontSize*(wordOverride?.scale??1)*Math.max(emphasis?s.emphasisScale??1:1,effect?.scale??1),
-            backgroundColor:effect?.chip==='fill'&&!(emphasis&&pillWord)?effect.border:undefined,
-            outline:effect?.chip==='outline'?'1px solid '+effect.border:undefined,borderRadius:effect?.chip?'.15em':undefined,
-            textDecoration:(effect?.underline || (emphasis?s.emphasisUnderline??s.underline:s.underline))?'underline':undefined,
-            display:transform || rising || wordEmoji?'inline-block':undefined,
+          style={{color:wordColor,fontFamily:font,fontStyle:typography.italic?'italic':'normal',fontWeight:rising&&s.bold&&!shown.words?.[word]?.style?.fontWeight?700:captionFontWeight(typography,font,useEmphasisStyle),fontSize:data.fontSize*(wordOverride?.scale??1)*Math.max(emphasis?s.emphasisScale??1:1,effect?.scale??1),
+            backgroundColor:wordBg,
+            padding:wordOverride?.background?'.04em .18em':undefined,
+            outline:effect?.chip==='outline'?'1px solid '+effect.border:undefined,borderRadius:wordOverride?.background?'.2em':effect?.chip?'.15em':undefined,
+            textDecoration:underline?'underline':undefined,
+            display:transform || rising || wordEmoji || wordOverride?.background?'inline-block':undefined,
             position:wordEmoji?'relative':undefined,
             transform:transform || undefined,
             filter:filter || undefined,
-            opacity:(paint?.opacity??(rising?.spotlight && !editing && word!==spotlightWord ? .58 : (emphasis?1:s.inactiveWordOpacity??1))*(entry?.opacity ?? (editing?1:captionWordRevealOpacity(s,words[word],timecode,emphasis))))*motion.opacity,
+            opacity:baseOpacity*motion.opacity,
             visibility:word>playback.revealed?'hidden':undefined}}>
             {wordEmoji && <span className="caption-word-emoji" aria-hidden={false} style={{fontSize:Math.max(16,data.fontSize*.95)}}>
               <span>{wordEmoji}</span>
@@ -247,7 +260,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
             </span>}
             {slot && rising?<span style={{color:'transparent',backgroundImage:`linear-gradient(${rising.angle}deg,${s.color},${rising.color2})`,
               backgroundSize:`${slot.width}px ${slot.height}px`,backgroundPosition:`-${slot.x}px -${slot.y}px`,
-              backgroundRepeat:'no-repeat',backgroundClip:'text',display:'inline-block'}}>{text}</span>:emphasis?emphasizedText(text,s):text}
+              backgroundRepeat:'no-repeat',backgroundClip:'text',display:'inline-block'}}>{text}</span>:useEmphasisStyle?emphasizedText(text,s):text}
           </span>
       </Fragment>;}):'\u00a0'}
     </span>)}

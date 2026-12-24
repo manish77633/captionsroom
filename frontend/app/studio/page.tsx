@@ -26,8 +26,8 @@ type Export = {id:string; createdAt:string; bytes?:number;localExportName?:strin
 const videoTypes: Record<string,string> = {mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
 
 export default function Studio() {
-  return <AccountStudio>{account => <Projects key={account.email} name={account.name}
-    maxUploadBytes={account.accountPreview ? localPreviewMaxBytes : account.maxUploadBytes} maxClipSeconds={account.mediaLimits?.clipSeconds}
+  return <AccountStudio>{account => <Projects key={account.email} name={account.name} isAdmin={account.role==='admin'}
+    maxUploadBytes={account.accountPreview ? Math.max(localPreviewMaxBytes, account.maxUploadBytes) : account.maxUploadBytes} maxClipSeconds={account.mediaLimits?.clipSeconds}
     local={account.accountPreview} previewOwner={account.previewOwner} />}</AccountStudio>;
 }
 
@@ -54,7 +54,7 @@ function LocalVideo({item}: {item:LocalExport}) {
   </article>;
 }
 
-function Projects({name,maxUploadBytes,maxClipSeconds,local=false,previewOwner}: {name:string;maxUploadBytes:number;maxClipSeconds?:number;local?:boolean;previewOwner?:string}) {
+function Projects({name,isAdmin=false,maxUploadBytes,maxClipSeconds,local=false,previewOwner}: {name:string;isAdmin?:boolean;maxUploadBytes:number;maxClipSeconds?:number;local?:boolean;previewOwner?:string}) {
   const client = useQueryClient();
   const router = useRouter();
   const picker = useRef<HTMLInputElement>(null);
@@ -105,7 +105,7 @@ function Projects({name,maxUploadBytes,maxClipSeconds,local=false,previewOwner}:
       const file = await getFile?.();
       const mime = file && videoTypes[file.name.split('.').pop()?.toLowerCase() ?? ''];
       if (file && (!mime || !file.size)) throw new Error('Choose a nonempty MP4, MOV or WebM video.');
-      if (file && file.size > maxUploadBytes) throw new Error('Choose a video up to ' + maxUploadBytes/1048576 + ' MiB.');
+      if (file && !local && file.size > maxUploadBytes) throw new Error('Choose a video up to ' + maxUploadBytes/1048576 + ' MiB.');
       if (file && local) {
         const url=URL.createObjectURL(file);
         try {
@@ -131,17 +131,19 @@ function Projects({name,maxUploadBytes,maxClipSeconds,local=false,previewOwner}:
   return <div className="desk-container">
     <header className="desk-section-head desk-project-header">
       <div><h1>Your projects</h1><p>Welcome, {name}. {local ? 'Caption edits save to your account. Source videos stay in this browser.' : 'Open a video to edit captions and export.'}</p></div>
-      {activeProject ? <Link className="desk-button desk-primary" href={'/editor/'+activeProject.id}>Open current project</Link>
-        : <button className="desk-primary" type="button" disabled={!canCreate} onClick={() => void create('Untitled project')}><Plus size={18} /> New project</button>}
+      <div className="desk-actions">
+        {activeProject && <Link className="desk-button" href={'/editor/'+activeProject.id}>Open current project</Link>}
+        {(!activeProject || isAdmin) && <button className="desk-primary" type="button" disabled={!canCreate} onClick={() => void create('Untitled project')}><Plus size={18} /> New project</button>}
+      </div>
     </header>
     <input ref={picker} hidden type="file" accept=".mp4,.mov,.webm" onChange={event => {
       openFile(event.target.files?.[0]); event.target.value='';
     }} />
-    {(!activeProject || canUploadToActive) && <button type="button" className="desk-drop desk-drop-button" disabled={!canUpload} onClick={() => picker.current?.click()}
+    {(!activeProject || canUploadToActive || isAdmin) && <button type="button" className="desk-drop desk-drop-button" disabled={!canUpload} onClick={() => picker.current?.click()}
       onDragOver={event => event.preventDefault()} onDrop={event => {event.preventDefault(); if (canUpload) openFile(event.dataTransfer.files[0]);}}>
       <ImagePlus size={38} />
       <strong>{projects.isPending ? 'Checking project availability…' : projects.isError ? 'Project availability could not load' : canUploadToActive ? 'Upload to '+activeProject?.name : projects.data?.slotOccupied ? 'Your project limit is reached' : 'Drop a video or choose a file'}</strong>
-      <span>MP4, MOV or WebM · Up to {maxUploadBytes/1048576} MiB</span>
+      <span>{local ? 'MP4, MOV or WebM · Stays in this browser (no file size limit)' : `MP4, MOV or WebM · Up to ${maxUploadBytes/1048576} MiB`}</span>
     </button>}
     {projects.isError && <p role="alert">Project actions are unavailable. <button type="button" onClick={()=>void projects.refetch()}>Retry loading projects</button></p>}
     {projects.data?.slotOccupied && <p>One active project per account. {canUploadToActive?'Uploads go into your current project.':'Open your current project to keep editing, or delete it from Recent Videos to start over.'}</p>}

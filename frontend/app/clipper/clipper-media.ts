@@ -7,8 +7,8 @@ import {
   type TranscriptCue,
 } from '../../../shared/clipper';
 import { defaultStyle, editorSchema, type Editor } from '../../../shared/editor';
-import { type MediaLimits } from '../../../shared/export-policy';
-import { accountRequest } from '../api';
+import { type ExportOptions, type MediaLimits } from '../../../shared/export-policy';
+import { accountRequest, ApiError } from '../api';
 import type { PreviewExportProgress } from '../editor/studio';
 import {
   browserExport,
@@ -16,8 +16,9 @@ import {
   browserMedia,
   browserTrimClip,
 } from '../preview/browser-export/client';
-import type { PersistedClipperClip } from '../preview/saved-captions';
+import { loadClipperMediaFiles, type PersistedClipperClip } from '../preview/saved-captions';
 import { readVideoMetadata } from '../preview/video-metadata';
+import { loadAllCustomFonts } from '../editor/custom-fonts';
 
 /**
  * Extracts a lightweight JPEG thumbnail from a local video object URL at the requested timestamp.
@@ -91,7 +92,7 @@ function mapSetupToTranscribeParams(setup: ClipperSetupConfig): { spoken: string
 /**
  * Attempts single-pass server-side audio transcription using the existing Captionroom pipeline
  * (compressed mono Ogg/Opus extracted in browser — full video stays on the device).
- * Returns null cleanly when anonymous / unconfigured so Clipper falls back gracefully.
+ * Surfaces authentication, availability, and quota errors to explicit regeneration.
  */
 export async function transcribeSourceVideoOnce(
   file: File,
@@ -102,8 +103,12 @@ export async function transcribeSourceVideoOnce(
   const { spoken, script } = mapSetupToTranscribeParams(setup);
   const query = new URLSearchParams({ spoken, script });
 
-  const usage = await accountRequest<{ transcriptionAvailable: boolean; remainingSeconds: number }>('/clipper/usage', { signal }).catch(() => null);
-  if (!usage?.transcriptionAvailable) return null;
+  const usage = await accountRequest<{ transcriptionAvailable: boolean; remainingSeconds: number }>('/clipper/usage', { signal })
+    .catch(error => {
+      if (error instanceof ApiError && error.status === 401) throw new Error('Sign in to regenerate subtitles.');
+      throw error;
+    });
+  if (!usage.transcriptionAvailable) throw new Error('Clipper transcription is unavailable on this server.');
   if (usage.remainingSeconds < 1) throw new Error('Monthly Clipper allowance exceeded');
   const endpoint = `/clipper/transcribe?${query}`;
   const ogg = await browserMedia('transcription', file, signal);
@@ -171,6 +176,15 @@ export function clampEditorToDuration(editor: Editor, maxDuration: number): Edit
   return parsed.success ? parsed.data : { style: editor.style, builtInTemplate: editor.builtInTemplate, captions: [] };
 }
 
+export function rebaseClipperMedia(clip:PersistedClipperClip,start:number,duration:number){
+  const offset=(clip.mediaStart??clip.subtitleRange?.start??clip.start)-start;
+  return clip.editor?.clipperMedia?.flatMap(item=>{
+    const shiftedStart=item.start+offset;
+    const from=Math.max(0,shiftedStart),to=Math.min(duration,item.end+offset);
+    return to-from>=.05?[{...item,start:from,end:to,offset:item.offset+from-shiftedStart}]:[];
+  });
+}
+
 /**
  * Trims one clip to 00:00 and exports a real H.264/AAC MP4 through the existing browser WebCodecs worker,
  * honoring account plan limits and preview-matching caption rendering.
@@ -182,6 +196,7 @@ export async function exportClipMp4InBrowser(params: {
   sourceCues: TranscriptCue[];
   setup: ClipperSetupConfig;
   includeSubtitles: boolean;
+  settings: ExportOptions;
   framing?: import('../../../shared/clipper-framing').ClipperFraming;
   limits: MediaLimits;
   signal: AbortSignal;
@@ -194,13 +209,13 @@ export async function exportClipMp4InBrowser(params: {
     sourceCues,
     setup,
     includeSubtitles,
+    settings,
     limits,
     signal,
     onProgress,
   } = params;
 
   const safeRange = clampClipRange(clip.start, clip.end, sourceDuration, 0.5, limits.clipSeconds);
-  const settings = { resolution: '720' as const, quality: 'standard' as const, fps: '30' as const };
 
   // Validate plan permissions BEFORE spending work trimming.
   const precheckEditor: Editor = includeSubtitles && clip.editor
@@ -216,6 +231,7 @@ export async function exportClipMp4InBrowser(params: {
     safeRange.end,
     signal,
     p => onProgress({ stage: 'preparing', percent: Math.min(35, Math.round((p.percent ?? 0) * 0.35)) }),
+    params.framing,
   );
   signal.throwIfAborted();
 
@@ -238,9 +254,16 @@ export async function exportClipMp4InBrowser(params: {
 
   let exportEditor: Editor;
   if (!includeSubtitles) {
-    exportEditor = { style: { ...defaultStyle }, captions: [] };
+    exportEditor = { ...clip.editor, style: clip.editor?.style??{ ...defaultStyle }, captions: [] };
   } else if (clip.editor && clip.editor.captions.length) {
-    exportEditor = clampEditorToDuration(clip.editor, trimmedDuration);
+    const offset = (clip.subtitleRange?.start ?? clip.start) - safeRange.start;
+    exportEditor = clampEditorToDuration({
+      ...clip.editor,
+      captions: clip.editor.captions.map(cue => ({
+        ...cue, start: cue.start + offset, end: cue.end + offset,
+        words: cue.words?.map(word => ({ ...word, start: word.start + offset, end: word.end + offset })),
+      })),
+    }, trimmedDuration);
   } else {
     const effectiveEnd = Math.min(safeRange.end, safeRange.start + Math.max(0.2, trimmedDuration - 0.01));
     exportEditor = buildClipEditorDraft(sourceCues, safeRange.start, effectiveEnd, {
@@ -249,8 +272,13 @@ export async function exportClipMp4InBrowser(params: {
     });
   }
 
+  exportEditor={...exportEditor,clipperMedia:rebaseClipperMedia(clip,safeRange.start,trimmedDuration)};
   const finalIssue = browserExportIssue(exportEditor, settings, limits);
   if (finalIssue) throw new Error(finalIssue);
+  const fontFamilies = new Set(exportEditor.customFonts?.map(font => font.family));
+  const customFonts = fontFamilies.size
+    ? (await loadAllCustomFonts()).filter(font => fontFamilies.has(font.family)).map(({ family, bytes }) => ({ family, bytes }))
+    : undefined;
 
   const result = await browserExport(
     {
@@ -260,10 +288,8 @@ export async function exportClipMp4InBrowser(params: {
       settings,
       maxSeconds: limits.clipSeconds,
       tier: limits.tier,
-      clipperFraming: params.framing && {
-        ratio: params.framing.ratio,
-        points: params.framing.points.map(point => ({ ...point, time: point.time - safeRange.start })),
-      },
+      customFonts,
+      clipperAssets:exportEditor.clipperMedia?.length?await loadClipperMediaFiles(exportEditor):undefined,
     },
     p => onProgress({
       stage: p.stage,

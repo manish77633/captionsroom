@@ -5,7 +5,7 @@ import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { AudioLines, Captions, Check, CircleAlert, Clapperboard, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import {openRazorpay} from '../razorpay-checkout';
 import { useRouter } from 'next/navigation';
@@ -24,6 +24,10 @@ import { demoEditor, demoMedia } from '../preview/demo';
 import { api,message,time,uploadProjectVideo, openAccountDownload } from '../api';
 import { clearHandedOffVideo, getHandedOffVideo } from '../studio/video-handoff';
 import { MediaTimeline, type WaveformLoader } from './media-timeline';
+import { addAutoEmphasis, clearCaptionEmphasis } from '../../../shared/caption-emphasis';
+import { ClipperMediaGallery, ClipperTrackLayers, useClipperLibrary } from '../clipper/clipper-editor-media';
+import type { ClipperAsset } from '../preview/saved-captions';
+import type { ClipperMediaItem } from '../../../shared/editor';
 import { CaptionOverlay, changeCaption, mergeCaptionPair, TimingField, withEstimatedWords, WordTimingEditor } from './caption-tools';
 import {CaptionPresentationControls} from './caption-presentation-controls';
 import { CaptionRowStyle } from './caption-row-style';
@@ -37,7 +41,7 @@ import { WordMotionInspector } from './word-motion-inspector';
 import { Clock3, LayoutGrid, Spline } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
-import { TextInspector } from './text-inspector';
+import { TextBoxControls, TextInspector } from './text-inspector';
 import { RisingWordsControls } from './rising-words-controls';
 import { LiquidGlassControls } from './liquid-glass-controls';
 import { TransitionInspector } from './transition-inspector';
@@ -49,6 +53,9 @@ import {TemplateCard,TemplateGallery,TemplateSettingsHeader} from './template-ga
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from './preview-controls';
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
 import { VideoInspector, videoClipStyle } from './video-inspector';
+import { MediaTransformOverlay } from './media-transform-overlay';
+import { MediaInspector } from './media-inspector';
+import { MediaInOutDialog } from './media-inout-dialog';
 import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
 import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
 import {readVideoMetadata} from '../preview/video-metadata';
@@ -240,7 +247,7 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper}:{
+export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper,onApplyClipperTemplate}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
@@ -250,6 +257,7 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
   rendererLink?:{href:string;label:string};
   embedded?:boolean;
   onReturnToClipper?:()=>Promise<void>;
+  onApplyClipperTemplate?:(source:Pick<Editor,'style'|'builtInTemplate'>)=>Promise<{count:number;undo:()=>Promise<void>}>;
   exportProjectId?:string;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
@@ -271,16 +279,17 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
     preview={media ?? demoMedia} exportProjectId={exportProjectId} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
-    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink} embedded={embedded} onReturnToClipper={onReturnToClipper}/>;
+    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink} embedded={embedded} onReturnToClipper={onReturnToClipper} onApplyClipperTemplate={onApplyClipperTemplate}/>;
 }
 
-function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper}:{
+function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper,onApplyClipperTemplate}:{
   exportProjectId?:string;
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   browserOnly?:boolean;browserBeta?:boolean;proxyVideo?:string;
   rendererLink?:{href:string;label:string};
   embedded?:boolean;
   onReturnToClipper?:()=>Promise<void>;
+  onApplyClipperTemplate?:(source:Pick<Editor,'style'|'builtInTemplate'>)=>Promise<{count:number;undo:()=>Promise<void>}>;
   onRequestGeneration?:()=>void;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
@@ -317,7 +326,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [captionSetupOpen,setCaptionSetupOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
   const [monitorMuted,setMonitorMuted]=useState(false);
-  const [repeatPlayback,setRepeatPlayback]=useState(true);
+  const [repeatPlayback,setRepeatPlayback]=useState(!onReturnToClipper);
   const [monitorVolume,setMonitorVolume]=useState(30);
   const [guideOpacity,setGuideOpacity]=useState(80);
   const [timelineMode,setTimelineMode]=useState<'line'|'word'>('line');
@@ -344,7 +353,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [frameText,setFrameText]=useState<{id:string;text:string}>();
   const [captionTool,setCaptionTool]=useState<'line'|'curve'|'timing'|'mask'>('line');
   const [selectedWord,setSelectedWord]=useState<{captionId:string;index:number}>();
-  const [keepLineStyles,setKeepLineStyles]=useState(false);
+  const [keepLineStyles,setKeepLineStyles]=useState(Boolean(onReturnToClipper));
   const [copiedLineStyle,setCopiedLineStyle]=useState<{style?:Partial<Style>;builtInTemplate?:BuiltInTemplate|null}>();
   const [customFonts,setCustomFonts]=useState<CustomFontMeta[]>([]);
   const customFontFilesRef=useRef(new Map<string,File>());
@@ -383,6 +392,17 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [theater,setTheater]=useState(false);
   const [timingOffset,setTimingOffset]=useState('0');
   const [styleScope,setStyleScope]=useState<'all'|'selected'>('all');
+  const [wordStyleScope,setWordStyleScope]=useState<'word'|'emphasized'>('word');
+  const [selectedMedia,setSelectedMedia]=useState<string>();
+  const [inOutOpen,setInOutOpen]=useState(false);
+  const [assetDims,setAssetDims]=useState<Record<string,{w:number;h:number}>>({});
+  const handleAssetDimensions=useCallback((id:string,w:number,h:number)=>{
+    setAssetDims(prev=>prev[id]?.w===w && prev[id]?.h===h?prev:{...prev,[id]:{w,h}});
+  },[]);
+  const [clipperRail,setClipperRail]=useState<'captions'|'audio'|'broll'>('captions');
+  const clipperEditor=Boolean(onReturnToClipper);
+  const mediaLibrary=useClipperLibrary(clipperEditor);
+  const [clipperTemplateBatch,setClipperTemplateBatch]=useState<{count:number;undo:()=>Promise<void>}>();
   const [maxWords,setMaxWords]=useState('6'), [maxCharacters,setMaxCharacters]=useState('38'), [maxDuration,setMaxDuration]=useState('3');
   const [searchOpen,setSearchOpen]=useState(false), [search,setSearch]=useState(''), [replacement,setReplacement]=useState('');
   const video=useRef<HTMLVideoElement>(null);
@@ -458,6 +478,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const account=useQuery({queryKey:['account'],queryFn:()=>api<StudioAccount & {templates:PersonalPreset[]}>('/account'),enabled:!browserBeta,retry:false});
   useEffect(()=>{if(preview && panel==='templates') setLocalPresets(readLocalPresets());},[preview,panel]);
   const duration=project.duration || 0;
+  const mediaItems=editor.clipperMedia??[];
+  const mediaSelection=mediaItems.find(item=>item.id===selectedMedia);
   const clipError=project.mediaLimits?clipDurationError(duration,project.mediaLimits.clipSeconds):undefined;
   const captionBlocks=useMemo(()=>captionRenderBlocks(editor.style,editor.captions,duration),[editor.style,editor.captions,duration]);
   const clip=editor.video??defaultVideoClip;
@@ -842,7 +864,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       if(!captions.length) throw new Error('No speech was detected in this video.');
       const snapshot=store.getState().editor;
       const highlightColor=snapshot.style.highlightColor || templates['Speech highlight'].highlightColor;
-      edit({...snapshot,captions,style:{...snapshot.style,highlightColor}});
+      edit({...snapshot,captions:captions.map(addAutoEmphasis),style:{...snapshot.style,highlightColor}});
       await persist();
       const count=`${captions.length} caption${captions.length===1?'':'s'}`;
       const output=preferences.script==='Roman Hindi'?'Roman Hindi':
@@ -989,20 +1011,23 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     setEmojiNotice(text);
     window.setTimeout(()=>setEmojiNotice(current=>current===text?'':current),2400);
   }
-  function updateWordStyleAt(captionId:string,wordIndex:number,patch:NonNullable<CaptionWord['style']>|undefined){
+  function updateWordStyleAt(captionId:string,wordIndex:number,patch:NonNullable<CaptionWord['style']>|undefined,scope:'word'|'emphasized'='word'){
     const snapshot=store.getState().editor;
-    const cue=snapshot.captions.find(c=>c.id===captionId);
-    if(!cue) return;
-    const words=cue.words??estimateWordTimings(cue);
-    if(!words[wordIndex]) return;
-    const next=words.map((entry,index)=>{
-      if(index!==wordIndex) return entry;
-      if(!patch) return {...entry,style:undefined};
-      const cleaned=Object.fromEntries(Object.entries({...entry.style,...patch}).filter(([,v])=>v!==undefined)) as NonNullable<CaptionWord['style']>;
-      return {...entry,style:Object.keys(cleaned).length?cleaned:undefined};
+    const captions=snapshot.captions.map(cue=>{
+      if(scope==='word' && cue.id!==captionId) return cue;
+      const tokens=tokenizeCaption(cue.text);
+      const matches=(index:number)=>cue.id===captionId && index===wordIndex ||
+        scope==='emphasized' && captionEmphasisAt(cue,index,tokens[index]??'')!=='none';
+      if(!tokens.some((_,index)=>matches(index))) return cue;
+      const next=(cue.words??estimateWordTimings(cue)).map((entry,index)=>{
+        if(!matches(index)) return entry;
+        if(!patch) return {...entry,style:undefined};
+        const cleaned=Object.fromEntries(Object.entries({...entry.style,...patch}).filter(([,v])=>v!==undefined)) as NonNullable<CaptionWord['style']>;
+        return {...entry,style:Object.keys(cleaned).length?cleaned:undefined};
+      });
+      return changeCaption(cue,cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next)});
     });
-    const updated=cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next)};
-    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?changeCaption(c,updated):c)});
+    edit({...snapshot,captions});
   }
   function renameWordAt(captionId:string,wordIndex:number,nextWord:string){
     const cleaned=nextWord.trim().replace(/\s+/g,'');
@@ -1022,14 +1047,97 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   }
   function setWordEmphasisAt(captionId:string,wordIndex:number,level:WordEmphasis){
     const snapshot=store.getState().editor;
-    const cue=snapshot.captions.find(c=>c.id===captionId);
-    if(!cue) return;
-    const tokens=tokenizeCaption(cue.text);
-    if(!tokens[wordIndex]) return;
-    const marks=tokens.map((t,i)=>i===wordIndex?level:captionEmphasisAt(cue,i,t));
-    edit({...snapshot,captions:snapshot.captions.map(c=>c.id===captionId?{...c,...writeCaptionEmphasis(c,marks)}:c)});
+    const captions=snapshot.captions.map(cue=>{
+      if(wordStyleScope==='word' && cue.id!==captionId) return cue;
+      let changed=false;
+      const marks=tokenizeCaption(cue.text).map((text,index)=>{
+        const existing=captionEmphasisAt(cue,index,text);
+        const next=(cue.id===captionId && index===wordIndex || wordStyleScope==='emphasized' && existing!=='none')?level:existing;
+        changed ||= next!==existing;
+        return next;
+      });
+      return changed?{...cue,...writeCaptionEmphasis(cue,marks)}:cue;
+    });
+    edit({...snapshot,captions});
   }
-  function resetWordAt(captionId:string,wordIndex:number){
+  const emphasizedWordCount=useMemo(()=>editor.captions.reduce((count,cue)=>
+    count+tokenizeCaption(cue.text).filter((word,index)=>captionEmphasisAt(cue,index,word)!=='none').length,0),[editor.captions]);
+  const [wordApplyNotice,setWordApplyNotice]=useState('');
+  function flashWordNotice(text:string){
+    setWordApplyNotice(text);
+    window.setTimeout(()=>setWordApplyNotice(current=>current===text?'':current),2400);
+  }
+  function applyAutoEmphasisAll(){
+    const snapshot=store.getState().editor;
+    const captions=snapshot.captions.map(addAutoEmphasis);
+    if(captions.some((cue,index)=>cue!==snapshot.captions[index])){
+      edit({...snapshot,captions});
+      const total=captions.reduce((n,cue)=>n+tokenizeCaption(cue.text).filter((w,i)=>captionEmphasisAt(cue,i,w)!=='none').length,0);
+      flashEmoji(`Auto emphasis ready (${total} words)`);
+    } else {
+      flashEmoji('All captions already have emphasis');
+    }
+  }
+  function clearAllEmphasis(){
+    const snapshot=store.getState().editor;
+    const captions=snapshot.captions.map(clearCaptionEmphasis);
+    if(captions.some((cue,index)=>cue!==snapshot.captions[index])){
+      edit({...snapshot,captions});
+      flashEmoji('Cleared emphasis');
+    }
+  }
+  function applyWordStyleToAllEmphasized(captionId:string,wordIndex:number){
+    const snapshot=store.getState().editor;
+    const sourceCue=snapshot.captions.find(c=>c.id===captionId);
+    if(!sourceCue) return;
+    const sourceTokens=tokenizeCaption(sourceCue.text);
+    const sourceWordText=sourceTokens[wordIndex]??'';
+    const sourceStyle=(sourceCue.words?.[wordIndex]?.style)
+      ?? sourceCue.untimedWordStyles?.find(m=>m.index===wordIndex && m.text===sourceWordText)?.style;
+    const stylePatch:NonNullable<CaptionWord['style']>=sourceStyle
+      ? Object.fromEntries(Object.entries(sourceStyle).filter(([k,v])=>k!=='emoji' && k!=='position' && v!==undefined)) as NonNullable<CaptionWord['style']>
+      : {};
+    let applied=0;
+    const captions=snapshot.captions.map(cue=>{
+      const tokens=tokenizeCaption(cue.text);
+      const hasMatch=tokens.some((tok,idx)=>captionEmphasisAt(cue,idx,tok)!=='none');
+      if(!hasMatch) return cue;
+      const next=(cue.words??estimateWordTimings(cue)).map((entry,idx)=>{
+        if(captionEmphasisAt(cue,idx,tokens[idx]??'')==='none') return entry;
+        applied++;
+        const preserved:NonNullable<CaptionWord['style']>={};
+        if(entry.style?.emoji) preserved.emoji=entry.style.emoji;
+        if(entry.style?.position) preserved.position=entry.style.position;
+        const merged={...preserved,...stylePatch};
+        return {...entry,style:Object.keys(merged).length?merged:undefined};
+      });
+      return changeCaption(cue,cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next)});
+    });
+    if(!applied){
+      flashWordNotice('No emphasized words yet — click Auto emphasis first.');
+      return;
+    }
+    edit({...snapshot,captions});
+    flashWordNotice(`Applied style to ${applied} emphasized word${applied===1?'':'s'}.`);
+  }
+  function resetWordAt(captionId:string,wordIndex:number,scope:'word'|'emphasized'='word'){
+    if(scope==='emphasized'){
+      const snapshot=store.getState().editor;
+      const captions=snapshot.captions.map(cue=>{
+        const tokens=tokenizeCaption(cue.text);
+        if(!tokens.some((tok,idx)=>captionEmphasisAt(cue,idx,tok)!=='none')) return cue;
+        const next=(cue.words??estimateWordTimings(cue)).map((entry,idx)=>{
+          if(captionEmphasisAt(cue,idx,tokens[idx]??'')==='none') return entry;
+          const preserved:NonNullable<CaptionWord['style']>={};
+          if(entry.style?.emoji) preserved.emoji=entry.style.emoji;
+          return {...entry,style:Object.keys(preserved).length?preserved:undefined};
+        });
+        return changeCaption(cue,cue.words?{words:next}:{untimedWordStyles:untimedWordStyles(next)});
+      });
+      edit({...snapshot,captions});
+      flashWordNotice('Reset styles on all emphasized words.');
+      return;
+    }
     const snapshot=store.getState().editor;
     const cue=snapshot.captions.find(c=>c.id===captionId);
     if(!cue) return;
@@ -1418,6 +1526,91 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     const start=clamp(range.start+delta,min,max-length);
     return {...range,start,end:Math.min(max,start+length)};
   }
+  const addClipperMediaRef=useRef<(asset:ClipperAsset)=>void>(()=>{});
+  const handleInsertClipperMedia=useCallback((asset:ClipperAsset)=>addClipperMediaRef.current(asset),[]);
+  function addClipperMedia(asset:ClipperAsset){
+    const snapshot=store.getState().editor;
+    const items=snapshot.clipperMedia??[];
+    if(items.length>=60 || duration<.05){setProblem('This clip cannot hold another media item.');return;}
+    const start=Math.min(timecode,duration-.05);
+    const end=Math.min(duration,start+(asset.kind==='image'?3:asset.duration));
+    const lane=findFreeMediaLane(items,asset.kind,start,end);
+    const item:ClipperMediaItem={id:crypto.randomUUID(),assetId:asset.id,name:asset.file.name.slice(0,120),
+      kind:asset.kind,start,end,lane,
+      offset:0,sourceDuration:asset.duration,...(asset.kind==='audio'?{volume:.6}:{mode:'cutaway'})};
+    edit({...snapshot,clipperMedia:[...items,item]});
+    setSelectedMedia(item.id);setPanel('edit');setCompactPane('inspector');
+  }
+  addClipperMediaRef.current=addClipperMedia;
+  function changeClipperMedia(id:string,patch:Partial<ClipperMediaItem>|null){
+    const snapshot=store.getState().editor;
+    edit({...snapshot,clipperMedia:snapshot.clipperMedia?.flatMap(item=>item.id!==id?[item]:patch?[{...item,...patch}]:[])});
+  }
+  const timecodeRef=useRef(timecode);timecodeRef.current=timecode;
+  const mediaSnapPoints=useMemo(()=>editor.captions.flatMap(c=>[c.start,c.end]),[editor.captions]);
+  function findFreeMediaLane(items:ClipperMediaItem[],kind:ClipperMediaItem['kind'],start:number,end:number,excludeId?:string){
+    const isAudio=kind==='audio';
+    const same=items.filter(item=>(item.kind==='audio')===isAudio && item.id!==excludeId);
+    for(let lane=0;lane<=5;lane++){
+      if(!same.some(item=>(item.lane??0)===lane && item.start<end-.01 && item.end>start+.01)) return lane;
+    }
+    return 0;
+  }
+  function splitSelectedMedia(){
+    if(!mediaSelection || timecode<=mediaSelection.start+.05 || timecode>=mediaSelection.end-.05) return;
+    const t=Math.round(timecode*1000)/1000;
+    const first:ClipperMediaItem={...mediaSelection,end:t};
+    const second:ClipperMediaItem={...mediaSelection,id:crypto.randomUUID(),start:t,offset:mediaSelection.offset+(t-mediaSelection.start)};
+    const snapshot=store.getState().editor;
+    edit({...snapshot,clipperMedia:(snapshot.clipperMedia??[]).flatMap(item=>item.id===mediaSelection.id?[first,second]:[item])});
+    setSelectedMedia(second.id);
+  }
+  function duplicateSelectedMedia(){
+    if(!mediaSelection || mediaItems.length>=60) return;
+    const len=mediaSelection.end-mediaSelection.start;
+    const start=mediaSelection.end+.05<=duration?mediaSelection.end:mediaSelection.start;
+    const end=Math.min(duration,start+len);
+    if(end-start<.05) return;
+    const snapshot=store.getState().editor;
+    const items=snapshot.clipperMedia??[];
+    const lane=findFreeMediaLane(items,mediaSelection.kind,start,end);
+    const copy:ClipperMediaItem={...mediaSelection,id:crypto.randomUUID(),start,end,lane};
+    edit({...snapshot,clipperMedia:[...items,copy]});
+    setSelectedMedia(copy.id);
+  }
+  function moveSelectedMediaLane(delta:number){
+    if(!mediaSelection) return;
+    const nextLane=clamp((mediaSelection.lane??0)+delta,0,5);
+    if(nextLane!==(mediaSelection.lane??0)) changeClipperMedia(mediaSelection.id,{lane:nextLane});
+  }
+  function deleteSelectedMedia(){
+    if(!mediaSelection) return;
+    changeClipperMedia(mediaSelection.id,null);
+    setSelectedMedia(undefined);
+  }
+  function renderClipperLanes(audio:boolean){
+    const subset=mediaItems.filter(item=>(item.kind==='audio')===audio);
+    const maxLane=subset.reduce((max,item)=>Math.max(max,item.lane??0),0);
+    const count=Math.min(6,maxLane+(subset.length>0 && maxLane<5?2:1));
+    const lanes=Array.from({length:count},(_,i)=>audio?i:count-1-i);
+    return lanes.map(lane=>({
+      label:(audio?'Audio ':'Video ')+(lane+1),
+      clips:renderClipperTrack(audio,lane),
+    }));
+  }
+  function renderClipperTrack(audio:boolean,lane=0){
+    return mediaItems.filter(item=>(item.kind==='audio')===audio && (item.lane??0)===lane).map(item=><TimelineCaptionClip key={item.id}
+      missing={mediaLibrary.loaded && !mediaLibrary.urls[item.assetId]} snapPoints={mediaSnapPoints} playheadRef={timecodeRef}
+      text={item.name} range={item} duration={duration} selected={selectedMedia===item.id}
+      onSelect={()=>{setSelectedMedia(item.id);setPanel('edit');setCompactPane('inspector');jump(item.start);}}
+      onAdjust={(mode,delta)=>adjustInterval(item,mode,delta,mode==='start'?Math.max(0,item.start-item.offset):0,
+        mode==='end'?Math.min(duration,item.start+item.sourceDuration-item.offset):duration,.05)}
+      onCommit={range=>{
+        const trimsStart=Math.abs(range.end-item.end)<.001;
+        changeClipperMedia(item.id,{...range,offset:trimsStart?Math.max(0,item.offset+range.start-item.start):item.offset});
+        setSelectedMedia(item.id);setPanel('edit');setCompactPane('inspector');jump(range.start);
+      }}/>);
+  }
   function togglePlayback(){
     const player=video.current;
     if(!player) return;
@@ -1439,6 +1632,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         event.preventDefault();
         restoreHistory(key==='y' || event.shiftKey?'redo':'undo');
         return;
+      }
+      if((key==='delete' || key==='backspace') && clipperEditor && mediaSelection && !target?.closest('input,textarea,select,[contenteditable]')){
+        event.preventDefault();deleteSelectedMedia();return;
       }
       if(target?.closest('input,textarea,select,button,video,[contenteditable],[role=slider]')) return;
       if((event.ctrlKey||event.metaKey) && key==='f'){
@@ -1493,6 +1689,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       setPendingPurchase(undefined);
     }
     if(preview){await renderPreview(purchaseId);return;}
+    if(!previewExporter && store.getState().editor.clipperMedia?.length){
+      setProblem('B-roll and added audio export only in the browser exporter. Remove media layers or use the local editor to export.');
+      return;
+    }
     await persist();
     const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current,purchaseId});
     setExportJobId(job.id);
@@ -1615,7 +1815,14 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:clamp(expandedCaptionsWidth,minCaptionsWidth,maxCaptionsWidth)+'px',
       '--captions-min-width':minCaptionsWidth+'px','--timeline-reserve':timelineReserve+'px'} as CSSProperties}>
       <div className="editing-rail">
-      <aside className="panel captions" ref={captionPane}><div className="pane-title"><Captions size={18}/><h2>Captions</h2>
+      <aside className="panel captions" ref={captionPane}>
+        {clipperEditor && <div className="clipper-editor-rail-tabs" role="group" aria-label="Clipper editor tools">
+          <button type="button" aria-pressed={clipperRail==='captions'} onClick={()=>setClipperRail('captions')}><Captions size={15}/> Captions</button>
+          <button type="button" aria-pressed={clipperRail==='audio'} onClick={()=>setClipperRail('audio')}><AudioLines size={15}/> Audio gallery</button>
+          <button type="button" aria-pressed={clipperRail==='broll'} onClick={()=>setClipperRail('broll')}><Clapperboard size={15}/> B-roll</button>
+        </div>}
+        {clipperEditor && clipperRail!=='captions'?<ClipperMediaGallery key={clipperRail} category={clipperRail} library={mediaLibrary} onInsert={handleInsertClipperMedia}/>:<>
+        <div className="pane-title"><Captions size={18}/><h2>Captions</h2>
         {(!preview || previewTranscriber || onRequestGeneration) && <button type="button" className="caption-generate-toggle"
           aria-expanded={onRequestGeneration?undefined:captionSetupOpen}
           aria-controls={onRequestGeneration?undefined:'caption-generation-options'}
@@ -1680,7 +1887,13 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             {Math.floor(alignmentSeconds/60)}:{String(alignmentSeconds%60).padStart(2,'0')}
           </span></p>}
           {!editor.captions.length && <button disabled={!duration} onClick={add}><Plus size={16}/> Add</button>}
-          {!!editor.captions.length && <div className="caption-emoji-bar" role="group" aria-label="Caption emojis">
+          {!!editor.captions.length && <div className="caption-emoji-bar" role="group" aria-label="Caption quick actions">
+            <button type="button" title="Automatically emphasize key words across all captions" onClick={applyAutoEmphasisAll}>
+              <Sparkles size={13}/> Auto emphasis{emphasizedWordCount?` (${emphasizedWordCount})`:''}
+            </button>
+            {emphasizedWordCount>0 && <button type="button" title="Clear all emphasized words" onClick={clearAllEmphasis}>
+              <X size={13}/> Clear emphasis
+            </button>}
             <button type="button" onClick={addAllEmojis}><Smile size={14}/> Add emojis</button>
             {anyEmoji && <button type="button" onClick={removeAllEmojis}><X size={14}/> Remove emojis</button>}
             {emojiNotice && <span className="hint" role="status">{emojiNotice}</span>}
@@ -1746,6 +1959,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               </div>
           </article>;})}
         </div>
+        </>}
       </aside>
         <PaneDivider label={timelineExpanded?'Resize expanded timeline':'Resize caption list'} axis="y"
           value={(timelineExpanded?expandedHeight:captionHeight)??defaultCaptionHeight} min={145} max={maxCaptionHeight}
@@ -1784,11 +1998,23 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               </Slider.Root>
               <button type="button" aria-label="Zoom timeline in" title="Zoom in" disabled={zoom>=12 || !duration} onClick={()=>setZoom(current=>Math.min(12,current+.5))}><ZoomIn size={16}/></button>
             </div>
+            {clipperEditor && mediaSelection && <div className="timeline-media-tools" role="group" aria-label="Selected media actions">
+              <button type="button" aria-label="Split media at playhead" title="Split at playhead"
+                disabled={timecode<=mediaSelection.start+.05 || timecode>=mediaSelection.end-.05} onClick={splitSelectedMedia}><Scissors size={15}/></button>
+              <button type="button" aria-label="Duplicate media" title="Duplicate" disabled={mediaItems.length>=60} onClick={duplicateSelectedMedia}><Copy size={15}/></button>
+              <button type="button" aria-label="Move media lane up" title="Move lane up" disabled={mediaSelection.kind==='audio'?(mediaSelection.lane??0)<=0:(mediaSelection.lane??0)>=5}
+                onClick={()=>moveSelectedMediaLane(mediaSelection.kind==='audio'?-1:1)}><ChevronUp size={15}/></button>
+              <button type="button" aria-label="Move media lane down" title="Move lane down" disabled={mediaSelection.kind==='audio'?(mediaSelection.lane??0)>=5:(mediaSelection.lane??0)<=0}
+                onClick={()=>moveSelectedMediaLane(mediaSelection.kind==='audio'?1:-1)}><ChevronDown size={15}/></button>
+              <button type="button" aria-label="In/Out points" title="In / Out points" onClick={()=>setInOutOpen(true)}><SlidersHorizontal size={15}/></button>
+              <button type="button" aria-label="Delete media" title="Delete media" onClick={deleteSelectedMedia}><Trash2 size={15}/></button>
+            </div>}
             <button type="button" aria-label={timelineExpanded?'Exit full-width timeline':'Full-width timeline'} title={timelineExpanded?'Exit full-width timeline':'Full-width timeline'}
               aria-pressed={timelineExpanded} onClick={()=>setTimelineExpanded(!timelineExpanded)}>{timelineExpanded?<Minimize size={16}/>:<Maximize size={16}/>}</button>
           </div>
             {audioReplacement && <span className="sr-only" role="status">{audioReplacement.file.name}</span>}
           <MediaTimeline duration={duration} timecode={timecode} zoom={zoom} onZoom={setZoom} trackHeight={trackHeight} onTrackHeight={setTrackHeight} video={project.video}
+            topTracks={clipperEditor?renderClipperLanes(false):undefined} extraTracks={clipperEditor?renderClipperLanes(true):undefined}
             audio={!omitAudio && hasAudio} audioSource={modifiedAudioSource}
             mediaKey={project.id} onSeek={jump} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
             onRemoveAudio={previewExporter && !busy && !mediaProcessing?()=>changeAudio({omitAudio:true}):undefined}
@@ -1855,6 +2081,19 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             muted={monitorMuted || omitAudio || clip.muted}
             onSeeked={e=>setTime(e.currentTarget.currentTime)}/>
           </div>
+          {clipperEditor && mediaItems.length>0 && <>
+            <ClipperTrackLayers items={mediaItems} urls={mediaLibrary.urls} time={timecode} playing={playing} rate={playbackRate} volume={0} kind="visual"
+              frameW={stageSize.width || project.width || 640} frameH={stageSize.height || project.height || 360} onAssetDimensions={handleAssetDimensions}/>
+            <ClipperTrackLayers items={mediaItems} urls={mediaLibrary.urls} time={timecode} playing={playing} rate={playbackRate}
+              volume={monitorMuted || omitAudio?0:monitorVolume/100} kind="audio"/>
+          </>}
+          {clipperEditor && mediaSelection && mediaSelection.kind!=='audio' && timecode>=mediaSelection.start && timecode<mediaSelection.end && <MediaTransformOverlay
+            item={mediaSelection}
+            frameW={stageSize.width || project.width || 640}
+            frameH={stageSize.height || project.height || 360}
+            srcW={assetDims[mediaSelection.assetId]?.w ?? (stageSize.width || project.width || 640)}
+            srcH={assetDims[mediaSelection.assetId]?.h ?? (stageSize.height || project.height || 360)}
+            onChange={patch=>changeClipperMedia(mediaSelection.id,patch)}/>}
           {safeVisible && <SafeViewGuide profile={safeProfile} opacity={guideOpacity}/>}
           {alignmentGuides.x!==undefined && <span aria-hidden="true" className="caption-snap-guide is-vertical" style={{left:alignmentGuides.x*100+'%'}}/>}
           {alignmentGuides.y!==undefined && <span aria-hidden="true" className="caption-snap-guide is-horizontal" style={{top:alignmentGuides.y*100+'%'}}/>}
@@ -2091,10 +2330,14 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             const emphasis=captionEmphasisAt(cue,selectedWord.index,wordText);
             return <WordPopover caption={cue} wordIndex={selectedWord.index} wordText={wordText}
               wordStyle={wordStyle} emphasis={emphasis}
+              scope={wordStyleScope} emphasizedCount={emphasizedWordCount}
+              customFonts={customFonts} applyNotice={wordApplyNotice}
+              onScopeChange={setWordStyleScope}
+              onApplyToAllEmphasized={()=>applyWordStyleToAllEmphasized(cue.id,selectedWord.index)}
               onRenameWord={next=>renameWordAt(cue.id,selectedWord.index,next)}
               onEmphasis={level=>setWordEmphasisAt(cue.id,selectedWord.index,level)}
-              onUpdateStyle={patch=>updateWordStyleAt(cue.id,selectedWord.index,patch)}
-              onResetWord={()=>resetWordAt(cue.id,selectedWord.index)}
+              onUpdateStyle={patch=>updateWordStyleAt(cue.id,selectedWord.index,patch,wordStyleScope)}
+              onResetWord={()=>resetWordAt(cue.id,selectedWord.index,wordStyleScope)}
               onMask={onGenerateMask?()=>maskWord(cue,selectedWord.index):undefined}
               onSplit={()=>splitAtWord(cue,selectedWord.index)}
               onFind={()=>{setSearch(wordText);setSearchOpen(true);setCompactPane('captions');}}
@@ -2105,7 +2348,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               onTrack={()=>{setTimelineMode('word');setCompactPane('timeline');jump(inspectorWord?.start??cue.start);}}
               onClose={()=>setSelectedWord(undefined)}>
               {inspectorWord && <WordMotionInspector style={inspectorWord.style} anchor={resolveCaptionStyle(editor.style,wordCue)}
-                onChange={patch=>updateWordStyleAt(wordCue.id,selectedWord.index,patch)}
+                onChange={patch=>updateWordStyleAt(wordCue.id,selectedWord.index,patch,wordStyleScope)}
                 onPreview={()=>{jump(inspectorWord.start);void video.current?.play().catch(()=>{});}}/>}
             </WordPopover>;
           })()}
@@ -2129,7 +2372,12 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             </> : <p className="hint">Open the local preview editor to process audio.</p>}
           </section>}
           {panel==='edit' && <div className="stack">
-            {project.video && <VideoInspector clip={clip} width={project.width||640} height={project.height||360} onChange={changeVideo}/>}
+            {clipperEditor && mediaSelection ? <MediaInspector item={mediaSelection} duration={duration}
+              missing={mediaLibrary.loaded && !mediaLibrary.urls[mediaSelection.assetId]}
+              onChange={patch=>changeClipperMedia(mediaSelection.id,patch)}
+              onOpenInOut={()=>setInOutOpen(true)}
+              onRemove={deleteSelectedMedia}
+              onBack={()=>setSelectedMedia(undefined)}/> : project.video && <VideoInspector clip={clip} width={project.width||640} height={project.height||360} onChange={changeVideo}/>}
             <div className="row wrap-row"><button disabled={!duration} onClick={add}><Plus size={16}/> Add caption</button><button disabled={!picked} onClick={split}><Scissors size={15}/> Split</button><button disabled={!picked} onClick={merge}>Merge</button></div>
             {picked && <>
               <label>Selected caption<textarea rows={3} maxLength={500} value={picked.text} onChange={event=>updateCaption(picked.id,{text:event.target.value})}/></label>
@@ -2141,6 +2389,19 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             {preview && previewExporter && <button disabled={busy} onClick={()=>changeAudio({omitAudio:!omitAudio})}>{omitAudio?'Restore audio':'Remove audio'}</button>}
           </div>}
           {panel==='templates' && <>
+            {onApplyClipperTemplate && <div className="inspector-preset-actions">
+              <button type="button" disabled={busy || Boolean(scopedCaption)} onClick={()=>void action(async()=>{
+                await persist();
+                const {style,builtInTemplate}=store.getState().editor;
+                setClipperTemplateBatch(await onApplyClipperTemplate({style,builtInTemplate}));
+              },false)}>Apply to all clips</button>
+              {clipperTemplateBatch && <span role="status">{clipperTemplateBatch.count
+                ? `Applied to ${clipperTemplateBatch.count} other clips.` : 'No other clips to update.'}</span>}
+              {Boolean(clipperTemplateBatch?.count) && <button type="button" disabled={busy} onClick={()=>void action(async()=>{
+                await clipperTemplateBatch?.undo();
+                setClipperTemplateBatch(undefined);
+              },false)}>Undo batch apply</button>}
+            </div>}
             {!selectedPreset && <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>}
             <div className="text-segment" role="group" aria-label="Template library">
               <button aria-pressed={templateSource==='built-in' && !advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(false);}}>Built-in</button>
@@ -2175,8 +2436,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                   <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
                   onChange={event=>writeStyle({color:event.target.value,...(presetStyle.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
                 {presetStyle.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:presetStyle.color,highlightColor:presetStyle.highlightColor})}>Reset primary color</button>}
-                {presetStyle.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.highlightColor??style.color}
-                  onChange={event=>writeStyle({highlightColor:event.target.value})}/></label>}
+                {presetStyle.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.emphasisColor??style.highlightColor??style.color}
+                  onChange={event=>writeStyle({highlightColor:event.target.value,emphasisColor:event.target.value})}/></label>}
                 {presetStyle.appearance==='softReveal' && presetStyle.decoration!=='inkLoop' && <>
                   <div className="row" role="group" aria-label="Preset emphasis mode">
                     <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
@@ -2187,6 +2448,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                   {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??presetStyle.glowColor??style.color}
                     onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
                 </>}
+                <TextBoxControls style={style} onChange={writeStyle} compact/>
                 </>}
               </>;
               const renderPresetGrid=(items:PersonalPreset[])=>items.length ? <div className="live-template-grid" aria-label="Caption presets">
@@ -2211,7 +2473,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 return <>
                   {renderPresetGrid(visiblePresets)}
                   {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
-                    order={galleryOrder.motion} active={style.templateId} onEdit={()=>setPanel('style')}
+                    order={galleryOrder.motion} active={style.templateId} onChange={writeStyle} onEdit={()=>setPanel('style')}
                     onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
                 </>;
               }
@@ -2220,7 +2482,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               if(!hasCustomLayout){
                 return <>
                   {renderPresetGrid(visiblePresets)}
-                  <TemplateGallery style={style} order={galleryOrder.motion} active={style.templateId}
+                  <TemplateGallery style={style} order={galleryOrder.motion} active={style.templateId} onChange={writeStyle}
                     onEdit={()=>setPanel('style')} onReset={applyMotionPreset} onSelect={applyMotionPreset}/>
                 </>;
               }
@@ -2258,8 +2520,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                                 onReset={()=>applyPreset(selectedEntry.id,selectedPresetStyle)}
                                 onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
                               {renderPresetAdjustments(selectedPresetStyle)}
-                            </> : selectedEntry.kind==='motion' ? <TemplateSettingsHeader name={selectedMotionName??selectedEntry.id} onEdit={()=>setPanel('style')}
-                              onReset={()=>applyMotionPreset(selectedEntry.id)}/> : null}
+                            </> : selectedEntry.kind==='motion' ? <><TemplateSettingsHeader name={selectedMotionName??selectedEntry.id} onEdit={()=>setPanel('style')}
+                              onReset={()=>applyMotionPreset(selectedEntry.id)}/><TextBoxControls style={style} onChange={writeStyle} compact/></> : null}
                           </section>}
                         </Fragment>;
                       })}
@@ -2383,6 +2645,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+    {clipperEditor && mediaSelection && <MediaInOutDialog open={inOutOpen} item={mediaSelection} url={mediaLibrary.urls[mediaSelection.assetId]} duration={duration}
+      onClose={()=>setInOutOpen(false)} onSave={patch=>changeClipperMedia(mediaSelection.id,patch)}/>}
   </StudioRoot>;
 }
 

@@ -6,8 +6,7 @@ import type {Pool,ResultSetHeader,RowDataPacket} from 'mysql2/promise';
 import {z} from 'zod';
 import {language} from '../../shared/editor.js';
 import {DeepgramProvider} from '../../worker/src/deepgram.js';
-import {browserProjectLimits} from './mysql-projects.js';
-import {mysqlPaidTier,resolveAccountTier} from './mysql-billing.js';
+import {mysqlMediaLimits,mysqlPaidTier,resolveAccountTier} from './mysql-billing.js';
 import {billingPlans} from '../../shared/billing.js';
 
 function bonusMinutesThisMonth(raw:unknown,month=monthAt().start){
@@ -26,6 +25,7 @@ export async function mysqlGenerationLimit(pool:Pool,owner:string,freeMinutes:nu
     mysqlPaidTier(pool,owner),
   ]);
   const user=userRow[0];
+  if(user?.role==='admin') return 999_999*60;
   const tier=resolveAccountTier(user?.role??'user',paidTier,user?.admin_web_plan);
   const bonus=bonusMinutesThisMonth(user?.generation_credits);
   return ((tier==='free'?freeMinutes:Math.max(freeMinutes,billingPlans[tier].minutes))+bonus)*60;
@@ -38,12 +38,14 @@ function monthAt(now=new Date()){
 
 const clipperLimitSeconds=clipperMonthlyMinutes*60;
 
-export async function mysqlGenerationUsage(pool:Pool,owner:string,limitSeconds:number,clipper=false){
+export async function mysqlGenerationUsage(pool:Pool,owner:string,limitSeconds:number,clipper=false,unlimited=false){
   const table=clipper?"clipper_generation_months":"browser_generation_months";
   const month=monthAt();
   const [rows]=await pool.execute<(RowDataPacket & {used_seconds:number;completed:number})[]>(
     `SELECT used_seconds,completed FROM ${table} WHERE owner_id=? AND month_start=?`,[owner,month.start]);
   const usedSeconds=rows[0]?.used_seconds??0;
+  if(unlimited) return {usedSeconds,completed:rows[0]?.completed??0,reservedSeconds:0,limitSeconds:999_999*60,
+    remainingSeconds:999_999*60,resetsAt:month.resetsAt,unlimited:true};
   return {usedSeconds,completed:rows[0]?.completed??0,reservedSeconds:0,limitSeconds,
     remainingSeconds:Math.max(0,limitSeconds-usedSeconds),resetsAt:month.resetsAt};
 }
@@ -55,13 +57,13 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
   const inFlight=new Set<string>();
   const transcribeRate=rateLimit({windowMs:15*60_000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many subtitle generation requests. Try again shortly.'}});
   if(clipper) routes.get('/usage',async(_req,res)=>{
-    const usage=await mysqlGenerationUsage(pool,res.locals.account.id,clipperLimitSeconds,true);
+    const usage=await mysqlGenerationUsage(pool,res.locals.account.id,clipperLimitSeconds,true,res.locals.account.role==='admin');
     res.json({...usage,transcriptionAvailable:Boolean(provider)});
   });
-  routes.post(clipper?'/transcribe':'/:id/local-transcribe',transcribeRate,express.raw({type:'audio/ogg',limit:clipper?'8mb':'512kb'}),async(req,res)=>{
+  routes.post(clipper?'/transcribe':'/:id/local-transcribe',transcribeRate,express.raw({type:'audio/ogg',limit:'8mb'}),async(req,res)=>{
     if(!provider){res.status(503).json({error:'Caption generation is unavailable'});return;}
     const owner:string=res.locals.account.id;
-    if(!res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email in Account settings to generate subtitles'});return;}
+    if(res.locals.account.role!=='admin' && !res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email in Account settings to generate subtitles'});return;}
     const preferences=language.parse(req.query);
     if(preferences.target){res.status(400).json({error:'Caption translation is unavailable in the browser workflow'});return;}
     if(!clipper){
@@ -77,7 +79,8 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
       if(track?.isAudioTrack() && !other.length && await track.getCodec()==='opus' && await track.getNumberOfChannels()===1)
         duration=await input.computeDuration([track]);
     }catch{ /* Malformed audio is rejected below. */ }
-    const maxSeconds=clipper?clipperMediaLimits.clipSeconds:browserProjectLimits.clipSeconds;
+    const adminUser=res.locals.account.role==='admin';
+    const maxSeconds=adminUser?36000:clipper?clipperMediaLimits.clipSeconds:(await mysqlMediaLimits(pool,res.locals.account)).clipSeconds;
     if(!Number.isFinite(duration)||duration<=0||duration>maxSeconds+.001){
       res.status(422).json({error:`Choose mono speech audio up to ${maxSeconds/60} minutes`});return;
     }
@@ -87,13 +90,17 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
     const month=monthAt().start;
     try{
       const seconds=Math.ceil(duration);
-      const limit=clipper?clipperLimitSeconds:await mysqlGenerationLimit(pool,owner,freeMinutes);
+      const limit=adminUser?999_999*60:clipper?clipperLimitSeconds:await mysqlGenerationLimit(pool,owner,freeMinutes);
       await pool.execute(`INSERT IGNORE INTO ${table} (owner_id,month_start) VALUES (?,?)`,[owner,month]);
-      const [reserved]=await pool.execute<ResultSetHeader>(`UPDATE ${table} SET used_seconds=used_seconds+?
-        WHERE owner_id=? AND month_start=? AND used_seconds+?<=?`,[seconds,owner,month,seconds,limit]);
-      if(!reserved.affectedRows){res.status(429).json({error:'Monthly subtitle generation allowance exceeded'});return;}
+      if(adminUser){
+        await pool.execute(`UPDATE ${table} SET used_seconds=used_seconds+? WHERE owner_id=? AND month_start=?`,[seconds,owner,month]);
+      } else {
+        const [reserved]=await pool.execute<ResultSetHeader>(`UPDATE ${table} SET used_seconds=used_seconds+?
+          WHERE owner_id=? AND month_start=? AND used_seconds+?<=?`,[seconds,owner,month,seconds,limit]);
+        if(!reserved.affectedRows){res.status(429).json({error:'Monthly subtitle generation allowance exceeded'});return;}
+      }
       reservedSeconds=seconds;
-      const signal=AbortSignal.timeout(85_000);
+      const signal=AbortSignal.timeout(120_000);
       const {captions}=await provider.transcribeAudio(req.body,'audio/ogg',duration,preferences,signal);
       if(!captions.length){
         await pool.execute(`UPDATE ${table} SET used_seconds=GREATEST(0,used_seconds-?) WHERE owner_id=? AND month_start=?`,[reservedSeconds,owner,month]);

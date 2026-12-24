@@ -1,10 +1,40 @@
-import {useRef,useState} from 'react';
+import {useRef,useState,type RefObject} from 'react';
 
 type Range={start:number;end:number};
 export type ClipMode='move'|'start'|'end';
 
-export function TimelineCaptionClip({text,range,duration,selected,current,onSelect,onAdjust,onCommit}:{
-  text:string;range:Range;duration:number;selected:boolean;current?:boolean;
+function snapRange(next:Range,mode:ClipMode,threshold:number,duration:number,snapPoints?:number[]):Range{
+  if(!snapPoints?.length || threshold<=0) return next;
+  let bestStart=next.start, bestDist=threshold, snappedStart=false;
+  let bestEnd=next.end, bestEndDist=threshold, snappedEnd=false;
+  for(const p of snapPoints){
+    if(mode==='move' || mode==='start'){
+      const d=Math.abs(next.start-p);
+      if(d<bestDist){bestDist=d;bestStart=p;snappedStart=true;}
+    }
+    if(mode==='move' || mode==='end'){
+      const d=Math.abs(next.end-p);
+      if(d<bestEndDist){bestEndDist=d;bestEnd=p;snappedEnd=true;}
+    }
+  }
+  if(mode==='start' && snappedStart) return {start:Math.min(next.end-.05,Math.max(0,bestStart)),end:next.end};
+  if(mode==='end' && snappedEnd) return {start:next.start,end:Math.max(next.start+.05,Math.min(duration,bestEnd))};
+  if(mode==='move'){
+    const len=next.end-next.start;
+    if(snappedStart && (!snappedEnd || bestDist<=bestEndDist)){
+      const s=Math.max(0,Math.min(duration-len,bestStart));
+      return {start:s,end:s+len};
+    }
+    if(snappedEnd){
+      const e=Math.min(duration,Math.max(len,bestEnd));
+      return {start:e-len,end:e};
+    }
+  }
+  return next;
+}
+
+export function TimelineCaptionClip({text,range,duration,selected,current,missing,snapPoints,playheadRef,onSelect,onAdjust,onCommit}:{
+  text:string;range:Range;duration:number;selected:boolean;current?:boolean;missing?:boolean;snapPoints?:number[];playheadRef?:RefObject<number>;
   onSelect:()=>void;onAdjust:(mode:ClipMode,delta:number)=>Range;onCommit:(range:Range)=>void;
 }){
   const [draft,setDraft]=useState<Range>();
@@ -15,11 +45,14 @@ export function TimelineCaptionClip({text,range,duration,selected,current,onSele
     const state=drag.current;
     if(!state || (!state.moved && Math.abs(x-state.x)<3)) return;
     state.moved=true;
-    return onAdjust(state.mode,Math.round((x-state.x)/state.scale*100)/100);
+    const raw=onAdjust(state.mode,Math.round((x-state.x)/state.scale*100)/100);
+    const points=playheadRef?snapPoints?[playheadRef.current,...snapPoints]:[playheadRef.current]:snapPoints;
+    return snapRange(raw,state.mode,6/Math.max(1,state.scale),duration,points);
   }
-  return <button type="button" aria-label={text} title={text+' · Drag center to move, or drag either edge to trim'}
+  const label=missing?`${text} (Media missing on this device)`:text;
+  return <button type="button" aria-label={label} title={missing?'Media missing on this device':text+' · Drag center to move, or drag either edge to trim'}
     aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Alt+Control+ArrowLeft Alt+Control+ArrowRight"
-    className={['timeline-caption-clip',selected?'selected':'',current?'current-clip':''].join(' ')}
+    className={['timeline-caption-clip',selected?'selected':'',current?'current-clip':'',missing?'missing':''].filter(Boolean).join(' ')}
     style={{left:clip.start/duration*100+'%',width:(clip.end-clip.start)/duration*100+'%'}}
     onKeyDown={event=>{
       if(!event.altKey || (event.key!=='ArrowLeft' && event.key!=='ArrowRight')) return;
@@ -44,7 +77,7 @@ export function TimelineCaptionClip({text,range,duration,selected,current,onSele
     }}
     onPointerCancel={()=>{drag.current=undefined;setDraft(undefined);}}
     onClick={event=>{event.stopPropagation();if(!suppressClick.current || event.detail===0) onSelect();suppressClick.current=false;}}>
-    {text}
+    {missing?`⚠ ${text}`:text}
     <span className="timeline-clip-edge" data-trim="start" aria-hidden="true"/>
     <span className="timeline-clip-edge" data-trim="end" aria-hidden="true"/>
   </button>;

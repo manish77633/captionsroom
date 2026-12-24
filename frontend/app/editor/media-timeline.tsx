@@ -113,12 +113,12 @@ function rulerStep(duration:number,zoom:number,width:number) {
   return [.1,.25,.5,1,2,5,10,15,30,60,120,300,600].find(step=>step>=target) ?? 900;
 }
 
-export function MediaTimeline({duration,timecode,zoom,onZoom,trackHeight,onTrackHeight,video,audio,audioSource,mediaKey,onSeek,loadWaveform,onRemoveVideo,onRemoveAudio,children}:{
+export function MediaTimeline({duration,timecode,zoom,onZoom,trackHeight,onTrackHeight,video,audio,audioSource,mediaKey,onSeek,loadWaveform,onRemoveVideo,onRemoveAudio,topTracks,extraTracks,children}:{
   duration:number;timecode:number;zoom:number;video?:string|null;audio?:boolean;mediaKey:string;
   onZoom:(value:number)=>void;
   trackHeight:number;onTrackHeight:(update:(value:number)=>number)=>void;
   audioSource?:string;onSeek:(seconds:number)=>void;loadWaveform?:WaveformLoader;
-  onRemoveVideo?:()=>void;onRemoveAudio?:()=>void;children:ReactNode;
+  onRemoveVideo?:()=>void;onRemoveAudio?:()=>void;topTracks?:{label:string;clips:ReactNode}[];extraTracks?:{label:string;clips:ReactNode}[];children:ReactNode;
 }) {
   const viewport=useRef<HTMLDivElement>(null);
   const timeline=useRef<HTMLDivElement>(null);
@@ -230,9 +230,12 @@ export function MediaTimeline({duration,timecode,zoom,onZoom,trackHeight,onTrack
       '--caption-height':(trackHeight-4)+'px','--video-height':trackHeight+'px','--audio-height':(trackHeight-8)+'px',
     } as CSSProperties}>
     <div className="timeline-lane-labels">
-      <span className="ruler-label">Time</span><span><Captions size={15}/> Captions</span>
+      <span className="ruler-label">Time</span>
+      {topTracks?.map(track=><span key={track.label} className="clipper-extra-track-label">{track.label}</span>)}
+      <span className="caption-track-label"><Captions size={15}/> Captions</span>
       <span className="video-track-label"><Film size={15}/> Video{onRemoveVideo && <button className="track-remove" type="button" aria-label="Remove video track" title="Remove video" onClick={onRemoveVideo}><Trash2 size={13}/></button>}</span>
       {audio!==false && <span className="audio-track-label"><AudioLines size={15}/> Audio{onRemoveAudio && <button className="track-remove" type="button" aria-label="Remove audio track" title="Remove audio" onClick={onRemoveAudio}><Trash2 size={13}/></button>}</span>}
+      {extraTracks?.map(track=><span key={track.label} className="clipper-extra-track-label">{track.label}</span>)}
     </div>
     <div className="timeline-window" ref={viewport}>
       <div className="timeline-strip" ref={strip} style={{width:initialZoom.current*100+'%'}}
@@ -246,9 +249,11 @@ export function MediaTimeline({duration,timecode,zoom,onZoom,trackHeight,onTrack
           {ruler}
         </div>
         {duration>0 && <div className="timeline-grid" aria-hidden="true" style={{backgroundSize:position(step)+'% 100%'}}/>}
+        {topTracks?.map(track=><div key={track.label} className="cliptrack clipper-extra-track" aria-label={track.label+' track'}>{track.clips}</div>)}
         <div className="cliptrack timeline-caption-lane">{children}</div>
         <div className="timeline-video-lane">{source && <Filmstrip key={mediaKey} url={source} duration={duration}/>}</div>
         {audio!==false && <div className="timeline-audio-lane">{(audioSource || source) && <Waveform key={audioSource??mediaKey} url={(audioSource || source)!} load={loadWaveform}/>}</div>}
+        {extraTracks?.map(track=><div key={track.label} className="cliptrack clipper-extra-track" aria-label={track.label+' track'}>{track.clips}</div>)}
         {duration>0 && <span aria-hidden="true" className="timeline-needle" style={{left:position(timecode)+'%'}}/>}
       </div>
     </div>

@@ -218,6 +218,77 @@
 .studio .video-looks {display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:8px;}
 .studio .video-looks button {display:grid;gap:5px;padding:4px 4px 7px;min-width:0;justify-content:stretch;
   background:var(--canvas);border:1px solid var(--border);border-radius:9px;font-size:11px;line-height:1.2;}
+
+.textbox-compact {
+  display: grid;
+  gap: .4rem;
+  padding: .45rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--layer);
+}
+.textbox-compact.is-compact { padding: .38rem .45rem; gap: .32rem; }
+.textbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+}
+.textbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  font-size: .74rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.textbox-label svg { color: var(--accent); }
+.textbox-head-actions { display: flex; align-items: center; gap: .3rem; }
+.textbox-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .35rem .45rem;
+}
+.textbox-field {
+  display: grid;
+  gap: .2rem;
+  min-width: 0;
+  font-size: .69rem;
+  color: var(--muted);
+}
+.textbox-field > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: .24rem;
+  font-variant-numeric: tabular-nums;
+}
+.textbox-field > input[type="range"] { width: 100%; min-width: 0; margin: 0; }
+.textbox-field-full { grid-column: 1 / -1; }
+.textbox-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .12rem .3rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  background: var(--raised);
+  min-width: 0;
+}
+.textbox-swatch input[type="color"] {
+  width: 1.35rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: .2rem;
+  background: transparent;
+  cursor: pointer;
+}
+.textbox-swatch code {
+  font-size: .66rem;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .studio .video-looks button span {display:block;aspect-ratio:1.6;border-radius:5px;
   background:url('/videos/template-portrait.webp') center 35% / cover;}
 .studio .video-looks button:hover {border-color:var(--muted);}

@@ -1,4 +1,5 @@
 import { editorSchema, templates } from '../../../shared/editor';
+import { addAutoEmphasis } from '../../../shared/caption-emphasis';
 import { romanizeHindi } from '../../../shared/roman-hindi';
 import captions from './demo-captions.json';
 
@@ -7,7 +8,8 @@ export const demoMedia={
   duration:43.958333,width:1080,height:1920,audio:true,
 };
 
-export const demoEditor=editorSchema.parse({style:{...templates['Speech highlight'],size:4.6},captions});
+const parsedDemo=editorSchema.parse({style:{...templates['Speech highlight'],size:4.6},captions});
+export const demoEditor={...parsedDemo,captions:parsedDemo.captions.map(addAutoEmphasis)};
 
 const conversationalWords:Record<string,string>={
   सपना:'dream', सपने:'dream', बजट:'budget', पैसों:'funds', सुविधा:'option', लोन:'loan', फाइनेंस:'Finance',

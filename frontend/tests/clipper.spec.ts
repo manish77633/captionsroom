@@ -200,7 +200,7 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.getByLabel('Start (s)').fill('10');
     await page.getByLabel('End (s)').fill('17');
     await page.getByRole('button', { name: 'Open in editor', exact: true }).click();
-    await page.waitForURL(/\/preview\?from=clipper&clipId=/, { timeout: 60_000 });
+    await page.waitForURL(/\/clipper\/editor\//, { timeout: 60_000 });
 
     await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeVisible();
     await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
@@ -257,10 +257,25 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.getByLabel('Start (s)').fill('20');
     await page.getByLabel('End (s)').fill('25');
 
+    await page.route('**/api/**/clipper/usage', route => route.fulfill({ json: { transcriptionAvailable: true, remainingSeconds: 1800 } }));
+    await page.route('**/api/**/clipper/transcribe?*', route => route.fulfill({ json: { captions: [
+      { start: 10.3, end: 12, text: 'First caption' },
+      { start: 12.6, end: 14.4, text: 'Second caption' },
+      { start: 15, end: 17.4, text: 'Third caption' },
+    ] } }));
+    await page.getByRole('button', { name: 'Regenerate subtitles' }).click();
+    await expect(page.getByText('Subtitles updated for the selected language and writing system.')).toBeVisible();
+
     await items.nth(0).locator('.clipper-item-select-btn').click();
     const singleDownloadPromise = page.waitForEvent('download', { timeout: 120_000 });
     await page.getByRole('button', { name: 'Render MP4' }).click();
+    const exportDialog = page.getByRole('dialog', { name: 'Export MP4' });
+    await exportDialog.getByLabel('Resolution').selectOption('720');
+    await exportDialog.getByLabel('Frame rate').selectOption('60');
+    await exportDialog.getByLabel('Quality').selectOption('high');
+    await exportDialog.getByRole('button', { name: 'Export MP4' }).click();
     const singleDownload = await singleDownloadPromise;
+    expect(singleDownload.suggestedFilename()).toMatch(/-captioned\.mp4$/);
     const singlePath = testInfo.outputPath('middle-clip-10-18.mp4');
     await singleDownload.saveAs(singlePath);
 
@@ -274,6 +289,9 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     ]);
     expect(vTrack).not.toBeNull();
     expect(aTrack).not.toBeNull();
+    expect(await vTrack!.getDisplayWidth()).toBe(720);
+    expect(await vTrack!.getDisplayHeight()).toBe(1280);
+    expect((await vTrack!.computePacketStats()).averagePacketRate).toBeCloseTo(60, 0);
     const mp4Duration = await input.computeDuration([vTrack!, aTrack!]);
     expect(mp4Duration).toBeGreaterThan(7.4);
     expect(mp4Duration).toBeLessThan(8.6);
@@ -304,7 +322,153 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await items.nth(1).locator('input[type="checkbox"]').check();
 
     await page.getByRole('button', { name: 'Download selected (2)' }).click();
+    await exportDialog.getByLabel('Frame rate').selectOption('30');
+    await exportDialog.getByLabel('Quality').selectOption('standard');
+    await exportDialog.getByRole('button', { name: 'Export 2 clips' }).click();
     await expect(page.getByText(/Ready to save \(2 MP4s\)/i)).toBeVisible({ timeout: 120_000 });
+
+    await page.getByRole('button', { name: 'Edit clip in Captioner' }).click();
+    await page.waitForURL(/\/clipper\/editor\//);
+    await expect(page.locator('.studio .monitor')).toHaveCSS('border-top-width', '0px', { timeout: 45_000 });
+    await expect(page.locator('.studio .compact-caption').first()).toHaveCSS('border-top-width', '0px');
+    const emphasized = page.locator('.compact-caption button[data-mark="soft"]');
+    await expect(emphasized).toHaveCount(3);
+    await emphasized.first().click();
+    const scope = page.getByLabel('Apply word effects to');
+    await scope.selectOption('emphasized');
+    await page.getByRole('button', { name: 'Highlight', exact: true }).click();
+    await page.getByRole('button', { name: 'Strong', exact: true }).click();
+    const strong = page.locator('.compact-caption button[data-mark="strong"]');
+    await expect(strong).toHaveCount(3);
+    await strong.nth(1).click();
+    await expect(page.getByRole('button', { name: 'Highlight', exact: true })).toHaveAttribute('aria-pressed','true');
+    await scope.selectOption('word');
+    await page.getByRole('button', { name: 'Normal', exact: true }).click();
+    await expect(strong).toHaveCount(2);
+    await page.getByRole('button', { name: 'Clear word selection' }).click();
+    await page.getByRole('button', { name: 'Templates', exact: true }).click();
+    const templateCard = page.locator('.template-card').filter({hasText:'Speech highlight'}).first();
+    await templateCard.click();
+    await expect(templateCard).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button', { name: 'Apply to all clips', exact: true }).click();
+    await expect(page.getByText(/Applied to \d+ other clips/)).toBeVisible();
+    const readClipTemplates = () => page.evaluate(() => new Promise<string[]>((done, reject) => {
+      const open = indexedDB.open('captionroom-local-captions');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const transaction = db.transaction('workspace','readonly');
+        const read = transaction.objectStore('workspace').get('captionroom-clipper-session-v1');
+        transaction.oncomplete = () => {
+          db.close();
+          done(read.result.clips.map((clip: {editor?: {builtInTemplate?:string}}) => clip.editor?.builtInTemplate ?? ''));
+        };
+        transaction.onabort = () => { db.close(); reject(transaction.error); };
+      };
+    }));
+    expect(new Set(await readClipTemplates())).toEqual(new Set(['Speech highlight']));
+    await page.getByRole('button', { name: 'Undo batch apply' }).click();
+    await expect(page.getByRole('button', { name: 'Undo batch apply' })).toHaveCount(0);
+    const templatesAfterUndo = await readClipTemplates();
+    expect(templatesAfterUndo[0]).toBe('Speech highlight');
+    expect(templatesAfterUndo.slice(1)).not.toContain('Speech highlight');
+    await page.getByRole('button', { name: /Back to Clipper/ }).click();
+    await page.waitForURL('**/clipper');
+    await page.reload();
+    await expect(page.locator('.clipper-item').first()).toContainText('Edited in Captioner');
+    const editedDownload = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByRole('button', { name: 'Render MP4' }).click();
+    await page.getByRole('dialog', { name: 'Export MP4' }).getByRole('button', { name: 'Export MP4' }).click();
+    expect((await editedDownload).suggestedFilename()).toMatch(/-captioned\.mp4$/);
+  });
+
+  test('edits and exports independent Clipper media tracks', async ({page}, testInfo) => {
+    test.setTimeout(120_000);
+    await page.goto('/clipper');
+    await page.getByRole('button', {name:'Load sample reel'}).click();
+    await expect(page.locator('.clipper-item').first()).toBeVisible();
+    await page.getByLabel('End (s)').fill('5');
+    await page.getByLabel('Start (s)').fill('0');
+    await page.getByRole('button', {name:'Edit clip in Captioner'}).click();
+    await page.waitForURL(/\/clipper\/editor\//);
+    await page.getByRole('slider',{name:'Preview playhead'}).fill('0');
+    await page.getByRole('button',{name:'Audio gallery',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Add Waterfall ambience to timeline'})).toBeVisible();
+    await page.getByLabel('Upload audio',{exact:true}).setInputFiles({
+      name:'sample-speech.m4a',mimeType:'audio/mp4',buffer:await readFile(sampleVideoPath),
+    });
+    await page.getByRole('button',{name:'Add sample-speech.m4a to timeline'}).click();
+    const audioClip=page.locator('[aria-label="Added audio track"]').getByRole('button',{name:'sample-speech.m4a'});
+    await expect(audioClip).toBeVisible();
+    const mediaSettings=page.locator('[aria-label="Selected media settings"]');
+    await expect(mediaSettings.getByLabel('Start (s)')).toHaveValue('0');
+    await audioClip.press('Alt+Control+ArrowLeft');
+    await audioClip.click();
+    await page.getByLabel('Track volume').fill('1');
+    await page.getByRole('button',{name:'B-roll',exact:true}).click();
+    const gallery=page.getByRole('region',{name:'B-roll gallery'});
+    await expect(gallery.getByRole('button',{name:'Videos',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(gallery.locator('img.clipper-stock-thumbnail')).toHaveCount(2);
+    await expect(gallery.getByRole('button',{name:'Add Rainbow over Murchison Falls to timeline'})).toBeVisible();
+    await page.screenshot({path:testInfo.outputPath('clipper-video-gallery.png')});
+    await gallery.getByRole('button',{name:'Images',exact:true}).click();
+    await expect(gallery.getByRole('button',{name:'Add Earth from Apollo 17 to timeline'})).toBeVisible();
+    await expect(gallery.getByRole('button',{name:'Add Mma Legage waterfall to timeline'})).toHaveCount(0);
+    await page.getByLabel('Upload B-roll',{exact:true}).setInputFiles(resolve('public/munnar-creator.jpg'));
+    await page.getByRole('button',{name:'Add munnar-creator.jpg to timeline'}).click();
+    const broll=page.locator('[aria-label="B-roll track"]').getByRole('button',{name:'munnar-creator.jpg'});
+    await expect(broll).toBeVisible();
+    await broll.scrollIntoViewIfNeeded();
+    const bounds=(await broll.boundingBox())!;
+    await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+bounds.width/2+30,bounds.y+bounds.height/2,{steps:5});
+    await page.mouse.up();
+    await expect(broll).not.toHaveCSS('left','0px');
+    await expect(page.locator('.frame img.broll-preview-overlay')).toBeVisible();
+    await page.getByLabel('Placement').selectOption('pip');
+    await expect(page.locator('.frame img.broll-preview-overlay')).toHaveClass(/is-pip/);
+    await page.getByRole('button',{name:/Back to Clipper/}).click();
+    await page.waitForURL('**/clipper');
+    await page.reload();
+    const download=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Render MP4'}).click();
+    await page.getByRole('dialog',{name:'Export MP4'}).getByRole('button',{name:'Export MP4'}).click();
+    const path=testInfo.outputPath('clipper-media-mix.mp4');
+    await (await download).saveAs(path);
+    const exported=await readFile(path);
+    using input=new Input({source:new BufferSource(exported),formats:ALL_FORMATS});
+    expect(await input.getPrimaryAudioTrack()).not.toBeNull();
+    expect(await input.computeDuration()).toBeCloseTo(5,0);
+    const ratio=await page.evaluate(async ({source,mixed})=>{
+      const context=new AudioContext();
+      try{
+        async function rms(encoded:string){
+          const bytes=Uint8Array.from(atob(encoded),character=>character.charCodeAt(0));
+          const audio=await context.decodeAudioData(bytes.buffer);
+          const samples=audio.getChannelData(0).subarray(Math.floor(.5*audio.sampleRate),Math.floor(2.5*audio.sampleRate));
+          return Math.sqrt(samples.reduce((sum,value)=>sum+value*value,0)/samples.length);
+        }
+        return await rms(mixed)/await rms(source);
+      } finally { await context.close(); }
+    },{source:(await readFile(sampleVideoPath)).toString('base64'),mixed:exported.toString('base64')});
+    expect(ratio).toBeGreaterThan(1.5);
+    await page.getByRole('button',{name:'Edit clip in Captioner'}).click();
+    await expect(page.locator('[aria-label="Added audio track"]').getByRole('button',{name:'sample-speech.m4a'})).toBeVisible();
+    await expect(page.locator('[aria-label="B-roll track"]').getByRole('button',{name:'munnar-creator.jpg'})).toBeVisible();
+    await page.getByRole('slider',{name:'Preview playhead'}).fill('3.5');
+    await page.getByRole('button',{name:'B-roll',exact:true}).click();
+    await page.getByLabel('Upload B-roll',{exact:true}).setInputFiles(sampleVideoPath);
+    await expect(gallery.getByRole('button',{name:'Your uploads',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(gallery.locator('video.clipper-stock-thumbnail')).toBeVisible();
+    await page.getByRole('button',{name:'Add mr-finance-demo.mp4 to timeline'}).click();
+    await expect(page.locator('.frame video.broll-preview-overlay')).toBeVisible();
+    await page.getByRole('button',{name:/Back to Clipper/}).click();
+    await page.waitForURL('**/clipper');
+    const videoOverlayDownload=page.waitForEvent('download',{timeout:30_000});
+    await page.getByRole('button',{name:'Render MP4'}).click();
+    await page.getByRole('dialog',{name:'Export MP4'}).getByRole('button',{name:'Export MP4'}).click();
+    await (await videoOverlayDownload).saveAs(testInfo.outputPath('clipper-video-broll.mp4'));
   });
 
   test('6. Both landing pages (/ and /clip), switcher + Back/refresh, upload-only entry, mobile layout & theme persistence', async ({
@@ -378,6 +542,7 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(clipperOverflow).toBeLessThanOrEqual(0);
+    await expect(page.locator('.clipper-upgrade')).toHaveCSS('color', 'rgb(255, 255, 255)');
 
     // Old deep links land on the upload panel without requesting transcript metadata.
     const transcriptRequests: string[] = [];
@@ -393,19 +558,39 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await page.getByLabel('Start (s)').fill('10');
     expect(transcriptRequests).toEqual([]);
     await expect(page.locator('.clipper-filmstrip img')).toHaveCount(10, { timeout: 30_000 });
-    const player = page.locator('.clipper-player-frame video');
+    const panel = page.locator('.clipper-player-card');
+    const frame = panel.locator('.clipper-player-frame');
+    const player = frame.locator('video');
     await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(10, 1);
-    await page.getByRole('region', { name: 'Clip settings' }).getByRole('button', { name: '1:1', exact: true }).click();
-    await expect(page.locator('.clipper-player-frame')).toHaveCSS('aspect-ratio', '1 / 1');
+    const toolbar = panel.getByRole('group', { name: 'Preview controls' });
+    const transport = panel.getByRole('group', { name: 'Clip playback' });
+    const toolbarBox = (await toolbar.boundingBox())!;
+    const frameBox = (await frame.boundingBox())!;
+    const transportBox = (await transport.boundingBox())!;
+    expect(toolbarBox.y + toolbarBox.height).toBeLessThanOrEqual(frameBox.y);
+    expect(transportBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height);
+    const aspectControl = toolbar.getByLabel('Preview aspect ratio');
+    expect((await aspectControl.boundingBox())!.width).toBeLessThan(32);
+    const seek = transport.getByRole('slider', { name: 'Preview playhead' });
+    await expect(seek).toHaveCSS('appearance', 'none');
+    await toolbar.getByRole('button', { name: 'Safe View presets' }).click();
+    await toolbar.getByRole('button', { name: 'YouTube Shorts' }).click();
+    await expect(frame.locator('.safe-guide')).toHaveAttribute('data-profile', 'shorts');
+    await aspectControl.selectOption('1:1');
+    await expect(frame).toHaveCSS('aspect-ratio', '1 / 1');
+    await seek.fill('1.25');
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeCloseTo(11.25, 1);
+    await transport.getByLabel('Playback speed').selectOption('1.5');
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.playbackRate)).toBe(1.5);
     await page.getByRole('slider', { name: 'Clip playback position' }).fill('3');
     await page.getByRole('button', { name: 'Trim end to playhead' }).click();
     await expect(page.getByLabel('End (s)')).toHaveValue('13');
     await page.getByRole('slider', { name: 'Clip playback position' }).fill('2.55');
-    await page.getByRole('button', { name: 'Play clip' }).click();
+    await transport.getByRole('button', { name: 'Play clip' }).click();
     await expect.poll(() => player.evaluate((video: HTMLVideoElement) => ({ paused: video.paused, time: Math.round(video.currentTime*10)/10 })))
       .toEqual({ paused: true, time: 13 });
-    await page.getByRole('button', { name: 'Open in editor', exact: true }).click();
-    await page.waitForURL(/\/preview\?from=clipper/, { timeout: 45_000 });
+    await toolbar.getByRole('button', { name: 'Edit clip in Captioner' }).click();
+    await page.waitForURL(/\/clipper\/editor\//, { timeout: 45_000 });
     await expect.poll(() => page.locator('video').first().evaluate((video: HTMLVideoElement) =>
       video.videoWidth && video.videoHeight && video.videoWidth === video.videoHeight && video.duration < 3.2)).toBeTruthy();
     await page.getByRole('button', { name: /Back to Clipper/i }).click();

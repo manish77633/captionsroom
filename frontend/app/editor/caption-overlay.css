@@ -6,8 +6,8 @@
 .caption-preview-word.is-current { color: var(--subtitle-highlight); }
 .caption-preview-word.is-current.is-pill {
   background: var(--subtitle-pill);
-  border-radius: .24em;
-  padding: .04em .22em;
+  border-radius: var(--subtitle-pill-radius, .24em);
+  padding: var(--subtitle-pill-py, .04em) var(--subtitle-pill-px, .22em);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }

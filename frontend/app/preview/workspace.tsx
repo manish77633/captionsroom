@@ -11,7 +11,7 @@ import { ApiError,accountRequest,api,hasSeenAccount,message } from '../api';
 import { notifyGenerationUsage } from '../generation-notify';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
 import type { Editor } from '../../../shared/editor';
-import { loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalProjectEdit, savePreviewVideo, syncClipperClipEditor, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
+import { applyClipperTemplateToAll, loadClipperMediaFiles, loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalProjectEdit, savePreviewVideo, syncClipperClipEditor, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
 import {tabApiUrl} from '../tab-session';
 import { demoMedia, landingDemoEditor } from './demo';
 import { readVideoMetadata } from './video-metadata';
@@ -299,6 +299,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
           customFonts,
           subjectMask:settings.simpleCaptions?undefined:extras?.subjectMask,
           brollAssets,
+          clipperAssets:exportEditor.clipperMedia?.length?await loadClipperMediaFiles(exportEditor):undefined,
           replacementAudio:settings.omitAudio || editor.video?.muted?undefined:replacementAudio,
         },onProgress,signal);
         rendered=result.video;
@@ -511,6 +512,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
         loadWaveform={!pendingPreview && (localPreview || browserBeta)?loadWaveform:undefined}
         initialEditor={pendingPreview?undefined:selection?.editor??(embedded?landingDemoEditor:undefined)} saveRef={!pendingPreview && selection?saveCurrent:undefined}
         onReturnToClipper={clipperClipId ? async () => { await saveCurrent.current?.(); router.push('/clipper'); } : undefined}
+        onApplyClipperTemplate={clipperClipId && selection ? source=>applyClipperTemplateToAll(clipperClipId,source) : undefined}
         onSave={!pendingPreview && selection?.key ? async editor=>{
           await saveCaptions(selection.key!,editor);
           if(clipperClipId) await syncClipperClipEditor(clipperClipId,editor);

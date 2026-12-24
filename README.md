@@ -65,6 +65,10 @@ npm run dev
 
 Fill in MongoDB Atlas, Redis, and R2 values in both service files. Set separate, randomly generated JWT secrets of at least 32 characters in the API file. Add the selected transcription provider's key to the worker file. Set SMTP values in the API file to enable email recovery. Allow your frontend origin in the R2 bucket CORS configuration. Keep the R2 bucket private.
 
+To generate Clipper subtitles with the local Express API, set `LOCAL_CLIPPER_TRANSCRIPTION=1` in `backend/.env`, restart the API, and run `npm run preview:render` with a transcription provider configured in `.env.preview`. Clipper sends browser-extracted audio through the signed-in API and charges the account's Clipper allowance.
+
+In the Clipper editor, open **Audio gallery** or **B-roll** in the left rail. **Stock** contains a bundled starter catalog with credits and source licences. **Your media** contains uploads and stock assets you have added. The stock audio entries are ambience recordings.
+
 ## Verification commands
 
 ```powershell

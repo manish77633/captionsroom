@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, RotateCcw, Trash2, Type, Underline, Upload } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Blend, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, MoveHorizontal, MoveVertical, PaintBucket, RotateCcw, Square, SquareRoundCorner, Trash2, Type, Underline, Upload } from 'lucide-react';
 import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type CustomFontMeta, type Style } from '../../../shared/editor';
 
 export function Section({title,children,onReset}:{title:string;children:ReactNode;onReset?:()=>void}){
@@ -60,6 +60,75 @@ function ColorField({label,value,onChange,onReset}:{label:string;value:string;on
       </div>
       <Reset label={label} onClick={onReset}/>
     </div>
+  </div>;
+}
+
+export function TextBoxControls({style,onChange,compact=false}:{
+  style:Style;onChange:(patch:Partial<Style>)=>void;compact?:boolean;
+}){
+  const enabled=style.backgroundOpacity>0 || Boolean(style.effectControls?.includes('backgroundOpacity'));
+  const padX=Math.round((style.boxPaddingX??.32)*100);
+  const padY=Math.round((style.boxPaddingY??.16)*100);
+  const radius=Math.round((style.boxRadius??.24)*100);
+  const toggle=(next:boolean)=>{
+    const effects=(style.effectControls??[]).filter(key=>key!=='backgroundOpacity');
+    onChange({
+      backgroundOpacity:next?Math.max(.85,style.backgroundOpacity||.88):0,
+      background:style.background||'#111111',
+      boxPaddingX:next?(style.boxPaddingX??.34):style.boxPaddingX,
+      boxPaddingY:next?(style.boxPaddingY??.18):style.boxPaddingY,
+      boxRadius:next?(style.boxRadius??.26):style.boxRadius,
+      effectControls:next?[...effects,'backgroundOpacity']:effects,
+    });
+  };
+  const reset=()=>{
+    const effects=(style.effectControls??[]).filter(key=>key!=='backgroundOpacity');
+    onChange({
+      background:defaultStyle.background,
+      backgroundOpacity:0,
+      boxPaddingX:.32,
+      boxPaddingY:.16,
+      boxRadius:.24,
+      effectControls:effects,
+    });
+  };
+  return <div className={'textbox-compact'+(compact?' is-compact':'')} aria-label="Text background box">
+    <div className="textbox-head">
+      <span className="textbox-label"><Square size={13} aria-hidden="true"/> Text box</span>
+      <div className="textbox-head-actions">
+        {enabled && <button type="button" className="text-reset" aria-label="Reset text box" title="Reset text box" onClick={reset}><RotateCcw size={12}/></button>}
+        <input type="checkbox" role="switch" aria-label="Toggle text background box" checked={enabled} onChange={event=>toggle(event.target.checked)}/>
+      </div>
+    </div>
+    {enabled && <div className="textbox-grid">
+      <label className="textbox-field" title="Box background color">
+        <span><PaintBucket size={12} aria-hidden="true"/> BG</span>
+        <span className="textbox-swatch">
+          <input type="color" aria-label="Text box color" value={style.background} onChange={event=>onChange({background:event.target.value,backgroundOpacity:style.backgroundOpacity||.88})}/>
+          <code>{style.background.toUpperCase()}</code>
+        </span>
+      </label>
+      <label className="textbox-field" title="Box opacity">
+        <span><Blend size={12} aria-hidden="true"/> {Math.round(style.backgroundOpacity*100)}%</span>
+        <input type="range" aria-label="Text box opacity" min={0} max={100} step={1} value={Math.round(style.backgroundOpacity*100)}
+          onChange={event=>onChange({backgroundOpacity:event.currentTarget.valueAsNumber/100,effectControls:[...new Set([...(style.effectControls??[]),'backgroundOpacity' as const])]})}/>
+      </label>
+      <label className="textbox-field" title="Box horizontal width padding">
+        <span><MoveHorizontal size={12} aria-hidden="true"/> W {padX}</span>
+        <input type="range" aria-label="Text box width" min={0} max={200} step={2} value={padX}
+          onChange={event=>onChange({boxPaddingX:event.currentTarget.valueAsNumber/100})}/>
+      </label>
+      <label className="textbox-field" title="Box vertical height padding">
+        <span><MoveVertical size={12} aria-hidden="true"/> H {padY}</span>
+        <input type="range" aria-label="Text box height" min={0} max={140} step={2} value={padY}
+          onChange={event=>onChange({boxPaddingY:event.currentTarget.valueAsNumber/100})}/>
+      </label>
+      <label className="textbox-field textbox-field-full" title="Box corner radius">
+        <span><SquareRoundCorner size={12} aria-hidden="true"/> Radius {radius}</span>
+        <input type="range" aria-label="Text box corner radius" min={0} max={100} step={2} value={radius}
+          onChange={event=>onChange({boxRadius:event.currentTarget.valueAsNumber/100})}/>
+      </label>
+    </div>}
   </div>;
 }
 
@@ -162,6 +231,7 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
       </div>
       {style.highlightColor && <>
         <ColorField label="Highlight color" value={style.highlightColor} onChange={highlightColor=>onChange({highlightColor})} onReset={()=>onChange({highlightColor:'#dcfa7b'})}/>
+        <ColorField label="Emphasis color" value={style.emphasisColor??style.highlightColor} onChange={emphasisColor=>onChange({emphasisColor})} onReset={()=>onChange({emphasisColor:null})}/>
         <Measurement label="Emphasis size" unit="×" value={style.emphasisScale??1} min={.5} max={3.2} onChange={emphasisScale=>onChange({emphasisScale})} onReset={()=>onChange({emphasisScale:1})}/>
         <div className="text-with-reset">
           <label className="text-control">Emphasis family<select style={{fontFamily:emphasisFont}} value={style.emphasisFont??''} onChange={event=>onChange({emphasisFont:event.target.value as Style['font'] || null,emphasisWeight:null})}>
@@ -214,11 +284,7 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
         <ColorField label="Stroke color" value={style.outlineColor} onChange={outlineColor=>onChange({outlineColor})} onReset={()=>onChange({outlineColor:defaultStyle.outlineColor})}/>
         <Measurement label="Stroke width" value={style.outline} min={0} max={8} onChange={value=>setEffectValue('outline',value)} onReset={()=>onChange({outline:defaultStyle.outline})}/>
       </>}
-      <label className="text-control">Background<input type="checkbox" role="switch" checked={effectEnabled('backgroundOpacity')} onChange={event=>toggleEffect('backgroundOpacity',event.target.checked,.8)}/></label>
-      {effectEnabled('backgroundOpacity') && <>
-        <ColorField label="Background color" value={style.background} onChange={background=>onChange({background})} onReset={()=>onChange({background:defaultStyle.background})}/>
-        <Measurement label="Background opacity" unit="%" value={style.backgroundOpacity*100} min={0} max={100} onChange={value=>setEffectValue('backgroundOpacity',value/100)} onReset={()=>onChange({backgroundOpacity:.8})}/>
-      </>}
+      <TextBoxControls style={style} onChange={onChange}/>
     </Section>
     <button type="button" className="text-reset-all" onClick={onReset}>{scoped?'Use project style':'Reset text style'}</button>
   </div>;

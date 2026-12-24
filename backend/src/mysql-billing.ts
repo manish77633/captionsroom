@@ -38,7 +38,7 @@ export function resolveAccountTier(role:string,paidTier:ExportTier,adminWebPlan?
 }
 
 export async function mysqlMediaLimits(pool:Pool,user:{id:string;role:string;admin_web_plan?:string|null}):Promise<MediaLimits>{
-  if(user.role==='admin') return {tier:'web-studio',clipSeconds:exportPolicies['web-studio'].clipSeconds};
+  if(user.role==='admin') return {tier:'web-studio',clipSeconds:36000};
   const paid=await mysqlPaidTier(pool,user.id);
   const tier=resolveAccountTier(user.role,paid,user.admin_web_plan);
   return {tier,clipSeconds:exportPolicies[tier].clipSeconds};

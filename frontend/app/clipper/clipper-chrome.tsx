@@ -16,7 +16,7 @@ export function useClipperAccount() {
   const account = useQuery({ queryKey: ['account'], queryFn: () => api<StudioAccount>('/account'), retry: false });
   const usage = useQuery({
     queryKey: ['clipper', 'usage'],
-    queryFn: () => api<{ usedSeconds: number; limitSeconds: number; remainingSeconds: number; transcriptionAvailable: boolean }>('/clipper/usage'),
+    queryFn: () => api<{ usedSeconds: number; limitSeconds: number; remainingSeconds: number; transcriptionAvailable: boolean; unlimited?: boolean }>('/clipper/usage'),
     enabled: account.isSuccess, retry: false, refetchInterval: 30000,
   });
   return { account, usage };
@@ -56,9 +56,9 @@ export function ClipperChrome() {
       </nav>
       <div className="clipper-rail-usage">
         <strong>Clipper allowance</strong>
-        {usage.data ? <><span>{(usage.data.remainingSeconds / 60).toFixed(1)} min left</span>
+        {usage.data ? (usage.data.unlimited || account.data?.role === 'admin' ? <><span>Unlimited (Admin)</span><small>{(usage.data.usedSeconds / 60).toFixed(1)} min used this month</small></> : <><span>{(usage.data.remainingSeconds / 60).toFixed(1)} min left</span>
           <progress aria-label="Clipper minutes used" value={usage.data.usedSeconds} max={usage.data.limitSeconds || 1} />
-          <small>Monthly transcription</small></> : <small>{account.data ? (usage.isError ? 'Allowance unavailable' : 'Checking allowance…') : 'Sign in to view your balance'}</small>}
+          <small>Monthly transcription</small></>) : <small>{account.data ? (usage.isError ? 'Allowance unavailable' : 'Checking allowance…') : 'Sign in to view your balance'}</small>}
       </div>
     </aside>
     <header className="clipper-header clipper-shell-header">

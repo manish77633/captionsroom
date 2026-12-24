@@ -53,6 +53,8 @@ export const envSchema = storageEnv.extend({
   SMTP_URL:z.string().optional(), MAIL_FROM:z.string().optional(),
   MONTHLY_GENERATION_MINUTES:z.coerce.number().int().positive().default(freeMonthlyGenerationMinutes),
   GOOGLE_CLIENT_ID:z.string().trim().optional(), GOOGLE_CLIENT_SECRET:z.string().trim().optional(),
+  LOCAL_CLIPPER_TRANSCRIPTION:z.enum(['0','1']).optional(),
+  BROWSER_FIRST_MEDIA:z.enum(['0','1']).optional(),
   ...billingEnv.shape,
   TRUST_PROXY_HOPS:z.coerce.number().int().min(0).max(3).default(0),
 });
@@ -91,6 +93,8 @@ const projectList = 'name duration width height updatedAt thumbnail source previ
 export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(mockMode && env.NODE_ENV==='production') throw new Error('Mock authentication is unavailable in production');
   if(accountPreview && env.NODE_ENV==='production') throw new Error('Account preview requires development mode');
+  const browserFirst = env.BROWSER_FIRST_MEDIA === '1';
+  const localMediaMode = accountPreview || browserFirst;
   const app = express();
   const log = pino();
   const frontendUrl = new URL(env.FRONTEND_URL);
@@ -104,13 +108,16 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       .catch(()=>log.error({action},'Audit event could not be recorded'));
   }
   const acceptedOrigins = new Set([origin]);
-  if(accountPreview && (frontendUrl.hostname==='localhost' || frontendUrl.hostname==='127.0.0.1')) {
+  if((accountPreview || env.NODE_ENV!=='production') && (frontendUrl.hostname==='localhost' || frontendUrl.hostname==='127.0.0.1')) {
     frontendUrl.hostname=frontendUrl.hostname==='localhost'?'127.0.0.1':'localhost';
     acceptedOrigins.add(frontendUrl.origin);
   }
   const bucket = env.R2_BUCKET_NAME;
   const billing = createBilling(env);
   type PlanAccount={role?:string;adminWebPlan?:string|null};
+  const isAdmin=(account?:PlanAccount)=>account?.role==='admin';
+  const adminMaxClipSeconds=36000;
+  const adminUnlimitedSeconds=999_999*60;
   const effectiveWebTier=(account:PlanAccount,paid:'free'|'web-creator'|'web-studio')=>
     account.role==='admin' || account.adminWebPlan==='web-studio' || paid==='web-studio'?'web-studio' as const
       : account.adminWebPlan==='web-creator' || paid==='web-creator'?'web-creator' as const:'free' as const;
@@ -120,6 +127,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const exportFeeEnabled=!mockMode && (env.NODE_ENV==='production' || (env.NODE_ENV==='development' && billing.configured));
   const exportCheckoutAvailable=billing.configured && (env.NODE_ENV!=='production' || billing.mode==='live');
   async function mediaLimits(user:string,account:PlanAccount){
+    if(isAdmin(account)) return {tier:'web-studio' as const,clipSeconds:adminMaxClipSeconds};
     const tier=await webTier(user,account);
     return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS),
       ...(tier==='free' && exportFeeEnabled?{mp4PricePaise:mp4ExportPricePaise}:{})};
@@ -129,9 +137,30 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(error) fail(422,error);
   }
   const s3 = storageClient(env);
-  const connection = {...redisConnection(env.REDIS_URL),maxRetriesPerRequest:1,commandTimeout:5000};
+  const connection = {...redisConnection(env.REDIS_URL),maxRetriesPerRequest:1,commandTimeout:5000,enableOfflineQueue:false,
+    ...(env.NODE_ENV!=='production'?{retryStrategy:(times:number)=>Math.min(times*1000,15000)}:{})};
   const queue = accountPreview ? undefined : Object.fromEntries(queues.map(kind=>[kind,new Queue(kind,{connection})])) as JobQueues;
-  for (const q of Object.values(queue ?? {})) q.on('error', err=>log.error({error:err.name,queue:q.name},'Queue connection failed'));
+  const loggedQueueError=new Set<string>();
+  const queueDown=new Set<string>();
+  const withQueueTimeout=<T,>(promise:Promise<T>,ms=1200):Promise<T>=>{
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    return Promise.race([
+      promise,
+      new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('Queue timeout')),ms);}),
+    ]).finally(()=>{if(timer) clearTimeout(timer);});
+  };
+  for (const q of Object.values(queue ?? {})) {
+    q.on('error', err=>{
+      queueDown.add(q.name);
+      if(env.NODE_ENV!=='production' && loggedQueueError.has(q.name)) return;
+      loggedQueueError.add(q.name);
+      log.error({error:err.name,queue:q.name},'Queue connection failed');
+    });
+    const clientPromise=(q as {client?:Promise<{on?:(event:string,fn:()=>void)=>void}>}).client;
+    if(clientPromise && typeof clientPromise.then==='function') {
+      void clientPromise.then(client=>client?.on?.('ready',()=>{queueDown.delete(q.name);loggedQueueError.delete(q.name);})).catch(()=>{});
+    }
+  }
   const secure = env.NODE_ENV === 'production';
   const cookie = {httpOnly:true,secure,sameSite:'lax' as const,path:'/'};
   const tabId=z.string().regex(/^[a-f0-9]{32}$/);
@@ -139,7 +168,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const accessName=(res:Response)=>res.locals.authPath?'cr_tab_access':'cr_access';
   const refreshName=(res:Response)=>res.locals.authPath?'cr_tab_refresh':'cr_refresh';
   const accessAge = 15*60;
-  const refreshAge = 14*24*3600;
+  const refreshAge = 7*24*3600;
   const signMedia = (key:string,inline=false) => getSignedUrl(s3,new GetObjectCommand({
     Bucket:bucket,Key:key,...(inline?{ResponseContentDisposition:'inline'}:{}),
   }),
@@ -188,12 +217,16 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   };
   const findProject = async (req:Request,res:Response) =>
     await Project.findOne({_id:id(req.params.id),owner:owner(res),deleted:false}) ?? fail(404,'Project unavailable');
-  const mediaProject = async (project:Awaited<ReturnType<typeof findProject>>) => ({
-    id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,
-    duration:project.duration,width:project.width,height:project.height,audio:project.audio,
-    uploaded:Boolean(project.source), video:project.preview ? await signMedia(project.preview) : null,
-    ...(accountPreview ? {accountPreview:true,previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
-  });
+  const mediaProject = async (project:Awaited<ReturnType<typeof findProject>>) => {
+    const localProject = accountPreview || (browserFirst && !project.source);
+    return {
+      id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,
+      duration:project.duration,width:project.width,height:project.height,audio:project.audio,
+      uploaded:Boolean(project.source || (localProject && project.localMediaKey)),
+      video:project.preview ? await signMedia(project.preview) : null,
+      ...(localProject ? {accountPreview:true,...(browserFirst?{browserProject:true}:{}),previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
+    };
+  };
   async function withQuota<T>(res:Response,operation:()=>Promise<T>,user=owner(res),leaseMs=120_000) {
     const token=await acquireAccountQuota(user,leaseMs);
     if(!token) return fail(409,'Your account is handling another request. Try again.');
@@ -220,6 +253,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     usedSeconds=0,reservedSeconds=0,completed=0) {
     const start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
     const end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1));
+    if(isAdmin(account)) {
+      return {usedSeconds,reservedSeconds,completed,limitSeconds:adminUnlimitedSeconds,remainingSeconds:adminUnlimitedSeconds,resetsAt:end.toISOString(),unlimited:true};
+    }
     const bonus = (credits ?? []).filter(credit=>credit.month?.getTime()===start.getTime()).reduce((sum,credit)=>sum+(credit.minutes ?? 0),0);
     const tier=await webTier(user,account,now);
     const limitSeconds=((tier==='free'?env.MONTHLY_GENERATION_MINUTES:billingPlans[tier].minutes)+bonus)*60;
@@ -232,7 +268,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       job=kind==='cleanup' ? await create() : await withQuota(res,async()=>{
         await jobLimit(res);
         if(!await Project.exists({_id:project,owner:owner(res),deleted:false})) return fail(404,'Project unavailable');
-        if(generationSeconds!==undefined){
+        if(generationSeconds!==undefined && !isAdmin(res.locals.user)){
           const user=owner(res);
           if(await Processing.exists({owner:user,kind:'transcription',active:true})) return fail(409,'A subtitle generation is already in progress');
           if(generationSeconds>(await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds) return fail(429,'Monthly subtitle generation allowance exceeded');
@@ -245,13 +281,14 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       throw error;
     }
     try {
-      if(queue) await addProcessingJob(queue,kind,String(job._id));
+      if(queue && !(env.NODE_ENV!=='production' && queueDown.has(kind))) await withQueueTimeout(addProcessingJob(queue,kind,String(job._id)));
     } catch {
       log.warn({job:String(job._id),kind},'Processing is recorded and awaits queue recovery');
     }
     return {id:String(job._id),status:'queued'};
   }
   async function jobLimit(res:Response) {
+    if(isAdmin(res.locals.user)) return;
     if(await Processing.countDocuments({owner:owner(res),active:true,kind:{$ne:'cleanup'}}) >= res.locals.user.jobLimit) {
       fail(429,'Your processing slots are in use');
     }
@@ -580,7 +617,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       verificationEmailSentAt:user.emailVerificationExpires>Date.now()?user.emailVerificationDeliveredAt:undefined,createdAt:user.createdAt,lastSeen:user.lastSeen,picture:user.picture,profile:user.profile,googleAccount:Boolean(user.googleSubject),role:user.role,templates:user.templates,...await publicAccountUsage(owner(res)),
       storageLimit:user.storageLimit,jobLimit:user.jobLimit,maxUploadBytes:env.MAX_UPLOAD_SIZE_MB*1024**2,
       mediaLimits:await mediaLimits(owner(res),res.locals.user),
-      ...(accountPreview ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user)});
+      ...(localMediaMode ? {accountPreview:true,previewOwner:owner(res)} : {}),generation:await generationUsage(owner(res),res.locals.user.generationCredits,res.locals.user)});
   });
   const activityQuery=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),
     kind:z.enum(['transcription','render']).default('transcription'),
@@ -636,21 +673,21 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       Project.find(filter).select(projectList).sort(sort==='name'?{name:1,_id:1}:{updatedAt:-1,_id:1}).skip((page-1)*24).limit(25).lean(),
       Project.findOne({owner:owner(res),deleted:false,archivedAt:null}).select('name source localMediaKey uploadKey uploadExpires').sort({updatedAt:-1,_id:1}).lean(),
     ]);
-    const slotOccupied=Boolean(activeProject);
+    const slotOccupied=isAdmin(res.locals.user)?false:Boolean(activeProject);
     res.json({more:docs.length>24,slotOccupied,activeProject:activeProject?{
-      id:String(activeProject._id),name:activeProject.name,uploaded:Boolean(activeProject.source || (accountPreview && activeProject.localMediaKey)),
+      id:String(activeProject._id),name:activeProject.name,uploaded:Boolean(activeProject.source || (localMediaMode && activeProject.localMediaKey)),
       uploading:Boolean(activeProject.uploadKey && activeProject.uploadExpires && activeProject.uploadExpires>new Date()),
     }:null,projects:await Promise.all(docs.slice(0,24).map(async p=>({
       id:String(p._id),name:p.name,duration:p.duration,updatedAt:p.updatedAt,bytes:p.bytes,width:p.width,height:p.height,
-      archivedAt:p.archivedAt,localMedia:Boolean(accountPreview && p.localMediaKey),
+      archivedAt:p.archivedAt,localMedia:Boolean(localMediaMode && p.localMediaKey),
       playback:p.preview ? await signMedia(p.preview) : null,
-      thumbnail:p.thumbnail ? await signMedia(p.thumbnail) : null,status:p.duration ? 'Ready' : p.source ? 'Processing' : 'Awaiting video',
+      thumbnail:p.thumbnail ? await signMedia(p.thumbnail) : null,status:p.duration || (localMediaMode && p.localMediaKey) ? 'Ready' : p.source ? 'Processing' : 'Awaiting video',
     })))});
   });
   routes.post('/projects',async(req,res)=>{
     const fields=z.object({name}).parse(req.body);
     const p=await withQuota(res,async()=>{
-      if(await Project.exists({owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Save or discard your current project before creating another.');
+      if(!isAdmin(res.locals.user) && await Project.exists({owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Save or discard your current project before creating another.');
       return Project.create({...fields,owner:owner(res),editor:{captions:[],style:defaultStyle}});
     });
     res.status(201).json({id:String(p._id)});
@@ -662,7 +699,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const p=await findProject(req,res);
     await withQuota(res,async()=>{
       if(p.archivedAt) return;
-      if(!p.source && !(accountPreview && p.localMediaKey)) return fail(409,'Save a video before archiving the project');
+      if(!p.source && !(localMediaMode && p.localMediaKey)) return fail(409,'Save a video before archiving the project');
       if(await Processing.exists({project:p._id,active:true})) return fail(409,'Wait for the active job to finish');
       await Project.updateOne({_id:p._id,owner:owner(res),deleted:false,archivedAt:null},{$set:{archivedAt:new Date()}});
     });
@@ -681,8 +718,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const p=await findProject(req,res);
     const latest=await withQuota(res,async()=>{
       if(await Processing.exists({project:p._id,active:true,kind:{$ne:'cleanup'}})) return fail(409,'Wait for processing or cancel the active job');
+      const needsCleanup=Boolean(queue && (!browserFirst || p.source || p.preview || p.thumbnail));
       return await Project.findOneAndUpdate({_id:p._id,deleted:false},
-        {$set:{deleted:true,...(queue?{cleanupPending:true}:{})}}) ?? fail(404,'Project unavailable');
+        {$set:{deleted:true,...(needsCleanup?{cleanupPending:true}:{})}}) ?? fail(404,'Project unavailable');
     });
     if(latest.uploadKey) {
       try {
@@ -690,7 +728,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
         await Project.updateOne({_id:p._id,uploadKey:latest.uploadKey},{$unset:uploadFields});
       } catch { log.warn('Project staging cleanup will be retried'); }
     }
-    if(queue) await scheduleProjectCleanup(queue,latest)
+    const hasCloudMedia=!browserFirst || Boolean(latest.source || latest.preview || latest.thumbnail);
+    if(queue && hasCloudMedia) await scheduleProjectCleanup(queue,latest)
       .catch(()=>log.warn({project:String(latest._id)},'Project cleanup will be recovered'));
     res.json({});
   });
@@ -702,17 +741,18 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!result.modifiedCount) return fail(409,'Project changed. Reload before editing again.');
     res.json({revision:revision+1});
   });
-  if(accountPreview) routes.put('/projects/:id/local-editor',async(req,res)=>{
+  if(localMediaMode) routes.put('/projects/:id/local-editor',async(req,res)=>{
     const p=await findProject(req,res);
+    const maxDuration=isAdmin(res.locals.user)?adminMaxClipSeconds:900;
     const {revision,editor,mediaKey,duration}=z.object({
       revision:z.number().int().nonnegative(),editor:editorSchema,mediaKey:localMediaKeySchema,
-      duration:z.number().positive().max(900),
+      duration:z.number().positive().max(maxDuration),
     }).parse(req.body);
     if(!mediaKey.startsWith(String(p._id)+':') || editor.captions.some(cue=>cue.end>duration))
       return fail(400,'Caption timing or video identity is invalid');
-    requireClipDuration(duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
+    if(!isAdmin(res.locals.user)) requireClipDuration(duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
     const updated=await Project.updateOne({_id:p._id,owner:p.owner,revision,deleted:false},
-      {$set:{editor,localMediaKey:mediaKey},$inc:{revision:1}});
+      {$set:{editor,localMediaKey:mediaKey,duration},$inc:{revision:1}});
     if(!updated.modifiedCount) return fail(409,'This project was changed in another tab. Reload before saving.');
     res.json({revision:revision+1});
   });
@@ -728,9 +768,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     let claimed=false;
     try {
       claimed=await withQuota(res,async()=>{
-        if(p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Only the active project can receive a video.');
+        if(!isAdmin(res.locals.user) && (p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null}))) return fail(409,'Only the active project can receive a video.');
         const {bytes,pendingBytes}=await usage(owner(res),p._id);
-        if(data.bytes+bytes+pendingBytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
+        if(!isAdmin(res.locals.user) && data.bytes+bytes+pendingBytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
         const upload=await Project.updateOne({_id:p._id,source:null,deleted:false,uploadKey:p.uploadKey ?? null},{
           $set:{uploadKey:key,uploadMime:data.mime,uploadBytes:data.bytes,uploadToken,uploadExpires:new Date(Date.now()+expiresIn*1000),
             ...(multipartId ? {uploadMultipartId:multipartId} : {})},
@@ -767,7 +807,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const {uploadToken,parts}=completionSchema.parse(req.body || {});
     await jobLimit(res);
     if(!p.source) {
-      if(p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null})) return fail(409,'Only the active project can receive a video.');
+      if(!isAdmin(res.locals.user) && (p.archivedAt || await Project.exists({_id:{$ne:p._id},owner:owner(res),deleted:false,archivedAt:null}))) return fail(409,'Only the active project can receive a video.');
       if(!p.uploadKey || !p.uploadExpires || p.uploadExpires < new Date()) return fail(409,'Upload has expired');
       if(uploadToken && p.uploadToken!==uploadToken) return fail(409,'A different upload is active. Refresh the project.');
       if(Boolean(parts)!==Boolean(p.uploadMultipartId)) return fail(400,'Upload part receipts do not match the upload method');
@@ -792,15 +832,20 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     } else if(p.duration) return fail(409,'Video metadata has already been processed');
     res.status(202).json(await enqueue(res,String(p._id),'metadata',await mediaLimits(owner(res),res.locals.user)));
   });
-  function clipperAllowance(account:{clipperUsage?:{month?:string|null;seconds?:number|null}|null},now=new Date()) {
+  function clipperAllowance(account:{role?:string;clipperUsage?:{month?:string|null;seconds?:number|null}|null},now=new Date()) {
     const month=now.toISOString().slice(0,7);
-    const limitSeconds=clipperMonthlyMinutes*60;
     const usedSeconds=account.clipperUsage?.month===month ? account.clipperUsage.seconds ?? 0 : 0;
+    if(isAdmin(account)) {
+      return {month,limitSeconds:adminUnlimitedSeconds,usedSeconds,remainingSeconds:adminUnlimitedSeconds,unlimited:true};
+    }
+    const limitSeconds=clipperMonthlyMinutes*60;
     return {month,limitSeconds,usedSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds)};
   }
-  routes.get('/clipper/usage',(_req,res)=>res.json({...clipperAllowance(res.locals.user),transcriptionAvailable:accountPreview}));
-  if(accountPreview) routes.use('/clipper/transcribe',express.raw({type:'audio/ogg',limit:'8mb',inflate:false}));
-  if(accountPreview) routes.post(['/projects/:id/local-transcribe','/clipper/transcribe'],transcribeLimit,async(req,res)=>{
+  const clipperTranscription=localMediaMode || (env.NODE_ENV==='development' && env.LOCAL_CLIPPER_TRANSCRIPTION==='1');
+  routes.get('/clipper/usage',(_req,res)=>res.json({...clipperAllowance(res.locals.user),transcriptionAvailable:clipperTranscription}));
+  if(clipperTranscription) routes.use('/clipper/transcribe',express.raw({type:'audio/ogg',limit:'8mb',inflate:false}));
+  const relayPaths=[...(localMediaMode?['/projects/:id/local-transcribe']:[]),...(clipperTranscription?['/clipper/transcribe']:[])];
+  if(relayPaths.length) routes.post(relayPaths,transcribeLimit,async(req,res)=>{
     requireVerifiedEmail(res);
     const clipper=!req.params.id;
     const project=clipper?undefined:await findProject(req,res);
@@ -814,15 +859,17 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const result=await withQuota(res,async()=>{
       const user=owner(res);
       await jobLimit(res);
-      const {clipSeconds}=clipper?clipperMediaLimits:await mediaLimits(user,res.locals.user);
-      const clipperUsage=clipper?clipperAllowance(await User.findById(user).select('clipperUsage').lean() ?? {}):undefined;
-      const remaining=clipperUsage?.remainingSeconds ??
-        (await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds;
-      if(remaining<1) return fail(429,clipper?'Monthly Clipper allowance exceeded':'Monthly subtitle generation allowance exceeded');
+      const adminUser=isAdmin(res.locals.user);
+      const {clipSeconds}=clipper?(adminUser?{clipSeconds:adminMaxClipSeconds}:clipperMediaLimits):await mediaLimits(user,res.locals.user);
+      const clipperUsage=clipper?clipperAllowance({role:res.locals.user.role,clipperUsage:(await User.findById(user).select('clipperUsage').lean())?.clipperUsage}):undefined;
+      const remaining=adminUser?adminUnlimitedSeconds:(clipperUsage?.remainingSeconds ??
+        (await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds);
+      if(!adminUser && remaining<1) return fail(429,clipper?'Monthly Clipper allowance exceeded':'Monthly subtitle generation allowance exceeded');
       const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local transcription service is unavailable'));
       const request:RequestInit & {duplex:'half'}={method:'POST',duplex:'half',
         body:clipper?new Uint8Array(req.body):Readable.toWeb(req) as ReadableStream,
-        headers:{'Content-Type':contentType,Origin:req.get('Origin')!,[localRenderAccessHeader]:renderAccess,
+        headers:{'Content-Type':contentType,Origin:req.get('Origin') ?? origin,[localRenderAccessHeader]:renderAccess,
+          ...(adminUser?{'X-Admin-Unrestricted':'1'}:{}),
           'X-Generation-Allowance-Seconds':String(remaining),'X-Clip-Limit-Seconds':String(clipSeconds)},
         signal:AbortSignal.timeout(150_000)};
       const response=await fetch('http://127.0.0.1:'+port+'/api/local-preview/transcribe?'+query,request)
@@ -852,7 +899,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     requireVerifiedEmail(res);
     const p=await findProject(req,res);
     if(!p.duration || !p.audio) return fail(409,'A processed video with audio is required');
-    requireClipDuration(p.duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
+    if(!isAdmin(res.locals.user)) requireClipDuration(p.duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
     res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision},Math.ceil(p.duration)));
   });
   async function requireExportPayment(ownerId:string,price:number|undefined,purchaseId:string|undefined){
@@ -907,11 +954,11 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const {revision,purchaseId,...settings}=exportSettings.extend({revision:z.number().int().nonnegative(),
       purchaseId:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.body);
     const {tier,clipSeconds,mp4PricePaise}=await mediaLimits(owner(res),res.locals.user);
-    requireClipDuration(p.duration,clipSeconds);
+    if(!isAdmin(res.locals.user)) requireClipDuration(p.duration,clipSeconds);
     if(!exportAllowed(tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
     if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
     const {bytes,pendingBytes}=await usage(owner(res));
-    if(bytes+pendingBytes >= res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
+    if(!isAdmin(res.locals.user) && bytes+pendingBytes >= res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
     const purchase=await requireExportPayment(owner(res),mp4PricePaise,purchaseId);
     res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,tier,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration,fpsSource:p.fps},undefined,purchase));
   });
@@ -1226,7 +1273,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       Project.countDocuments({deleted:false}),Project.countDocuments({deleted:false,source:{$type:'string'}}),
       adminUsage(),
       User.find(filter).select(userFields).sort({createdAt:-1,_id:-1}).skip((page-1)*25).limit(25).lean(),
-      queue?.metadata.getWorkers().catch(()=>null) ?? null,
+      queue && !(env.NODE_ENV!=='production' && queueDown.has('metadata')) ? withQueueTimeout(queue.metadata.getWorkers()).catch(()=>null) : null,
       User.countDocuments(filter),
       Processing.find({kind:{$in:['metadata','transcription','render']}}).select('owner kind status progress createdAt updatedAt')
         .sort({createdAt:-1,_id:-1}).limit(25).populate<{owner:{email:string}|null}>('owner','email').lean(),
@@ -1242,7 +1289,8 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       ]}}}},{$sort:{bytes:-1}},{$limit:10},{$lookup:{from:User.collection.name,localField:'_id',foreignField:'_id',as:'users',
         pipeline:[{$project:{email:1}}]}},{$project:{bytes:1,email:{$first:'$users.email'}}}]),
       queue ? Promise.all((['metadata','transcription','render'] as const).map(async kind=>{
-        try { return {kind,...await queue[kind].getJobCounts('waiting','active','failed')}; }
+        if(env.NODE_ENV!=='production' && queueDown.has(kind)) return {kind,unavailable:true};
+        try { return {kind,...await withQueueTimeout(queue[kind].getJobCounts('waiting','active','failed'))}; }
         catch { return {kind,unavailable:true}; }
       })) : null,
     ]);

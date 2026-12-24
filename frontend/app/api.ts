@@ -1,7 +1,7 @@
 import {tabApiUrl} from './tab-session';
 let accountSeen=false;
 export function hasSeenAccount() {
-  try { return accountSeen || sessionStorage.getItem('captionroom.account-seen')==='1'; }
+  try { return accountSeen || localStorage.getItem('captionroom.account-seen')==='1'; }
   catch { return accountSeen; }
 }
 let refresh:Promise<Response>|undefined;
@@ -26,8 +26,8 @@ export async function accountRequest<T>(path:string,init:RequestInit):Promise<T>
     if(response.ok) accountSeen=path!=='/auth/logout';
     try {
       if(response.ok || (path==='/account'&&response.status===401)) {
-        if(accountSeen) sessionStorage.setItem('captionroom.account-seen','1');
-        else sessionStorage.removeItem('captionroom.account-seen');
+        if(accountSeen) localStorage.setItem('captionroom.account-seen','1');
+        else localStorage.removeItem('captionroom.account-seen');
       }
     } catch {}
   }

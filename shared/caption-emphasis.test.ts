@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {captionEmphasisAt,captionSchema,defaultStyle,editorSchema,estimateWordTimings,writeCaptionEmphasis,type Caption} from './editor.ts';
-import {suggestCaptionEmphasis} from './caption-emphasis.ts';
+import {addAutoEmphasis,addClipperEmphasis,clearCaptionEmphasis,suggestCaptionEmphasis} from './caption-emphasis.ts';
 
 const cue:Caption={id:'one',start:.121,end:1.345,text:'संज्ञा ४२, test!'};
 const timed:Caption={...cue,timingSource:'aligned',words:[
@@ -40,5 +40,20 @@ describe('caption presentation metadata',()=>{
     expect(suggestCaptionEmphasis(original,['संज्ञा','TEST'])).toEqual(['strong','strong','soft']);
     expect(suggestCaptionEmphasis(original,['other'])).toEqual(['strong','strong','none']);
     expect(timestamps(original)).toBe(timestamps(cue));
+  });
+  it('suggests a meaningful Hinglish word without replacing existing emphasis or timing',()=>{
+    const line={...cue,text:'apna ghar kharidane ka sapna'};
+    const suggested=addClipperEmphasis(line);
+    expect(captionEmphasisAt(suggested,2,'kharidane')).toBe('soft');
+    expect(timestamps(suggested)).toBe(timestamps(line));
+    const edited={...line,...writeCaptionEmphasis(line,['none','strong'])};
+    expect(addClipperEmphasis(edited)).toBe(edited);
+    expect(addClipperEmphasis(timed).words?.[1].emphasis).toBe('strong');
+    expect(timestamps(addClipperEmphasis(timed))).toBe(timestamps(timed));
+    const auto=addAutoEmphasis(line);
+    expect(captionEmphasisAt(auto,2,'kharidane')).toBe('soft');
+    const cleared=clearCaptionEmphasis(auto);
+    expect(captionEmphasisAt(cleared,2,'kharidane')).toBe('none');
+    expect(timestamps(cleared)).toBe(timestamps(line));
   });
 });

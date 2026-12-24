@@ -1,10 +1,10 @@
-import { editorSchema, type Editor } from '../../../shared/editor';
+import { editorSchema, type ClipperMediaItem, type Editor } from '../../../shared/editor';
 
 const storeName='editors';
 const mediaStore='workspace';
 const exportStore='exports';
 export type LocalExport={id:string;name:string;createdAt:number;video:Blob};
-export type SavedPreviewVideo={file:File;key:string;duration:number;width:number;height:number};
+export type SavedPreviewVideo={file:File;key:string;duration:number;width:number;height:number;handoffKey?:string};
 const chunkSize=4*1024**2;
 
 export async function videoFingerprint(file:File){
@@ -21,7 +21,7 @@ export async function videoFingerprint(file:File){
   return 'v1:'+Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
-async function accessPreviewStore(store:string,key:string|IDBKeyRange,value?:unknown):Promise<unknown>{
+async function accessPreviewStore(store:string,key:string|IDBKeyRange,value?:unknown,update?:(current:unknown)=>unknown):Promise<unknown>{
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
     const request=indexedDB.open('captionroom-local-captions',3);
     request.onupgradeneeded=()=>{
@@ -33,9 +33,18 @@ async function accessPreviewStore(store:string,key:string|IDBKeyRange,value?:unk
   });
   try{
     return await new Promise((resolve,reject)=>{
-      const transaction=db.transaction(store,value===undefined?'readonly':'readwrite');
+      const transaction=db.transaction(store,value===undefined&&!update?'readonly':'readwrite');
       const records=transaction.objectStore(store);
       const request=typeof key!=='string'?records.getAll(key):value===undefined?records.get(key):value===null?records.delete(key):records.put(value,key);
+      if(update && typeof key==='string') request.onsuccess=()=>{
+        try {
+          const next=update(request.result);
+          if(next!==undefined) records.put(next,key);
+        } catch(error){
+          reject(error);
+          transaction.abort();
+        }
+      };
       transaction.oncomplete=()=>resolve(request.result);
       transaction.onabort=()=>reject(transaction.error ?? request.error);
     });
@@ -51,11 +60,30 @@ export async function saveCaptions(key:string,editor:Editor){
   await accessPreviewStore(storeName,key,editor);
 }
 
+export type ClipperAsset={id:string;kind:ClipperMediaItem['kind'];duration:number;file:File;favorite?:boolean;stockId?:string};
+const assetPrefix='clipper-asset:';
+export async function saveClipperAsset(asset:ClipperAsset){
+  await accessPreviewStore(mediaStore,assetPrefix+asset.id,asset);
+}
+export async function listClipperAssets(){
+  return await accessPreviewStore(mediaStore,IDBKeyRange.bound(assetPrefix,assetPrefix+'\uffff')) as ClipperAsset[];
+}
+export async function loadClipperMediaFiles(editor:Editor){
+  return Promise.all((editor.clipperMedia??[]).map(async item=>{
+    const asset=await accessPreviewStore(mediaStore,assetPrefix+item.assetId) as ClipperAsset|undefined;
+    if(!asset?.file) throw new Error('Re-attach the media file “'+item.name+'” in Clipper.');
+    return {id:item.id,kind:item.kind,blob:asset.file};
+  }));
+}
+
 export async function loadPreviewVideo(scope='active'){
   return await accessPreviewStore(mediaStore,scope) as SavedPreviewVideo|'empty'|undefined;
 }
 
 export async function savePreviewVideo(video:SavedPreviewVideo|'empty'|null,scope='active'){
+  if(video && video!=='empty' && typeof navigator!=='undefined' && navigator.storage?.persist){
+    void navigator.storage.persist().catch(()=>{});
+  }
   await accessPreviewStore(mediaStore,scope,video);
 }
 
@@ -92,6 +120,7 @@ export interface PersistedClipperClip {
   editor?: Editor;
   editedInCaptioner?: boolean;
   subtitleRange?: { start: number; end: number };
+  mediaStart?: number;
   faceFollow?: { start: number; end: number; points: import('../../../shared/clipper-framing').FacePoint[] };
 }
 
@@ -151,12 +180,16 @@ export async function loadClipperSession(): Promise<PersistedClipperSession | un
  * Syncs an edited Captioner draft back into the matching clip inside the saved Clipper session
  * so returning to /clipper and batch downloading uses the edited captions and template.
  */
+async function updateClipperClips(clipId:string, update:(clips:PersistedClipperClip[])=>PersistedClipperClip[]){
+  await accessPreviewStore(mediaStore,clipperSessionKey,undefined,current=>{
+    const session=current as PersistedClipperSession|undefined;
+    if(!session?.clips.some(clip=>clip.id===clipId)) throw new Error('This clip is no longer in the local Clipper draft.');
+    return {...session,updatedAt:Date.now(),clips:update(session.clips)};
+  });
+}
+
 export async function syncClipperClipEditor(clipId: string, editor: Editor) {
-  const session = await loadClipperSession();
-  if (!session) return;
-  const idx = session.clips.findIndex(c => c.id === clipId);
-  if (idx < 0) return;
-  const updatedClips = session.clips.map(clip =>
+  await updateClipperClips(clipId,clips=>clips.map(clip =>
     clip.id === clipId
       ? {
           ...clip,
@@ -165,8 +198,29 @@ export async function syncClipperClipEditor(clipId: string, editor: Editor) {
           subtitleStatus: editor.captions.length ? ('ready' as const) : ('none' as const),
           subtitleError: undefined,
           subtitleRange: { start: clip.start, end: clip.end },
+          mediaStart: editor.clipperMedia?.length ? clip.start : undefined,
         }
       : clip,
-  );
-  await saveClipperSession({ ...session, updatedAt: Date.now(), clips: updatedClips });
+  ));
+}
+
+export async function applyClipperTemplateToAll(clipId:string,source:Pick<Editor,'style'|'builtInTemplate'>){
+  const previous=new Map<string,Editor|undefined>();
+  await updateClipperClips(clipId,clips=>clips.map(clip=>{
+    if(clip.id===clipId) return clip;
+    previous.set(clip.id,clip.editor);
+    return {...clip,editor:{...clip.editor,captions:clip.editor?.captions??[],...source}};
+  }));
+  return {
+    count:previous.size,
+    undo:()=>updateClipperClips(clipId,clips=>clips.map(clip=>{
+      if(!previous.has(clip.id) || !clip.editor ||
+        JSON.stringify(clip.editor.style)!==JSON.stringify(source.style) ||
+        clip.editor.builtInTemplate!==source.builtInTemplate) return clip;
+      const before=previous.get(clip.id);
+      return {...clip,editor:before
+        ? {...clip.editor,style:before.style,builtInTemplate:before.builtInTemplate}
+        : clip.editor.captions.length ? clip.editor : undefined};
+    })),
+  };
 }

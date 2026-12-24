@@ -36,12 +36,16 @@ export default function ClipperDashboard() {
         <Link className="clipper-btn" href="/login?returnTo=%2Fclipper%2Fdashboard">Sign in</Link>
       </div> : <section className="clipper-card clipper-dashboard-card" aria-label="Clipper credits">
         <h2>Clipper credits</h2>
-        {usage.data ? <>
+        {usage.data ? (usage.data.unlimited || account.data?.role === 'admin' ? <>
+          <strong>Unlimited (Admin)</strong>
+          <p>{(usage.data.usedSeconds / 60).toFixed(1)} min used this month · No administrator restrictions.</p>
+          {!usage.data.transcriptionAvailable && <p>Cloud transcription is unavailable on this deployment.</p>}
+        </> : <>
           <strong>{(usage.data.remainingSeconds/60).toFixed(1)} min left</strong>
           <progress aria-label="Clipper minutes used" value={usage.data.usedSeconds} max={usage.data.limitSeconds} />
           <p>Monthly audio transcription allowance. Resets on the first day of each month at 00:00 UTC.</p>
           {!usage.data.transcriptionAvailable && <p>Cloud transcription is unavailable on this deployment.</p>}
-        </> : <p role="status">{account.isError || usage.isError ? 'Credit balance unavailable.' : 'Loading credit balance…'}</p>}
+        </>) : <p role="status">{account.isError || usage.isError ? 'Credit balance unavailable.' : 'Loading credit balance…'}</p>}
       </section>}
       <section className="clipper-card clipper-dashboard-card">
         <h2><Film size={17} /> Local workspace</h2>

@@ -142,8 +142,8 @@ function BillingDetails({account,tab}: {account:StudioAccount;tab:Tab}) {
     {(error || query.error) && <p role="alert">{error || message(query.error)}</p>}
     {tab==='overview' && <>
       <section className="desk-panel desk-plan">
-        <header><span className="desk-icon"><Zap /></span><div><p>Current web plan</p><h2>{currentTier==='free'?'Free':billingPlans[currentTier].name}</h2></div></header>
-        <p>{(account.generation.remainingSeconds/60).toFixed(1)} minutes of transcription remaining this month.</p>
+        <header><span className="desk-icon"><Zap /></span><div><p>Current web plan</p><h2>{account.role==='admin'||account.generation.unlimited?'Admin · Unrestricted':currentTier==='free'?'Free':billingPlans[currentTier].name}</h2></div></header>
+        <p>{account.role==='admin'||account.generation.unlimited?'Unlimited transcription, uploads, and exports (Admin).':`${(account.generation.remainingSeconds/60).toFixed(1)} minutes of transcription remaining this month.`}</p>
         <div className="desk-actions"><Link className="desk-button desk-primary" href="/subscription?tab=web">View web plans</Link><Link className="desk-button" href="/subscription?tab=billing">Billing history</Link></div>
       </section>
       {data?.subscriptions.map(sub => <section className="desk-panel desk-plan" key={sub.providerId}>

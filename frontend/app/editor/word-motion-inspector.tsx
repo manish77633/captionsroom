@@ -6,15 +6,15 @@ import {wordTransitions,type CaptionWord} from '../../../shared/editor';
 
 type WordStyle=NonNullable<CaptionWord['style']>;
 const phases=[['motionIn','Entrance'],['motionHold','Hold'],['motionOut','Exit']] as const;
-const effectLabels={template:'Template',none:'None',fade:'Fade',pop:'Pop',zoom:'Zoom',scale:'Scale',
-  up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',pulse:'Pulse'} as const;
+const effectLabels={template:'Template',none:'None',fade:'Fade',pop:'Pop',bounce:'Bounce',blurRise:'Blur rise',slam:'Slam',zoom:'Zoom',scale:'Scale',
+  up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',pulse:'Pulse',float:'Float'} as const;
 
 export function WordMotionInspector({style,anchor,onChange,onPreview}:{
   style?:WordStyle;anchor:{x:number;y:number};onChange:(patch:WordStyle)=>void;onPreview:()=>void;
 }){
   const position=style?.position??anchor;
   const [phase,setPhase]=useState<(typeof phases)[number][0]>('motionIn');
-  const effects=phase==='motionHold'?(['template','none','pulse'] as const):wordTransitions;
+  const effects=phase==='motionHold'?(['template','none','pulse','float'] as const):wordTransitions;
   return <section className="word-motion-controls" aria-label="Selected word effects">
     <h4>Motion and position</h4>
     <div className="word-phase-picker" role="group" aria-label="Animation phase">

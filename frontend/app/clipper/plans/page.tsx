@@ -49,8 +49,8 @@ export default function Plans(){
       {view==='Overview' && <section className="clipper-card">
         <h2>Clipper Free</h2>
         <p>{clipperMonthlyMinutes} minutes of subtitle generation per month. Includes the clip editor and caption templates.</p>
-        {usage.data ? <><p>{(usage.data.remainingSeconds / 60).toFixed(1)} minutes left this month</p>
-          <progress aria-label="Clipper minutes used" value={usage.data.usedSeconds} max={usage.data.limitSeconds || 1} /></>
+        {usage.data ? (usage.data.unlimited || account.data?.role === 'admin' ? <p>Unlimited (Admin) · {(usage.data.usedSeconds / 60).toFixed(1)} minutes used this month</p> : <><p>{(usage.data.remainingSeconds / 60).toFixed(1)} minutes left this month</p>
+          <progress aria-label="Clipper minutes used" value={usage.data.usedSeconds} max={usage.data.limitSeconds || 1} /></>)
           : <p>{account.data ? 'Clipper usage is currently unavailable.' : 'Sign in to view your Clipper usage.'}</p>}
         <p>Subtitle generation in the clip editor uses this allowance.</p>
       </section>}

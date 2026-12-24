@@ -6,9 +6,10 @@ import {captionRenderBlocks} from '../../../shared/subtitles';
 import {getTemplate,type CaptionTemplateId,type CaptionTemplate} from '../../../shared/templates';
 import {Pencil,RotateCcw,Trash2} from 'lucide-react';
 import {CaptionOverlay} from './caption-tools';
+import {TextBoxControls} from './text-inspector';
 import './template-gallery.css';
 
-type Props={style:Style;order:readonly CaptionTemplateId[];active?:CaptionTemplateId|null;onSelect:(id:CaptionTemplateId|null)=>void;onEdit:()=>void;onReset:(id:CaptionTemplateId)=>void};
+type Props={style:Style;order:readonly CaptionTemplateId[];active?:CaptionTemplateId|null;onSelect:(id:CaptionTemplateId|null)=>void;onChange?:(patch:Partial<Style>)=>void;onEdit:()=>void;onReset:(id:CaptionTemplateId)=>void};
 const poster='/videos/template-portrait.webp';
 const sampleCue:Caption={
   id:'template-card',start:0,end:3,text:'Make every word count',
@@ -36,7 +37,7 @@ export function TemplateSettingsHeader({name,onEdit,onReset,onRemove}:{
   </header>;
 }
 
-export function TemplateGallery({style,order,active,onSelect,onEdit,onReset}:Props){
+export function TemplateGallery({style,order,active,onSelect,onChange,onEdit,onReset}:Props){
   const catalog=order.map(getTemplate).filter((template):template is CaptionTemplate=>Boolean(template));
   const cards=useRef<HTMLDivElement>(null);
   function navigate(event:KeyboardEvent<HTMLDivElement>){
@@ -61,6 +62,7 @@ export function TemplateGallery({style,order,active,onSelect,onEdit,onReset}:Pro
             onSelect={()=>onSelect(spec.id)}/>
           {selected && <section className="preset-adjustments template-card-settings" aria-label={selected.name+' settings'}>
             <TemplateSettingsHeader name={selected.name} onEdit={onEdit} onReset={()=>onReset(selected.id)}/>
+            {onChange && <TextBoxControls style={style} onChange={onChange} compact/>}
           </section>}
         </Fragment>;
       })}

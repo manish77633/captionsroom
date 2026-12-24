@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
-import { Worker, type Job } from 'bullmq';
+import { Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import pino from 'pino';
 import { z } from 'zod';
@@ -16,10 +17,12 @@ import { outputDimensions } from '../../shared/subtitles.js';
 import {clipDurationError,exportPolicies,renderFrameRate,type ExportTier} from '../../shared/export-policy.js';
 import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio, writeCaptionRenderFiles } from './media.js';
 import { copyCaptionFonts } from './caption-fonts.js';
+import { addAutoEmphasis } from '../../shared/caption-emphasis.js';
 import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
 
 const schema=storageEnv.extend({
   ...transcriptionEnv.shape,
+  NODE_ENV:z.enum(['development','test','production']).default('development'),
   FFMPEG_PATH:z.string().default('ffmpeg'), FFPROBE_PATH:z.string().default('ffprobe'),
   TEMP_STORAGE_PATH:z.string().default(tmpdir()), TRANSCRIPTION_CONCURRENCY:z.coerce.number().int().min(1).max(8).default(1),
   RENDER_CONCURRENCY:z.coerce.number().int().min(1).max(8).default(1),
@@ -48,10 +51,9 @@ type Probe={format:{duration:string;format_name:string};streams:Array<{
   codec_type:string;codec_name:string;width?:number;height?:number;avg_frame_rate?:string;
   disposition?:{attached_pic?:number};side_data_list?:Array<{rotation?:number}>;
 }>};
-async function processJob(job:Job<{record:string}>,kind:QueueName) {
-  const jobId=job.data.record;
+async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttempts:number) {
   const record=await Processing.findOneAndUpdate({_id:jobId,active:true,status:{$ne:'cancelling'}},
-    {status:'running',progress:0,$unset:{error:1}},{new:true});
+    {status:'running',progress:0,$unset:{error:1}},{returnDocument:'after'});
   if(!record) {
     await Processing.updateOne({_id:jobId,status:'cancelling'},{status:'cancelled',active:false});
     return;
@@ -158,8 +160,9 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       await Processing.updateOne({_id:jobId},{$set:{usage},
         $inc:{apiTokens:counts?.totalTokenCount??0,apiCalls:counts?.translationCalls??0}});
       await progress(90);
+      const emphasized=captions.map(addAutoEmphasis);
       const result=await Project.updateOne({_id:project._id,revision:record.snapshot.revision,deleted:false},
-        {$set:{'editor.captions':captions,transcript,transcribedBy:jobId},$inc:{revision:1}});
+        {$set:{'editor.captions':emphasized,transcript,transcribedBy:jobId},$inc:{revision:1}});
       if(!result.modifiedCount) throw new Error('Project was edited during transcription');
       committed=true;
     }
@@ -209,7 +212,7 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
       kind==='metadata' ? 'Unable to process this video. Check its format and duration.' :
       kind==='transcription' ? 'Could not generate subtitles. Try again shortly.' :
       kind==='render' ? 'Video rendering failed. Retry the export.' : 'Media cleanup failed';
-    const retry=job.attemptsMade+1<(job.opts.attempts || 1);
+    const retry=attempt<maxAttempts;
     await Processing.updateOne({_id:jobId},{status:retry?'retrying':'failed',active:retry,error:message});
     log.error({job:jobId,kind,error:error instanceof Error ? error.name : 'Error'},message);
     throw new Error(message);
@@ -220,23 +223,84 @@ async function processJob(job:Job<{record:string}>,kind:QueueName) {
     if(dir) await rm(dir,{recursive:true,force:true}).catch(()=>log.warn({job:jobId},'Temporary directory cleanup failed'));
   }
 }
-const workers=queues.map(kind=>{
-  const worker=new Worker(kind,(job)=>processJob(job,kind),{connection,
-    concurrency:kind==='render'?env.RENDER_CONCURRENCY:kind==='transcription'?env.TRANSCRIPTION_CONCURRENCY:1});
-  worker.on('error',error=>log.error({queue:kind,error:error.name},'Worker error'));
-  worker.on('failed',(job)=>{
-    if(job && job.attemptsMade>=(job.opts.attempts || 1)) {
-      void Processing.updateOne({_id:job.data.record,active:true},
-        {active:false,status:'failed',error:'Worker could not finish this job'}).catch(()=>log.error({queue:kind},'Job status recovery failed'));
-    }
+
+async function redisReachable() {
+  const probe=new Redis({...redisConnection(env.REDIS_URL),lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:2500,retryStrategy:()=>null});
+  probe.on('error',()=>{});
+  try {
+    await probe.connect();
+    await probe.ping();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    probe.disconnect();
+  }
+}
+
+const useRedis=env.NODE_ENV==='production' || await redisReachable();
+if(useRedis) {
+  const workers=queues.map(kind=>{
+    const worker=new Worker(kind,(job)=>processRecord(job.data.record,kind,job.attemptsMade+1,job.opts.attempts || 1),{connection,
+      concurrency:kind==='render'?env.RENDER_CONCURRENCY:kind==='transcription'?env.TRANSCRIPTION_CONCURRENCY:1});
+    worker.on('error',error=>log.error({queue:kind,error:error.name},'Worker error'));
+    worker.on('failed',(job)=>{
+      if(job && job.attemptsMade>=(job.opts.attempts || 1)) {
+        void Processing.updateOne({_id:job.data.record,active:true},
+          {active:false,status:'failed',error:'Worker could not finish this job'}).catch(()=>log.error({queue:kind},'Job status recovery failed'));
+      }
+    });
+    return worker;
   });
-  return worker;
-});
-await Promise.all(workers.map(worker=>worker.waitUntilReady()));
-log.info('Captionroom workers ready');
-for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
-  await Promise.all(workers.map(worker=>worker.close()));
-  s3.destroy();
-  await mongoose.disconnect();
-});
+  await Promise.all(workers.map(worker=>worker.waitUntilReady()));
+  log.info('Captionroom workers ready');
+  for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
+    await Promise.all(workers.map(worker=>worker.close()));
+    s3.destroy();
+    await mongoose.disconnect();
+  });
+} else {
+  log.warn('Redis unavailable in development; polling MongoDB Processing queue directly');
+  let stopping=false;
+  const inFlight=new Set<Promise<void>>();
+  const activeByKind=new Map<QueueName,number>();
+  const attemptsByJob=new Map<string,number>();
+  const limitFor=(kind:QueueName)=>kind==='render'?env.RENDER_CONCURRENCY:kind==='transcription'?env.TRANSCRIPTION_CONCURRENCY:1;
+  const pollOnce=async()=>{
+    if(stopping) return;
+    for(const kind of queues) {
+      while(!stopping && (activeByKind.get(kind) ?? 0) < limitFor(kind)) {
+        const claimed=await Processing.findOneAndUpdate(
+          {kind,active:true,status:{$in:['queued','retrying']}},
+          {$set:{status:'running',progress:0},$unset:{error:1}},
+          {sort:{createdAt:1},returnDocument:'after'},
+        );
+        if(!claimed) break;
+        const jobId=String(claimed._id);
+        const attempt=(attemptsByJob.get(jobId) ?? 0)+1;
+        const maxAttempts=kind==='metadata'?1:3;
+        attemptsByJob.set(jobId,attempt);
+        activeByKind.set(kind,(activeByKind.get(kind) ?? 0)+1);
+        const run=processRecord(jobId,kind,attempt,maxAttempts)
+          .then(()=>{attemptsByJob.delete(jobId);})
+          .catch(()=>{if(attempt>=maxAttempts) attemptsByJob.delete(jobId);})
+          .finally(()=>{
+            activeByKind.set(kind,Math.max(0,(activeByKind.get(kind) ?? 1)-1));
+            inFlight.delete(run);
+          });
+        inFlight.add(run);
+      }
+    }
+  };
+  const interval=setInterval(()=>{void pollOnce().catch(err=>log.error({error:err instanceof Error ? err.name : 'Error'},'Mongo queue poll failed'));},1500);
+  void pollOnce();
+  log.info('Captionroom MongoDB fallback workers ready');
+  for(const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
+    stopping=true;
+    clearInterval(interval);
+    await Promise.allSettled(inFlight);
+    s3.destroy();
+    await mongoose.disconnect();
+  });
+}
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Volume2, VolumeX } from 'lucide-react';
+import { Check, ChevronDown, Scan, Volume2, VolumeX } from 'lucide-react';
 
 const profiles={
   standard:{label:'Standard',insets:[8,6,12,6]},
@@ -35,13 +35,16 @@ function useControlPopover(){
   return {open,setOpen,root,trigger};
 }
 
-export function SafeViewControl({profile,active,opacity,onToggle,onSelect,onOpacity}:{
+export function SafeViewControl({profile,active,opacity,onToggle,onSelect,onOpacity,iconOnly=false}:{
   profile:SafeProfile;active:boolean;opacity:number;onToggle:()=>void;onSelect:(profile:SafeProfile)=>void;onOpacity:(value:number)=>void;
+  iconOnly?:boolean;
 }){
   const {open,setOpen,root,trigger}=useControlPopover();
   return <div className="preview-popover-anchor safe-view-control" ref={root}>
     <div className="safe-view-split" role="group" aria-label="Safe View controls">
-      <button type="button" className="safe-view-main" aria-pressed={active} title={profiles[profile].label+' safe view'} onClick={onToggle}>Safe View</button>
+      <button type="button" className="safe-view-main" aria-label="Safe View" aria-pressed={active} title={profiles[profile].label+' safe view'} onClick={onToggle}>
+        {iconOnly?<Scan size={15} aria-hidden="true"/>:'Safe View'}
+      </button>
       <button type="button" ref={trigger} aria-label="Safe View presets" aria-expanded={open} title="Safe View presets" onClick={()=>setOpen(!open)}>
         <ChevronDown size={14} strokeWidth={1.7}/>
       </button>

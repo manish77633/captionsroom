@@ -11,11 +11,12 @@ export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'De
 export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold'} as const;
 const fontWeights=[400,500,600,700,800] as const;
 export const captionAppearances = {
-  phrase: 'Full phrase', reveal: 'Word reveal', word: 'One word at a time', fade: 'Fade in', rise: 'Rise in', drop: 'Drop in', float: 'Fade and rise', wordPop:'Word pop', wordSpotlight:'Word spotlight',
+  phrase: 'Full phrase', reveal: 'Word reveal', colorSweep: 'Color sweep', smoothRise: 'Smooth rise', springPop: 'Spring pop', heroEmphasis: 'Editorial hero',
+  word: 'One word at a time', fade: 'Fade in', rise: 'Rise in', drop: 'Drop in', float: 'Fade and rise', wordPop:'Word pop', wordSpotlight:'Word spotlight',
   wordPill: 'Word pill', wordZoom: 'Word bounce', softReveal:'Soft word reveal', editorialRise:'Editorial word rise', liquidGlass:'Liquid Glass',
 } as const;
 export const captionTransitions={
-  none:'None',fade:'Fade',zoom:'Zoom',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
+  none:'None',fade:'Fade',zoom:'Zoom',bounce:'Bounce',blurRise:'Blur rise',slam:'Slam',up:'Slide up',down:'Slide down',left:'Slide left',right:'Slide right',
 } as const;
 const color = z.string().regex(/^#[\da-f]{6}$/i);
 const fontNameSchema = z.string().min(1).max(80).regex(/^[A-Za-z0-9 _-]+$/);
@@ -39,6 +40,32 @@ export const brollOverlaySchema = z.object({
   scale: z.number().min(.15).max(1).optional(),
 });
 export type BrollOverlay = z.infer<typeof brollOverlaySchema>;
+export const clipperMediaCropSchema=z.object({
+  left:z.number().min(0).max(.45),
+  right:z.number().min(0).max(.45),
+  top:z.number().min(0).max(.45),
+  bottom:z.number().min(0).max(.45),
+});
+export const clipperMediaItemSchema=brollOverlaySchema.omit({kind:true,mode:true}).extend({
+  assetId:z.string().uuid(),
+  kind:z.enum(['audio','image','video']),
+  mode:z.enum(['pip','cutaway']).optional(),
+  offset:z.number().nonnegative(),
+  sourceDuration:z.number().positive(),
+  volume:z.number().min(0).max(1).optional(),
+  lane:z.number().int().min(0).max(5).optional(),
+  fit:z.enum(['cover','contain']).optional(),
+  rotation:z.number().min(-180).max(180).optional(),
+  flipX:z.boolean().optional(),
+  flipY:z.boolean().optional(),
+  crop:clipperMediaCropSchema.optional(),
+  radius:z.number().min(0).max(.5).optional(),
+  opacity:z.number().min(0).max(1).optional(),
+  fadeIn:z.number().min(0).max(10).optional(),
+  fadeOut:z.number().min(0).max(10).optional(),
+  muted:z.boolean().optional(),
+}).refine(item=>item.end>item.start && item.offset+item.end-item.start<=item.sourceDuration+.002);
+export type ClipperMediaItem=z.infer<typeof clipperMediaItemSchema>;
 const glassSchema=z.object({
   color,opacity:z.number().min(0).max(1),blur:z.number().min(0).max(40),
   radius:z.number().min(0).max(2),paddingY:z.number().min(0).max(1),paddingX:z.number().min(0).max(2),
@@ -59,6 +86,9 @@ const styleFields = z.object({
   layer: z.enum(['front','behind','subjectAccent']).optional(),
   font: fontNameSchema, size: z.number().min(2).max(14), color, outlineColor: color,
   background: color, backgroundOpacity: z.number().min(0).max(1),
+  boxPaddingX: z.number().min(0).max(2.5).optional(),
+  boxPaddingY: z.number().min(0).max(1.5).optional(),
+  boxRadius: z.number().min(0).max(1.2).optional(),
   opacity: z.number().min(0).max(1), x: z.number().min(0.05).max(0.95),
   y: z.number().min(0.05).max(0.95), outline: z.number().min(0).max(8),
   shadow: z.number().min(0).max(10), bold: z.boolean(), italic: z.boolean(),
@@ -69,6 +99,7 @@ const styleFields = z.object({
   decoration:z.literal('inkLoop').nullable().optional(),
   textCase: z.enum(['original','sentence','uppercase','lowercase']).optional(),
   underline: z.boolean().optional(),
+  emphasisColor: color.nullable().optional(),
   emphasisFont: fontNameSchema.nullable().optional(),
   emphasisWeight: z.literal(fontWeights).nullable().optional(),
   emphasisScale: z.number().min(.5).max(3.2).optional(),
@@ -89,9 +120,9 @@ const styleFields = z.object({
   displayLayout:z.enum(['template','full','single','stack1','stack2','stack3','stack4']).optional(),
   wordsPerRow:z.number().int().min(1).max(8).optional(),
   arc:z.number().min(-45).max(45).optional(),
-  transitionIn: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
-  transitionOut: z.enum(['none','fade','zoom','up','down','left','right']).optional(),
-  transitionHold: z.enum(['none','pulse']).optional(),
+  transitionIn: z.enum(['none','fade','zoom','bounce','blurRise','slam','up','down','left','right']).optional(),
+  transitionOut: z.enum(['none','fade','zoom','bounce','blurRise','slam','up','down','left','right']).optional(),
+  transitionHold: z.enum(['none','pulse','float']).optional(),
   transitionDuration: z.number().min(.05).max(1).optional(),
   effectControls: z.array(z.enum(['shadow','glow','depth','outline','backgroundOpacity'])).max(5).optional(),
 });
@@ -117,6 +148,26 @@ export const defaultStyle: Style = {
 };
 export const advancedMotionTemplates=advancedPresets(defaultStyle);
 export const templates = {
+  'Clean Box Sweep': { ...defaultStyle, font:'Poppins', fontWeight:600, bold:false, appearance:'colorSweep',
+    displayLayout:'stack1', wordsPerRow:3, size:5.6, color:'#0e1014', highlightColor:'#0e1014',
+    emphasisColor:'#059669', inactiveWordOpacity:.26, background:'#ffffff', backgroundOpacity:.96,
+    boxPaddingX:.44, boxPaddingY:.22, boxRadius:.36, outline:0, shadow:0,
+    transitionIn:'up', transitionOut:'fade', transitionDuration:.24 },
+  'Clean Rise': { ...defaultStyle, font:'Figtree', fontWeight:600, bold:false, appearance:'smoothRise',
+    displayLayout:'stack1', wordsPerRow:3, size:5.4, color:'#ffffff', highlightColor:'#9bf0d1',
+    emphasisColor:'#9bf0d1', emphasisScale:1.08, outline:0, shadow:1.5, shadowOpacity:.45,
+    transitionOut:'fade', transitionDuration:.24 },
+  'Editorial Hero': { ...defaultStyle, font:'Instrument Serif', fontWeight:400, bold:false, italic:true,
+    appearance:'heroEmphasis', displayLayout:'stack2', wordsPerRow:3, size:6.4, color:'#fffff0',
+    highlightColor:'#ff5247', emphasisColor:'#ef4444', emphasisFont:'Anton', emphasisWeight:400,
+    emphasisScale:1.55, emphasisCase:'uppercase', outline:0, shadow:2, shadowOpacity:.55,
+    lineSpacing:.98, transitionIn:'blurRise', transitionOut:'fade', transitionDuration:.26 },
+  'Kinetic Glow': { ...defaultStyle, font:'Barlow Condensed', fontWeight:800, bold:true,
+    appearance:'springPop', displayLayout:'stack2', wordsPerRow:3, size:7.4, color:'#ffffff',
+    highlightColor:'#fa3c3a', emphasisColor:'#fa3c3a', emphasisScale:1.22,
+    textCase:'uppercase', outline:0, glow:5, glowColor:'#ffffff',
+    shadow:3, shadowColor:'#000000', shadowOpacity:.65, shadowAngle:90,
+    lineSpacing:.94, transitionIn:'bounce', transitionOut:'fade', transitionDuration:.2 },
   ...advancedMotionTemplates,
   'Head Accent': { ...defaultStyle, layer:'subjectAccent', appearance:'phrase' },
   'Behind Subject': { ...defaultStyle, font:'Anton', fontWeight:400, bold:false, italic:false,
@@ -177,16 +228,17 @@ const untimedEmphasisSchema=z.object({
   text:z.string().regex(/^\S+$/u).max(500),
   emphasis:z.enum(['soft','strong']),
 });
-export const wordTransitions=['template','none','fade','pop','zoom','scale','up','down','left','right'] as const;
-const wordStyleSchema=styleFields.pick({font:true,fontWeight:true,italic:true}).partial().extend({
+export const wordTransitions=['template','none','fade','pop','bounce','blurRise','slam','zoom','scale','up','down','left','right'] as const;
+const wordStyleSchema=styleFields.pick({font:true,fontWeight:true,italic:true,underline:true}).partial().extend({
   tilt:z.number().min(-45).max(45).optional(),
   spotlight:z.boolean().optional(),
   motionIn:z.enum(wordTransitions).optional(),
-  motionHold:z.enum(['template','none','pulse']).optional(),
+  motionHold:z.enum(['template','none','pulse','float']).optional(),
   motionOut:z.enum(wordTransitions).optional(),
   scale:z.number().min(.5).max(2).optional(),
   color:color.optional(),
   highlightColor:color.optional(),
+  background:color.optional(),
   emoji:z.string().min(1).max(16).optional(),
   position:styleFields.pick({x:true,y:true}).optional(),
 });
@@ -231,7 +283,7 @@ export const captionSchema = z.object({
   }
 });
 export type Caption = z.infer<typeof captionSchema>;
-export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional(),customFonts:z.array(customFontSchema).max(12).optional() }).superRefine(({ captions }, ctx) => {
+export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional(),customFonts:z.array(customFontSchema).max(12).optional(),clipperMedia:z.array(clipperMediaItemSchema).max(60).optional() }).superRefine(({ captions }, ctx) => {
   const ids = new Set<string>();
   captions.forEach((caption, index) => {
     if (ids.has(caption.id) || (index > 0 && caption.start < captions[index - 1].end)) {

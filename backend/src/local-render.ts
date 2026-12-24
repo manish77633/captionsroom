@@ -82,10 +82,11 @@ function requireEditorAccess(req:express.Request,res:express.Response,next:expre
   }
   next();
 }
-app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,allowLocalRequest,(_req,res,next)=>{
+app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,allowLocalRequest,(req,res,next)=>{
   if(!transcriber&&!mockTranscription){res.status(503).json({error:'Caption generation is currently unavailable.'});return;}
+  const adminUnrestricted=req.get('X-Admin-Unrestricted')==='1';
   const usage=geminiQuota.usage();
-  if(!mockTranscription&&(usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
+  if(!mockTranscription && !adminUnrestricted && (usage.remaining===0 || usage.retryAfterSeconds)){sendQuotaLimit(res,usage);return;}
   next();
 },(req,res,next)=>express.raw({type:['application/octet-stream','audio/wav','audio/ogg'],
   limit:req.is('audio/ogg')?8*1024**2:req.is('audio/wav')?maxSpeechWavBytes:maxVideoBytes,inflate:false})(req,res,next),async(req,res)=>{
@@ -123,16 +124,20 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
       duration=Number(info.format?.duration);
       validTracks=['video','audio'].every(codec=>info.streams?.some((stream:{codec_type:string})=>stream.codec_type===codec));
     }
-    if(!Number.isFinite(duration) || duration<=0 || duration>900 || !validTracks){
+    const adminUnrestricted=req.get('X-Admin-Unrestricted')==='1';
+    const maxAllowedDuration=adminUnrestricted?36000:900;
+    if(!Number.isFinite(duration) || duration<=0 || duration>maxAllowedDuration || !validTracks){
       res.status(422).json({error:'Choose a video with an audio track that is 15 minutes or shorter.'});return;
     }
     const seconds=Math.ceil(duration);
-    const clipLimit=Number(req.get('X-Clip-Limit-Seconds')??900);
-    const durationError=clipDurationError(duration,clipLimit);
-    if(durationError){res.status(422).json({error:durationError});return;}
-    const allowance=req.get('X-Generation-Allowance-Seconds');
-    if(allowance!==undefined && seconds>Number(allowance)){
-      res.status(429).json({error:'This video exceeds your remaining monthly generation allowance.'});return;
+    if(!adminUnrestricted){
+      const clipLimit=Number(req.get('X-Clip-Limit-Seconds')??900);
+      const durationError=clipDurationError(duration,clipLimit);
+      if(durationError){res.status(422).json({error:durationError});return;}
+      const allowance=req.get('X-Generation-Allowance-Seconds');
+      if(allowance!==undefined && seconds>Number(allowance)){
+        res.status(429).json({error:'This video exceeds your remaining monthly generation allowance.'});return;
+      }
     }
     const audio=transcriptionAudio(useDeepgram);
     const audioName=opus?'speech.ogg':browserAudio?'speech.wav':audio.name;
@@ -149,8 +154,10 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
       }]});
       return;
     }
-    const limit=geminiQuota.start();
-    if(limit){sendQuotaLimit(res,limit);return;}
+    if(!adminUnrestricted){
+      const limit=geminiQuota.start();
+      if(limit){sendQuotaLimit(res,limit);return;}
+    }
     const result=await transcriber!.transcribe(join(directory,audioName),duration,preferences.data,abort.signal);
     abort.signal.throwIfAborted();
     if(!result.captions.length){

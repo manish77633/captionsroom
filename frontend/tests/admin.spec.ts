@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {createConnection,Types} from 'mongoose';
 
 const origin=process.env.ADMIN_ACCEPTANCE_ORIGIN;
-const apiPath=async(page:import('@playwright/test').Page)=>'/api/tab/'+await page.evaluate(()=>sessionStorage.getItem('captionroom.session-tab'));
+const apiPath=async(page:import('@playwright/test').Page)=>{const tab=await page.evaluate(()=>sessionStorage.getItem('captionroom.session-tab'));return tab?'/api/tab/'+tab:'/api';};
 test.skip(!origin,'Requires an isolated account-preview frontend and database');
 
 test('admin manages onboarding and guides an account with one occupied project slot',async({browser,page},info)=>{
