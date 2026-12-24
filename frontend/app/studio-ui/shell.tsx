@@ -4,7 +4,7 @@ import {formatGenerationMinutes as minutes} from './generation';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, AudioLines, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, Puzzle, Scissors, Search, Shield, Users } from 'lucide-react';
+import { ArrowUpRight, AudioLines, CircleHelp, CreditCard, GraduationCap, House, LayoutDashboard, LogIn, Puzzle, Search, Shield, Users } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
@@ -16,7 +16,6 @@ import './studio.css';
 const links = [
   ['/studio', 'Projects', House],
   ['/dashboard', 'My dashboard', LayoutDashboard],
-  ['/clipper/dashboard', 'Clipper Studio', Scissors],
   ['/tutorials', 'Tutorials', GraduationCap],
   ['/subscription', 'Plans & usage', CreditCard],
   ['/plugins', 'Plugins', Puzzle],
@@ -65,7 +64,7 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
     </aside>
     <div className="desk-body">
       <header className="desk-toolbar">
-        {path === "/dashboard" ? <DashboardSwitch active="captioner" /> : <Link href={workspace?.href ?? "/studio"} className="desk-toolbar-label">{workspace?.label ?? "Caption workspace"}</Link>}
+        <DashboardSwitch active={path.startsWith('/clipper') ? 'clipper' : 'captioner'} />
         <div className="desk-toolbar-end">
           {workspace ? workspace.action : account && <Link href="/subscription?tab=web" className="desk-button desk-primary">Upgrade <ArrowUpRight size={15}/></Link>}
           {account ? <AccountMenu account={account} onLogout={onLogout} signingOut={signingOut}/>

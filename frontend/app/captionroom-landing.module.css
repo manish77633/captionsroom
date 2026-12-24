@@ -24,9 +24,9 @@
   mask-image:radial-gradient(ellipse 70% 55% at 50% 37%,black 32%,transparent 100%);
 }
 .header {
-  display:flex;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
   align-items:center;
-  justify-content:space-between;
   gap:12px;
   width:min(calc(100% - 44px),1100px);
   margin:auto;
@@ -132,12 +132,6 @@
 }
 @media (max-width:1599px) {
   .stageLabel { display:none; }
-}
-
-.brandGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .modeSwitch {
@@ -259,7 +253,6 @@
     padding: 4px 6px;
     gap: 4px;
   }
-  .brandGroup { display: contents; }
   .header .brand { font-size: 14px; gap: 4px; min-height: 44px; }
   .header .brand b { width: 20px; height: 20px; font-size: 13px; }
   .header > nav, .header .navActions { display: none; }
@@ -298,4 +291,13 @@
 .header a:focus-visible {
   outline: 2px solid var(--landing-green);
   outline-offset: 2px;
+}
+
+@media (min-width: 901px) {
+  .header { padding-inline:12px; }
+  .header .brand { justify-self:start; }
+  .header .navActions { justify-self:end; white-space:nowrap; }
+}
+@media (max-width: 900px) {
+  .header { justify-content:space-between; }
 }

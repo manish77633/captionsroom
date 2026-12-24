@@ -232,6 +232,7 @@ const requireAdmin:express.RequestHandler=(_req,res,next)=>{
   next();
 };
 routes.use('/projects',requireAccount,mysqlGeneration(pool,env.DEEPGRAM_API_KEY,env.MONTHLY_GENERATION_MINUTES),mysqlProjects(pool,account=>mysqlMediaLimits(pool,account)));
+routes.use('/clipper',requireAccount,mysqlGeneration(pool,env.DEEPGRAM_API_KEY,0,true));
 routes.use('/billing',requireAccount,billing.routes);
 routes.use('/admin',requireAccount,requireAdmin,mysqlAdmin(pool,{freeMinutes:env.MONTHLY_GENERATION_MINUTES,env:process.env}));
 routes.use((_req,res)=>res.status(404).json({error:'This feature is unavailable on the MySQL account service'}));

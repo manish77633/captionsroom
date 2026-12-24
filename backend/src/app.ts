@@ -1,3 +1,4 @@
+import {clipperMediaLimits,clipperMonthlyMinutes} from '../../shared/clipper-plan.js';
 import {Readable, Transform} from 'node:stream';
 import {createWriteStream} from 'node:fs';
 import {mkdir,rm,stat} from 'node:fs/promises';
@@ -793,7 +794,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   });
   function clipperAllowance(account:{clipperUsage?:{month?:string|null;seconds?:number|null}|null},now=new Date()) {
     const month=now.toISOString().slice(0,7);
-    const limitSeconds=1800;
+    const limitSeconds=clipperMonthlyMinutes*60;
     const usedSeconds=account.clipperUsage?.month===month ? account.clipperUsage.seconds ?? 0 : 0;
     return {month,limitSeconds,usedSeconds,remainingSeconds:Math.max(0,limitSeconds-usedSeconds)};
   }
@@ -813,7 +814,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const result=await withQuota(res,async()=>{
       const user=owner(res);
       await jobLimit(res);
-      const {clipSeconds}=await mediaLimits(user,res.locals.user);
+      const {clipSeconds}=clipper?clipperMediaLimits:await mediaLimits(user,res.locals.user);
       const clipperUsage=clipper?clipperAllowance(await User.findById(user).select('clipperUsage').lean() ?? {}):undefined;
       const remaining=clipperUsage?.remainingSeconds ??
         (await generationUsage(user,res.locals.user.generationCredits,res.locals.user)).remainingSeconds;

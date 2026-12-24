@@ -7,7 +7,7 @@ import {
   type TranscriptCue,
 } from '../../../shared/clipper';
 import { defaultStyle, editorSchema, type Editor } from '../../../shared/editor';
-import { exportPolicies, type MediaLimits } from '../../../shared/export-policy';
+import { type MediaLimits } from '../../../shared/export-policy';
 import { accountRequest } from '../api';
 import type { PreviewExportProgress } from '../editor/studio';
 import {
@@ -169,19 +169,6 @@ export function clampEditorToDuration(editor: Editor, maxDuration: number): Edit
   const candidate = { ...editor, captions: clamped };
   const parsed = editorSchema.safeParse(candidate);
   return parsed.success ? parsed.data : { style: editor.style, builtInTemplate: editor.builtInTemplate, captions: [] };
-}
-
-/**
- * Checks current account export limits cleanly (respecting plan gating).
- */
-export async function resolveExportMediaLimits(signal: AbortSignal): Promise<MediaLimits> {
-  try {
-    const account = await accountRequest<{ mediaLimits?: MediaLimits }>('/account', { signal });
-    if (account?.mediaLimits) return account.mediaLimits;
-  } catch {
-    // Fall back to free browser-beta limits when anonymous.
-  }
-  return { tier: 'free', clipSeconds: exportPolicies.free.clipSeconds };
 }
 
 /**

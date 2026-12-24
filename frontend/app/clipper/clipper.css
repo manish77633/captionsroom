@@ -36,17 +36,17 @@
 
 html[data-theme='dark'] .clipper-page {
   color-scheme: dark;
-  --cl-bg: #0c1113;
-  --cl-surface: #131a1d;
-  --cl-well: #1a2327;
-  --cl-border: #253238;
-  --cl-border-strong: #374b53;
-  --cl-ink: #f1f5f9;
-  --cl-muted: #94a3b8;
-  --cl-green: #24785e;
-  --cl-green-hover: #2c8f70;
-  --cl-mint: rgba(36, 120, 94, 0.24);
-  --cl-mint-ink: #a7f3d0;
+  --cl-bg: #0b0b0c;
+  --cl-surface: #1b1b1b;
+  --cl-well: #242424;
+  --cl-border: #343434;
+  --cl-border-strong: #484848;
+  --cl-ink: #ecedef;
+  --cl-muted: #aeb3b7;
+  --cl-green: #67c7a0;
+  --cl-green-hover: #84d7b6;
+  --cl-mint: rgba(103, 199, 160, 0.18);
+  --cl-mint-ink: #8cdbb8;
   --cl-err-bg: rgba(153, 27, 27, 0.22);
   --cl-err-border: rgba(248, 113, 113, 0.45);
   --cl-err-ink: #fecaca;
@@ -1093,8 +1093,10 @@ html[data-theme='dark'] .clipper-page {
 /* Clipper's dedicated review workspace and dashboard */
 .clipper-shell { display: grid; grid-template-columns: 205px minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; min-height: 100dvh; }
 .clipper-rail { grid-column: 1; grid-row: 1 / -1; position: sticky; top: 0; height: 100dvh; background: var(--cl-surface); border-right: 1px solid var(--cl-border); display: flex; flex-direction: column; gap: 24px; padding: 20px 12px; min-width: 0; }
-.clipper-rail .brand { font-size: 18px; gap: 5px; }
-.clipper-rail .brand-dot { margin-left: -5px; }
+.clipper-brand { display:flex; align-items:center; gap:10px; color:var(--cl-ink); font:700 26px/1 'Instrument Sans Variable', 'Inter Variable', sans-serif; letter-spacing:-.04em; white-space:nowrap; }
+.clipper-brand > span { display:grid; place-items:center; width:34px; height:34px; border-radius:6px; background:var(--cl-green); color:#10231c; }
+.clipper-rail .clipper-brand { font-size: 20px; gap: 8px; }
+.clipper-rail .clipper-brand > span { width:32px; height:32px; }
 .clipper-rail nav { display: grid; gap: 6px; }
 .clipper-rail nav a { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px; color: var(--cl-muted); font-size: 13px; font-weight: 600; }
 .clipper-rail nav a:is(:hover,[aria-current='page']) { color: var(--cl-mint-ink); background: var(--cl-mint); }
@@ -1106,8 +1108,8 @@ html[data-theme='dark'] .clipper-page {
 .clipper-shell .account-dropdown summary { background: var(--cl-well); color: var(--cl-ink); border-color: var(--cl-border); }
 .clipper-shell .account-dropdown-panel { background: var(--cl-surface); color: var(--cl-ink); border-color: var(--cl-border); }
 .clipper-shell .account-dropdown-panel > :is(a,button) { color: var(--cl-ink); }
-.clipper-upgrade { color: white; background: var(--cl-green); border-color: var(--cl-green); }
-.clipper-page .clipper-upgrade:hover { background: var(--cl-green-hover); color: white; }
+.clipper-upgrade { color: #10231c; background: var(--cl-green); border-color: var(--cl-green); }
+.clipper-page .clipper-upgrade:hover { background: var(--cl-green-hover); color: #10231c; }
 .clipper-search { display: flex; align-items: center; gap: 6px; background: var(--cl-well); border: 1px solid var(--cl-border); padding: 0 8px; border-radius: 8px; color: var(--cl-muted); }
 .clipper-page .clipper-search input[type=search] { background: transparent; border: 0; color: var(--cl-ink); width: 120px; min-height: 34px; padding: 4px; }
 .clipper-view-switch { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
@@ -1199,6 +1201,17 @@ html[data-theme='dark'] .clipper-dashboard-shell {
   padding: 10px 24px;
 }
 
+.clipper-shell-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  background: transparent;
+  border: 0;
+}
+.clipper-shell-switch { grid-column: 2; }
+.clipper-shell-header > .clipper-controls-left { grid-column: 3; justify-self: end; }
+.clipper-rail { scrollbar-width: none; }
+.clipper-rail::-webkit-scrollbar { display: none; }
+
 .clipper-dashboard-shell > .clipper-dashboard {
   width: 100%;
   max-width: none;
@@ -1211,9 +1224,76 @@ html[data-theme='dark'] .clipper-dashboard-shell {
   box-shadow: none;
   border-radius: 9px;
 }
+.clipper-page .clipper-card { border: 0 !important; box-shadow: none; }
+html[data-theme='dark'] .clipper-dashboard-shell {
+  --cl-bg: #0b0b0c;
+  --cl-surface: #1b1b1b;
+  --cl-well: #242424;
+  --cl-border: #343434;
+  --cl-border-strong: #484848;
+  --cl-ink: #ecedef;
+  --cl-muted: #aeb3b7;
+  --cl-green: #67c7a0;
+  --cl-green-hover: #84d7b6;
+  --cl-mint: rgba(103, 199, 160, 0.18);
+  --cl-mint-ink: #8cdbb8;
+}
 
 @media (max-width: 900px) {
   .clipper-dashboard-shell .clipper-rail { height: auto; }
   .clipper-dashboard-shell .clipper-shell-header { padding: 8px 12px; }
   .clipper-dashboard-shell > .clipper-dashboard { padding: 12px; }
+}
+@media (max-width: 620px) {
+  .clipper-shell-header { grid-template-columns: 1fr auto; gap: 8px; }
+  .clipper-shell-switch { grid-column: 1; }
+  .clipper-shell-header > .clipper-controls-left { grid-column: 2; }
+}
+
+.clipper-product-page { display: grid; align-content: start; gap: 16px; }
+.clipper-product-page section { display: grid; gap: 12px; padding: 20px; }
+
+.clipper-plan-tabs { display:flex; flex-wrap:wrap; gap:8px; }
+.clipper-plan-tabs a { padding:8px 12px; border-radius:8px; background:var(--cl-well); }
+.clipper-plan-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:14px; }
+.clipper-plan-option[data-featured] { background:var(--cl-mint); }
+.clipper-plan-option strong { font-size:clamp(22px,2.2vw,32px); }
+.clipper-plan-option span { color:var(--cl-muted); }
+.clipper-pricing { gap:24px; }
+.clipper-pricing-heading h1 { font:700 clamp(30px,4vw,46px)/1.08 'Instrument Sans Variable', sans-serif; letter-spacing:-.045em; }
+.clipper-pricing-heading p { margin-top:8px; color:var(--cl-muted); }
+.clipper-plan-tabs { width:fit-content; padding:5px; gap:3px; border-radius:12px; background:var(--cl-surface); }
+.clipper-plan-tabs button { padding:8px 12px; min-height:40px; border:0; border-radius:8px; background:transparent; color:var(--cl-muted); font-size:13px; font-weight:650; }
+.clipper-plan-tabs button[aria-pressed=true] { background:var(--cl-mint); color:var(--cl-mint-ink); }
+.clipper-plan-tabs button:focus-visible { outline:2px solid var(--cl-green); outline-offset:2px; }
+.clipper-plan-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.clipper-pricing .clipper-plan-option { padding:clamp(14px,1.5vw,24px); gap:14px; }
+.clipper-plan-mark { display:grid; place-items:center; width:38px; height:38px; border-radius:10px; background:var(--cl-well); color:var(--cl-mint-ink); }
+.clipper-plan-price { display:grid; gap:3px; }
+.clipper-plan-price strong { font:700 clamp(24px,2.7vw,38px)/1 'Instrument Sans Variable', sans-serif; letter-spacing:-.05em; font-variant-numeric:tabular-nums; }
+.clipper-plan-option :is(.clipper-plan-price span,.clipper-plan-allowance span) { color:var(--cl-muted); font-size:13px; }
+.clipper-plan-allowance,.clipper-plan-option li { display:flex; gap:8px; align-items:center; }
+.clipper-plan-allowance b { color:var(--cl-ink); }
+.clipper-plan-option svg,.clipper-pricing-note svg { flex:none; color:var(--cl-mint-ink); }
+.clipper-plan-checkout { min-height:40px; border:0; border-radius:8px; background:var(--cl-well); color:var(--cl-muted); font-size:12px; }
+.clipper-plan-option[data-featured] .clipper-plan-checkout { background:var(--cl-green); color:#10231c; }
+.clipper-plan-option ul { display:grid; gap:10px; padding:0; margin:2px 0 0; list-style:none; font-size:13px; }
+.clipper-pricing .clipper-pricing-note { grid-template-columns:auto 1fr; align-items:start; }
+.clipper-pricing-note p { color:var(--cl-muted); margin-top:4px; max-width:70ch; }
+@media(max-width:1150px) { .clipper-plan-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:480px) { .clipper-plan-grid { grid-template-columns:1fr; } }
+html[data-theme='dark'] .clipper-page .clipper-btn {
+  font-weight:550;
+  border-radius:7px;
+}
+html[data-theme='dark'] .clipper-page .clipper-btn:not(:is(.clipper-btn-primary,.clipper-upgrade,.clipper-btn-mint)):not([aria-pressed=true]) {
+  background:#232528;
+  color:#ecedef;
+}
+html[data-theme='dark'] .clipper-page :is(.clipper-btn-primary,.clipper-upgrade),
+html[data-theme='dark'] .clipper-page :is(.clipper-btn-primary,.clipper-upgrade):not(:disabled):hover {
+  color:#10231c;
+}
+.clipper-page :is(.clipper-item,.clipper-settings-group,.clipper-downloads-tray,.clipper-batch-bar,.clipper-source-scroll,.clipper-source-strip,.clipper-post,.clipper-post p) {
+  border:0;
 }

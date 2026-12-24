@@ -1,5 +1,26 @@
 # Progress
 
+## Clipper product routes and usage
+
+- Clipper plans and support stay in the Clipper shell. Clip editing keeps the shared templates and saves back to the Clipper draft.
+- MySQL now uses a dedicated Clipper monthly transcription ledger. Apply `backend/mysql/005-clipper-usage.sql` before deploying the API. The existing 30-minute monthly allowance is used for Clipper Free, and browser export has a fixed Clipper policy independent of Captioner subscriptions. Paid Clipper checkout and separate admin reports remain pending.
+
+## Product switch shell alignment
+
+- Removed the Clipper Studio link from the Captioner sidebar and placed the Captioner/Clipper switch in the centered top toolbar across Captioner, Clipper, and admin shell routes. Removed the toolbar fill and separator and hid the Clipper rail scrollbar indicator.
+- `npm run check` and `npm run lint` passed.
+- Product accounting remains only partly separated: the local Express Clipper transcription path uses `users.clipperUsage`, but the Hostinger MySQL server has no Clipper transcription or usage routes. Admin reporting does not expose Clipper usage yet. Clipper plan pricing, allowances, and Razorpay plan IDs are not specified, so separate paid plans and production admin views remain pending.
+
+## Borderless product sections
+
+- Removed outlines and shadows from account/dashboard panels, admin content panels and stats, pricing cards, Clipper cards, and dashboard detail tiles. Controls and table row separators retain their own affordances.
+- `git diff --check` passed.
+
+## Clipper branding alignment
+
+- Matched the dark Clipper shell and dashboard to Captioner's neutral surfaces and mint-green accent. Replaced Clipper's lowercase sidebar wordmark with the Captionroom icon and title case mark.
+- Root/frontend TypeScript, ESLint, and `git diff --check` passed.
+
 ## Clipper dashboard surface polish
 
 - Updated the Clipper dashboard with a near-black dark background, borderless cards and inset navigation, and reduced main-content spacing. Checked dark and light desktop screenshots, card border widths, and 320 px layout. The focused Clipper review/dashboard regression and diff check passed.

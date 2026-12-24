@@ -1,5 +1,7 @@
 'use client';
 
+import {clipperMediaLimits} from '../../../shared/clipper-plan';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
@@ -68,7 +70,6 @@ import {
   captureVideoThumbnail,
   clampEditorToDuration,
   exportClipMp4InBrowser,
-  resolveExportMediaLimits,
   transcribeSourceVideoOnce,
 } from './clipper-media';
 import './clipper.css';
@@ -273,6 +274,40 @@ export function ClipperWorkspace() {
     }, 220);
     return () => window.clearTimeout(timer);
   }, [restoredSession, source, cues, clips, selectedIds, activeId, setupConfig, projectName]);
+
+  async function regenerateSubtitles() {
+    if (!source) return;
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
+    setError('');
+    setNotice('');
+    videoRef.current?.pause();
+    setStage('transcribing');
+    try {
+      const transcript = await transcribeSourceVideoOnce(source.file, setupConfig, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!transcript?.length) throw new Error('Could not regenerate subtitles. Sign in and check that Clipper transcription is available.');
+      setCues(transcript);
+      setClips(previous => previous.map(clip => {
+        const editor = buildClipEditorDraft(transcript, clip.start, clip.end, {
+          templateName: clip.editor?.builtInTemplate ?? setupConfig.templateName,
+          writingSystem: setupConfig.writingSystem,
+        });
+        if (clip.editor) editor.style = clip.editor.style;
+        return {
+          ...clip, editor, subtitleStatus: editor.captions.length ? 'ready' : 'none',
+          subtitleRange: editor.captions.length ? { start: clip.start, end: clip.end } : undefined,
+        };
+      }));
+      void queryClient.invalidateQueries({ queryKey: ['clipper', 'usage'] });
+      setNotice('Subtitles updated for the selected language and writing system.');
+    } catch (problem) {
+      if (!controller.signal.aborted) setError(problem instanceof Error ? problem.message : 'Could not regenerate subtitles.');
+    } finally {
+      if (!controller.signal.aborted) setStage('idle');
+    }
+  }
 
   // Run automatic clip discovery pipeline for a local video
   const runLocalDiscovery = useCallback(
@@ -857,7 +892,7 @@ export function ClipperWorkspace() {
       });
 
       try {
-        const limits = await resolveExportMediaLimits(controller.signal);
+        const limits = clipperMediaLimits;
 
         for (const id of clipIds) {
           if (controller.signal.aborted) break;
@@ -1647,7 +1682,7 @@ export function ClipperWorkspace() {
             <section className="clipper-card clipper-settings-panel" aria-label="Clip settings">
               <div className="clipper-panel-head">
                 <h2>Clip settings</h2>
-                <span className="clipper-settings-hint">Language and script guide clip discovery and editor captions.</span>
+                <span className="clipper-settings-hint">Choose a language and writing system, then regenerate to replace subtitles using Clipper minutes.</span>
               </div>
               <div className="clipper-settings-body">
                 <fieldset className="clipper-settings-group" disabled={busyDiscovering || exportQueueRunning || Boolean(handoffClipId)}>
@@ -1687,6 +1722,10 @@ export function ClipperWorkspace() {
                         <option value="devanagari">Devanagari (देवनागरी)</option>
                       </select>
                     </label>
+
+                    <button type="button" className="clipper-btn" disabled={!source || !clips.length} onClick={() => void regenerateSubtitles()}>
+                      Regenerate subtitles
+                    </button>
 
                     <div className="clipper-setup-field">
                       <span>Aspect ratio</span>

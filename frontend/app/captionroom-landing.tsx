@@ -24,14 +24,11 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
 
   return <div className={s.page}>
     <header className={s.header}>
-      <div className={s.brandGroup}>
-        <Link href="/" className={s.brand}><b>C</b> Captionroom</Link>
-        <nav className={s.modeSwitch} aria-label="Product mode">
-          <Link href="/" aria-current="page">Captioner</Link>
-          <Link href="/clip"><Scissors size={12} aria-hidden="true"/>Clipper</Link>
-        </nav>
-      </div>
-      <nav aria-label="Main navigation"><a href="#workspace">Workspace demo</a><Link href="/preview">Sample editor</Link></nav>
+      <Link href="/" className={s.brand}><b>C</b> Captionroom</Link>
+      <nav className={s.modeSwitch} aria-label="Product mode">
+        <Link href="/" aria-current="page">Captioner</Link>
+        <Link href="/clip"><Scissors size={12} aria-hidden="true"/>Clipper</Link>
+      </nav>
       <div className={s.navActions}>
         <ThemeToggle compact />
         {!account.data && <Link href="/login">Sign in</Link>}

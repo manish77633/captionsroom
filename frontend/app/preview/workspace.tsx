@@ -1,5 +1,7 @@
 'use client';
 
+import {clipperMediaLimits} from '../../../shared/clipper-plan';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewExportProgress, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
 import { useQueryClient } from '@tanstack/react-query';
@@ -83,7 +85,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
   const browserOnly=Boolean(browserBeta || (browserModeEnabled && !legacyRenderer));
   const storageScope=embedded ? undefined : storageScopeOverride ?? scope ?? (browserBeta?'captionroom-browser-beta':undefined);
   const [accountLimits,setAccountLimits]=useState<MediaLimits>();
-  const limits=!scope && browserBeta?(accountLimits??browserBetaLimits):mediaLimits;
+  const limits=clipperClipId?clipperMediaLimits:!scope && browserBeta?(accountLimits??browserBetaLimits):mediaLimits;
   useEffect(()=>{
     if(scope || !browserBeta || embedded) return;
     const controller=new AbortController();
@@ -268,7 +270,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
       if(browserOnly){
         if(!selectedFile) throw new Error('Import a local video before exporting.');
         const {browserExport,browserExportIssue}=await import('./browser-export/client');
-        const current=!scope && browserBeta
+        const current=clipperClipId?clipperMediaLimits:!scope && browserBeta
           ? (await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits,()=>undefined)) ?? browserBetaLimits
           : (await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal})).mediaLimits;
         if(!current) throw new Error('Could not verify your export plan.');
