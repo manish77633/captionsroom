@@ -48,14 +48,14 @@ export function ActivityHistory({path,projectLinks=false,localPreview=false}:{
         <thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col">Submitted</th>
           <th scope="col">{kind==='transcription'?'Generation minutes':'Storage used'}</th>{canDownload&&<th scope="col">Download</th>}</tr></thead>
         <tbody>{query.data.rows.map(row=><tr key={row.id}>
-          <td>{row.project?(projectLinks&&!row.project.deleted?<Link href={'/editor/'+row.project.id}>{row.project.name}</Link>:row.project.name):'Project unavailable'}
+          <td data-label="Project">{row.project?(projectLinks&&!row.project.deleted?<Link href={'/editor/'+row.project.id}>{row.project.name}</Link>:row.project.name):'Project unavailable'}
             {row.project?.deleted&&<small>Deleted project</small>}</td>
-          <td><span data-status={row.status}>{row.status}{row.status==='running'&&typeof row.progress==='number'?' · '+row.progress+'%':''}</span>
+          <td data-label="Status"><span data-status={row.status}>{row.status}{row.status==='running'&&typeof row.progress==='number'?' · '+row.progress+'%':''}</span>
             {row.error&&<small>{row.error}</small>}</td>
-          <td>{new Date(row.createdAt).toLocaleString()}</td>
-          {kind==='transcription'&&<td>{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
-          {kind==='render'&&<td>{typeof row.bytes==='number'?(row.bytes/1048576).toFixed(2)+' MB':'—'}</td>}
-          {canDownload&&<td>{row.downloadable?<button type="button" onClick={()=>{
+          <td data-label="Submitted">{new Date(row.createdAt).toLocaleString()}</td>
+          {kind==='transcription'&&<td data-label="Minutes">{row.quota?minutes(row.quota.seconds)+' '+row.quota.state:'—'}</td>}
+          {kind==='render'&&<td data-label="Storage">{typeof row.bytes==='number'?(row.bytes/1048576).toFixed(2)+' MB':'—'}</td>}
+          {canDownload&&<td data-label="Download">{row.downloadable?<button type="button" onClick={()=>{
             setDownloadError('');void openAccountDownload('/jobs/'+row.id+'/download').catch(error=>setDownloadError(message(error)));
           }}>Download MP4</button>:row.status==='completed'?'File unavailable':null}</td>}
         </tr>)}</tbody>

@@ -65,10 +65,19 @@ function AdminConsole() {
         <Link href="/studio"><span className="desk-nav-icon"><FolderOpen size={19}/></span>Open Studio</Link>
       </nav></div></>,
     action:<button type="button" onClick={()=>void client.invalidateQueries({queryKey:['admin']})}><RefreshCw size={15}/> Refresh</button>,
+    mobileTabs:[
+      {key:'Overview',label:'Overview',icon:LayoutDashboard,active:section==='Overview',onClick:()=>setSection('Overview')},
+      {key:'Users',label:'Users',icon:Users,active:section==='Users',onClick:()=>setSection('Users')},
+      {key:'Jobs',label:'Jobs',icon:Activity,active:section==='Jobs',onClick:()=>setSection('Jobs')},
+      {key:'Billing',label:'Billing',icon:CreditCard,active:section==='Billing',onClick:()=>setSection('Billing')},
+    ],
   };
   return <MotionConfig reducedMotion="user"><StudioShell account={account.data} signingOut={signingOut} onLogout={()=>void logout()} workspace={workspace}>
     <div className="desk-container owner-console">
-      <header className="desk-section-head owner-page-heading"><h1>{section}</h1></header>
+      <header className="desk-section-head owner-page-heading">
+        <h1>{section}</h1>
+        <button type="button" className="owner-mobile-refresh" aria-label="Refresh admin data" onClick={()=>void client.invalidateQueries({queryKey:['admin']})}><RefreshCw size={14}/> Refresh</button>
+      </header>
       {error&&<p role="alert">{error}</p>}
       <motion.div key={section} initial={{opacity:0}} animate={{opacity:1}} transition={{duration:.16}} className="owner-content">
         {(section==='Overview'||section==='Storage')&&(report.error?<p role="alert">{message(report.error)}</p>:!report.data?<p role="status">Loading report…</p>:section==='Overview'?<Overview report={report.data}/>:<Storage report={report.data}/>)}

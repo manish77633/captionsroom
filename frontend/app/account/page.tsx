@@ -57,8 +57,8 @@ function AccountSettings(){
           ] as const).map(([label,value])=><div className="row spaced" key={label}><dt className="quiet">{label}</dt><dd>{value}</dd></div>)}
         </dl>
       </article>
-      <article className="panel pane-body"><h2>Saved templates</h2>{account.templates.length?account.templates.map((t,i)=><div className="row spaced" key={i}><span>{t.name}</span>
-        <button disabled={busy} onClick={()=>void run(()=>api('/account/templates','PUT',account.templates.filter((_,n)=>n!==i)),'Template removed')}>Remove</button></div>):<p>Save a style from the editor to use it across projects.</p>}</article>
+      <article className="panel pane-body"><h2>Saved templates</h2>{(account.templates??[]).length?(account.templates??[]).map((t,i)=><div className="row spaced" key={i}><span>{t.name}</span>
+        <button disabled={busy} onClick={()=>void run(()=>api('/account/templates','PUT',(account.templates??[]).filter((_,n)=>n!==i)),'Template removed')}>Remove</button></div>):<p>Save a style from the editor to use it across projects.</p>}</article>
     </div>}
   </section>;
 }

@@ -75,3 +75,85 @@
 
 .owner-account-deletion {border-color:#784b4d;}
 .desk .owner-delete-button {color:#ffc8c0;border-color:#784b4d;background:#3d262a;}
+.owner-mobile-refresh {display:none !important;}
+.owner-video-list button {width:100%;min-width:0;}
+.owner-video-list button span {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@media (max-width: 860px) {
+  .owner-console {font-size:12px;}
+  .owner-console * {min-width:0;box-sizing:border-box;}
+  .owner-console :is(p,dd,dt,small,span,a,code,pre,label,h1,h2,h3) {overflow-wrap:anywhere;}
+  .owner-console h1 {font-size:19px;}
+  .owner-console h2 {font-size:14.5px;}
+  .owner-console h3 {font-size:13px;}
+  .owner-console p,.owner-note,.owner-empty {font-size:11.5px;line-height:1.4;}
+  .owner-mobile-refresh {display:inline-flex !important;padding:5px 9px !important;font-size:11.5px !important;min-height:30px !important;gap:5px !important;border-radius:8px !important;}
+  .owner-page-heading {margin-bottom:10px;align-items:center;}
+  .owner-heading {gap:8px;}
+  .owner-content,.owner-form,.owner-panel {gap:10px;}
+  .owner-panel {padding:10px;border-radius:10px;overflow:hidden;}
+
+  .owner-stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;border-radius:10px;}
+  .owner-stats div {padding:8px 9px;}
+  .owner-stats dt {font-size:10.5px;line-height:1.25;}
+  .owner-stats dd {font-size:13.5px;margin-top:2px;}
+
+  .owner-console :is(.owner-filters) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-items:end;}
+  .owner-console .owner-filters > label {min-width:0;font-size:10.5px;}
+  .owner-console .owner-filters > .owner-filter-wide {grid-column:1 / -1;}
+  .owner-console :is(input,select,textarea) {font-size:12px;padding:6px 8px;min-height:32px;max-width:100%;}
+  .desk .owner-console button {font-size:11.5px;padding:6px 9px;min-height:31px;max-width:100%;white-space:normal;text-align:center;}
+  .owner-console .owner-check {font-size:11.5px;line-height:1.3;}
+  .owner-control-grid {grid-template-columns:minmax(0,1fr);gap:10px;}
+  .owner-control-grid form {padding:9px;}
+  .owner-pager {justify-content:space-between;font-size:11.5px;}
+  .owner-actions {gap:6px;}
+
+  /* Compact zero-scroll card layout for all Admin tables on mobile */
+  .owner-table {overflow:visible;max-width:100%;}
+  .owner-table table,.owner-table tbody {display:grid;gap:7px;width:100%;min-width:0;}
+  .owner-table thead {display:none;}
+  .owner-table tr {
+    display:grid;gap:4px;padding:8px 9px;min-width:0;
+    border:1px solid var(--owner-line);border-radius:9px;background:var(--owner-canvas);
+  }
+  .owner-table td {
+    display:grid;grid-template-columns:minmax(0,5.8rem) minmax(0,1fr);
+    align-items:start;gap:6px;padding:2px 0;border:0;
+    font-size:11.5px;line-height:1.32;min-width:0;
+    overflow-wrap:anywhere;word-break:break-word;
+  }
+  .owner-table td::before {
+    content:attr(data-label);color:var(--owner-quiet);
+    font-size:10px;font-weight:550;line-height:1.35;padding-top:1px;
+  }
+  .owner-table td > * {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+  .owner-table td > button {justify-self:start;padding:4px 8px !important;min-height:28px !important;}
+  .owner-table small {font-size:10.5px;color:var(--owner-quiet);}
+  .owner-table details {width:100%;min-width:0;}
+  .owner-table details summary {cursor:pointer;color:var(--owner-mint);font-size:11px;}
+  .owner-table pre {
+    margin:4px 0 0;max-width:100%;font-size:10px;line-height:1.35;
+    white-space:pre-wrap;word-break:break-all;padding:6px;
+    border-radius:6px;background:rgba(255,255,255,.04);
+  }
+
+  /* Compact Templates order rows without overflow */
+  .owner-template-order {gap:6px;}
+  .owner-template-order li {flex-wrap:wrap;padding:7px 8px;gap:6px;align-items:center;}
+  .owner-template-grip {min-width:1.1rem;}
+  .owner-template-grip svg {width:15px;height:15px;}
+  .owner-template-name {flex:1 1 65%;font-size:12px;line-height:1.3;}
+  .owner-template-kind {font-size:10px;}
+  .owner-template-section-select {flex:1 1 115px;width:auto;min-width:0;}
+  .owner-template-section-select select {font-size:11.5px;min-height:30px;padding:4px 7px;}
+  .owner-template-arrows {margin-left:auto;gap:4px;}
+  .desk .owner-template-arrows button {width:28px;height:28px;min-height:28px !important;padding:0 !important;}
+  .desk .owner-template-arrows button svg {width:14px;height:14px;}
+
+  /* Compact Onboarding videos list & upload */
+  .owner-video-heading {padding-bottom:6px;}
+  .owner-video-list button {padding:7px 9px !important;font-size:11.5px !important;gap:6px;}
+  .owner-video-list button small {flex:none;font-size:10px;color:var(--owner-quiet);}
+  .desk .owner-upload .desk-drop {min-height:84px;padding:10px;font-size:11.5px;}
+  .owner-console video {max-height:220px;}
+}

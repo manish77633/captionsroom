@@ -34,7 +34,7 @@ const currency=(amount:number,unit:string)=>new Intl.NumberFormat(undefined,{sty
 function Table({columns,rows,empty='No records found.'}:{columns:string[];rows:{id:string;cells:ReactNode[]}[];empty?:string}) {
   if(!rows.length) return <p className="owner-empty">{empty}</p>;
   return <div className="owner-table"><table><thead><tr>{columns.map(column=><th scope="col" key={column}>{column}</th>)}</tr></thead>
-    <tbody>{rows.map(({id,cells})=><tr key={id}>{cells.map((cell,index)=><td key={index}>{cell}</td>)}</tr>)}</tbody></table></div>;
+    <tbody>{rows.map(({id,cells})=><tr key={id}>{cells.map((cell,index)=><td key={index} data-label={columns[index]}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
 function Stats({values}:{values:[string,ReactNode][]}) {
   return <dl className="owner-stats">{values.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??'—'}</dd></div>)}</dl>;
@@ -93,7 +93,7 @@ export function UsersView({email,selected,onSelect}:{email:string;selected:strin
   if(selected) return <UserDetailView key={selected} id={selected} email={email} back={()=>onSelect()} onDeleted={()=>{setRemoved(true);onSelect();}}/>;
   return <section className="owner-panel">
     {removed && <p role="status">User and stored account data deleted.</p>}
-    <div className="owner-filters"><label><Search size={15}/> Search users<input type="search" maxLength={100} value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Name or email"/></label>
+    <div className="owner-filters"><label className="owner-filter-wide"><Search size={15}/> Search users<input type="search" maxLength={100} value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Name or email"/></label>
       <label>Status<select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}><option value="">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
       <label>Web plan<select value={plan} onChange={event=>{setPlan(event.target.value);setPage(1);}}><option value="">All plans</option><option value="free">Free</option><option value="web-creator">Creator</option><option value="web-studio">Studio</option></select></label>
       <label>Joined<select value={days} onChange={event=>{setDays(event.target.value);setPage(1);}}><option value="">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
@@ -247,7 +247,7 @@ export function Jobs() {
     onSuccess:async()=>{setSelected(undefined);await client.invalidateQueries({queryKey:['admin']});}});
   return <section className="owner-panel">
     <div className="owner-filters">
-      <label>Account or project<input type="search" maxLength={100} value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Email or project name"/></label>
+      <label className="owner-filter-wide">Account or project<input type="search" maxLength={100} value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Email or project name"/></label>
       <label>Job type<select value={kind} onChange={event=>{setKind(event.target.value);setPage(1);}}><option value="">All job types</option>{['metadata','transcription','render'].map(value=><option key={value} value={value}>{humanJob(value)}</option>)}</select></label>
       <label>Status<select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}><option value="">All statuses</option>{['queued','running','retrying','completed','failed','cancelled','cancelling','stalled'].map(value=><option key={value}>{value}</option>)}</select></label>
       <label>Submitted<select value={days} onChange={event=>{setDays(event.target.value);setPage(1);}}><option value="">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>

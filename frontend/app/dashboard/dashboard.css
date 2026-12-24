@@ -8,3 +8,15 @@
 .my-dashboard-panel dl div { border:0;border-radius:8px;padding:8px 10px;min-width:0;background:#ffffff05; }
 .my-dashboard-panel dt { color:var(--desk-muted);font-size:12px; }
 .my-dashboard-panel dd { font-size:14px;overflow-wrap:anywhere; }
+@media (max-width: 860px) {
+  .my-dashboard { gap:10px; }
+  .my-dashboard h1 { font-size:21px; }
+  .my-dashboard h2 { font-size:15px; }
+  .my-dashboard-actions { width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+  .my-dashboard-actions a { padding:8px 10px;font-size:12px;min-height:36px; }
+  .my-dashboard-panel { padding:11px;gap:9px; }
+  .my-dashboard-panel dl { grid-template-columns:repeat(2,minmax(0,1fr));gap:6px; }
+  .my-dashboard-panel dl div { padding:7px 8px; }
+  .my-dashboard-panel dt { font-size:10.5px; }
+  .my-dashboard-panel dd { font-size:12.5px; }
+}

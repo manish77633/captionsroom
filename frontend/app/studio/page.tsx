@@ -149,10 +149,10 @@ function Projects({name,isAdmin=false,maxUploadBytes,maxClipSeconds,local=false,
     {projects.data?.slotOccupied && <p>One active project per account. {canUploadToActive?'Uploads go into your current project.':'Open your current project to keep editing, or delete it from Recent Videos to start over.'}</p>}
     <section className="desk-recent">
       <header className="desk-section-head"><h2>{history?'Export history':drafts?'Saved drafts':'Recent Videos'}</h2>
-        <div className="desk-actions">
-          <button type="button" onClick={()=>{setDrafts(false);setHistory(false);setPage(1);}}>All projects</button>
-          <button type="button" onClick={()=>{setDrafts(true);setHistory(false);setPage(1);}}>Saved drafts</button>
-          <button type="button" onClick={()=>setHistory(true)}>Export history</button>
+        <div className="desk-actions desk-recent-tabs" role="group" aria-label="Project list filter">
+          <button type="button" aria-pressed={!drafts && !history} onClick={()=>{setDrafts(false);setHistory(false);setPage(1);}}>All projects</button>
+          <button type="button" aria-pressed={drafts && !history} onClick={()=>{setDrafts(true);setHistory(false);setPage(1);}}>Saved drafts</button>
+          <button type="button" aria-pressed={history} onClick={()=>setHistory(true)}>Export history</button>
         </div>
       </header>
       {(error || (history ? exports.error || localExports.error : projects.error)) && <p role="alert">{error || message(history ? exports.error || localExports.error : projects.error)}</p>}

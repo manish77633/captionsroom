@@ -3,7 +3,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 3px;
-  padding: 4px;
+  padding: 3px;
   border: 1px solid var(--cl-border, var(--desk-border, #292d30));
   border-radius: 999px;
   background: var(--cl-well, #1c2022);
@@ -13,10 +13,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 36px;
-  min-width: 94px;
-  padding: 5px 13px;
+  gap: 6px;
+  min-height: 34px;
+  min-width: 90px;
+  padding: 5px 12px;
   border-radius: 999px;
   color: var(--cl-muted, var(--desk-muted, #a8adb2));
   font-size: 13px;
@@ -38,6 +38,32 @@
   outline-offset: 1px;
 }
 
-@media (max-width: 620px) {
-  .switch a { min-height: 44px; min-width: 0; padding-inline: 12px; font-size: 12px; }
+@media (max-width: 860px) {
+  .switch {
+    padding: 2px;
+    gap: 2px;
+  }
+  .switch a {
+    min-height: 32px;
+    min-width: 0;
+    padding: 4px 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .switch a svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+@media (max-width: 360px) {
+  .switch a {
+    padding: 4px 7px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .switch a svg {
+    width: 12px;
+    height: 12px;
+  }
 }

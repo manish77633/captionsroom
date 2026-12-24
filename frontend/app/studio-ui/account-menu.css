@@ -9,3 +9,8 @@
 .account-dropdown-identity p,.account-dropdown-identity small {color:var(--desk-muted,var(--muted,#a9aea6));font-size:.76rem}
 .account-dropdown-panel > a,.account-dropdown-panel > button {display:flex;align-items:center;justify-content:flex-start;gap:.5rem;width:100%;min-height:2.05rem;padding:.35rem .55rem;border:0;border-radius:.4rem;background:transparent;color:inherit;font-size:.85rem;text-decoration:none}
 .account-dropdown-panel > :is(a,button):hover {background:#69bd9b22;color:inherit}
+@media (max-width: 860px) {
+  .account-dropdown summary {padding:2px;gap:2px;border-radius:999px;border-color:rgba(255,255,255,.12)}
+  .account-dropdown summary .desk-avatar {width:30px;font-size:11px}
+  .account-dropdown summary > svg {display:none}
+}
