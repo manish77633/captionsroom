@@ -10,6 +10,9 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -19,6 +22,7 @@ import android.webkit.*;
 import android.widget.*;
 
 public final class MainActivity extends Activity {
+    private static final int PROOF_FLAGS = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
     private static final String HOME = "https://caption.movictel.com/";
     private WebView web;
     private ProgressBar loading;
@@ -81,7 +85,11 @@ public final class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 if (!request.isForMainFrame()) return false;
                 String path = uri.getPath();
-                if (trusted(uri) && (path == null || !path.matches("/api/(tab/[a-f0-9]{32}/)?auth/google/?"))) return false;
+                if (trusted(uri) && path != null && path.matches("/api/(tab/[a-f0-9]{32}/)?auth/google/?")) {
+                    beginGoogle(uri);
+                    return true;
+                }
+                if (trusted(uri)) return false;
                 openBrowser(uri);
                 return true;
             }
@@ -154,7 +162,55 @@ public final class MainActivity extends Activity {
                 toast("Download started.");
             } catch (RuntimeException unavailable) { toast("Could not start the download."); }
         });
-        if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+        if (!handleGoogleReturn(getIntent()) && (state == null || web.restoreState(state) == null)) web.loadUrl(HOME);
+    }
+
+    private void beginGoogle(Uri start) {
+        try {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            String verifier = Base64.encodeToString(random, PROOF_FLAGS);
+            String challenge = Base64.encodeToString(MessageDigest.getInstance("SHA-256")
+                .digest(verifier.getBytes(StandardCharsets.US_ASCII)), PROOF_FLAGS);
+            getPreferences(MODE_PRIVATE).edit().putString("google_verifier", verifier).commit();
+            Uri.Builder external = Uri.parse(HOME + "api/auth/google").buildUpon()
+                .appendQueryParameter("androidChallenge", challenge);
+            String destination = start.getQueryParameter("returnTo");
+            if (destination != null) external.appendQueryParameter("returnTo", destination);
+            openBrowser(external.build());
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            toast("Could not start Google sign-in.");
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleGoogleReturn(intent);
+    }
+
+    private boolean handleGoogleReturn(Intent intent) {
+        Uri uri = intent.getData();
+        if (uri == null || !trusted(uri) || !"/android/auth-return".equals(uri.getPath())) return false;
+        String code = uri.getQueryParameter("code");
+        String proof = getPreferences(MODE_PRIVATE).getString("google_verifier", "");
+        if (code == null || !code.matches("[A-Za-z0-9_-]{43}") || !proof.matches("[A-Za-z0-9_-]{43}")) {
+            toast("Google sign-in expired. Start again from Captionroom.");
+            web.loadUrl(HOME + "login");
+            return true;
+        }
+        String redeem = HOME + "api/auth/google/android-redeem";
+        CookieManager.getInstance().setCookie(redeem, "cr_android_google=" + proof
+            + "; Secure; HttpOnly; SameSite=Lax; Max-Age=120; Path=/api/auth/google/android-redeem", accepted -> {
+            if (Boolean.TRUE.equals(accepted)) {
+                getPreferences(MODE_PRIVATE).edit().remove("google_verifier").apply();
+                web.loadUrl(redeem + "?code=" + code);
+            } else {
+                toast("Could not restore the Google session. Try signing in again.");
+                web.loadUrl(HOME + "login");
+            }
+        });
+        return true;
     }
 
     private void saveBlobVideo(String url, String disposition, String mime) {

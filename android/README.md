@@ -62,3 +62,12 @@ When Android WebView reports a trusted Captionroom MP4 blob download, the
 app copies the video into MediaStore under Movies/Captionroom and publishes
 it to Gallery after writing completes. No storage permission is needed.
 Keep the editor open until the save confirmation appears.
+
+## Android 1.3 Google sign-in
+
+Google authorization runs in the system browser. The callback redirects to the
+verified Captionroom App Link. If the browser keeps the return page open, tap
+**Open Captionroom app**. The APK redeems a two-minute handoff bound to a
+device-generated verifier and opens the dashboard using the WebView session.
+The MySQL service creates its handoff table on first use. Deploy the website
+association file and API before distributing this APK.

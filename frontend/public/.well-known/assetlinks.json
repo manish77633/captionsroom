@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.yourbrand.aitool",
+      "sha256_cert_fingerprints": ["4B:28:A6:4F:F2:45:BE:AE:87:E6:83:88:FC:F2:FB:EF:12:55:99:27:37:8A:7A:93:35:15:31:89:5F:F2:EE:5F"]
+    }
+  }
+]
