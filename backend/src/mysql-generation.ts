@@ -1,3 +1,5 @@
+import {GeminiProvider} from '../../worker/src/gemini.js';
+import {transcriptionLanguageOptions} from '../../shared/transcription-languages.js';
 import {clipperMediaLimits,clipperMonthlyMinutes} from '../../shared/clipper-plan.js';
 import express, {Router} from 'express';
 import {rateLimit} from 'express-rate-limit';
@@ -54,6 +56,8 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
   const table=clipper?"clipper_generation_months":"browser_generation_months";
   const routes=Router();
   const provider=key?new DeepgramProvider(key):undefined;
+  const geminiKey=process.env.GEMINI_API_KEY?.trim();
+  const translator=geminiKey?new GeminiProvider(geminiKey,process.env.GEMINI_TRANSCRIPTION_MODEL?.trim() || 'gemini-3.5-flash-lite'):undefined;
   const inFlight=new Set<string>();
   const transcribeRate=rateLimit({windowMs:15*60_000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Too many subtitle generation requests. Try again shortly.'}});
   if(clipper) routes.get('/usage',async(_req,res)=>{
@@ -65,7 +69,10 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
     const owner:string=res.locals.account.id;
     if(res.locals.account.role!=='admin' && !res.locals.account.email_verified_at){res.status(403).json({error:'Verify your email in Account settings to generate subtitles'});return;}
     const preferences=language.parse(req.query);
-    if(preferences.target){res.status(400).json({error:'Caption translation is unavailable in the browser workflow'});return;}
+    const {spoken,script,target}=preferences;
+    const romanHinglish=spoken==='mixed Hindi-English' && target==='Hindi' && script==='Roman Hindi';
+    const translate=Boolean(target && target!==spoken && !romanHinglish);
+    if(translate && !translator){res.status(503).json({error:'Translation is unavailable. Choose the original subtitle language or try again later.'});return;}
     if(!clipper){
       const id=z.string().regex(/^[a-f0-9]{24}$/).parse(req.params.id);
       const [projects]=await pool.execute<RowDataPacket[]>('SELECT id FROM browser_projects WHERE id=? AND owner_id=?',[id,owner]);
@@ -101,7 +108,12 @@ export function mysqlGeneration(pool:Pool, key:string|undefined, freeMinutes:num
       }
       reservedSeconds=seconds;
       const signal=AbortSignal.timeout(120_000);
-      const {captions}=await provider.transcribeAudio(req.body,'audio/ogg',duration,preferences,signal);
+      const result=await provider.transcribeAudio(req.body,'audio/ogg',duration,translate?{spoken,script:'original'}:preferences,signal);
+      let captions=result.captions;
+      if(translate && translator && target && captions.length){
+        const label=transcriptionLanguageOptions.find(option=>option.code===target)?.label??target;
+        captions=(await translator.translateCaptions(captions,label,target==='Hindi' && script==='Roman Hindi',signal)).captions;
+      }
       if(!captions.length){
         await pool.execute(`UPDATE ${table} SET used_seconds=GREATEST(0,used_seconds-?) WHERE owner_id=? AND month_start=?`,[reservedSeconds,owner,month]);
         reservedSeconds=0;
