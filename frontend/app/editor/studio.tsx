@@ -516,7 +516,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const inspectorWord=wordCue && selectedWord?(wordCue.words??estimateWordTimings(wordCue))[selectedWord.index]:undefined;
   const scopedCaption=styleScope==='selected'?picked:undefined;
   const style=scopedCaption?resolveCaptionStyle(editor.style,scopedCaption):editor.style;
-  const selectedRatio=browserOnly?editor.aspectRatio:undefined;
+  const selectedRatio=editor.aspectRatio;
   const [videoWidth,videoHeight]=aspectDimensions(project.width || stageSize.width || 640,project.height || stageSize.height || 360,selectedRatio);
   const inspectorCue=picked??active??editor.captions[0];
   const styleSample=scopedCaption ?? {id:'inspector-sample',start:0,end:1,text:''};
@@ -2010,11 +2010,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             onClick={onFinishProject || !preview ? replaceVideo : onChooseVideo}><RefreshCw size={16}/></button>}
           <SafeViewControl profile={safeProfile} active={safeVisible} opacity={guideOpacity}
             onToggle={()=>setSafeVisible(visible=>!visible)} onSelect={profile=>{setSafeProfile(profile);setSafeVisible(true);}} onOpacity={setGuideOpacity}/>
-          {browserOnly && <EditorSelect className="preview-ratio" aria-label="Video aspect ratio" value={selectedRatio??''}
+          <EditorSelect className="preview-ratio" aria-label="Video aspect ratio" value={selectedRatio??''}
             onChange={event=>edit({...store.getState().editor,aspectRatio:(event.target.value||undefined) as Editor['aspectRatio']})}>
             <option value="">Original</option>
             {videoRatios.map(ratio=><option key={ratio} value={ratio}>{ratio}</option>)}
-          </EditorSelect>}
+          </EditorSelect>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
           {active && <button type="button" aria-label="Edit on video" title="Edit on video" onClick={()=>{video.current?.pause();setFrameText({id:active.id,text:active.text});}}><Pencil size={15}/></button>}
           <button type="button" className="accent preview-export" aria-label="Export" title="Export"

@@ -13,7 +13,7 @@ import {accountStorageUsage,acquireAccountQuota,releaseAccountQuota} from '../..
 import { storageEnv,redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import { editorSchema, exportSettings, exportedTemplates, language, queues, type QueueName } from '../../shared/editor.js';
-import { outputDimensions } from '../../shared/subtitles.js';
+import { aspectDimensions, outputDimensions } from '../../shared/subtitles.js';
 import {clipDurationError,exportPolicies,renderFrameRate,type ExportTier} from '../../shared/export-policy.js';
 import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio, writeCaptionRenderFiles } from './media.js';
 import { copyCaptionFonts } from './caption-fonts.js';
@@ -169,13 +169,13 @@ async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttem
     if(kind==='render') {
       const settings=exportSettings.parse(record.snapshot);
       const policy=exportPolicies[record.snapshot.tier as ExportTier];
-      const [width,height]=outputDimensions(record.snapshot.width,record.snapshot.height,settings.resolution,policy?.maxShortEdge);
-      const outputFps=renderFrameRate(settings.fps,record.snapshot.fpsSource,policy?.maxFps);
       const editor=editorSchema.parse(record.snapshot.editor);
+      const [width,height]=outputDimensions(...aspectDimensions(record.snapshot.width,record.snapshot.height,editor.aspectRatio),settings.resolution,policy?.maxShortEdge);
+      const outputFps=renderFrameRate(settings.fps,record.snapshot.fpsSource,policy?.maxFps);
       const glassBlurLevels=await writeCaptionRenderFiles(cwd,editor,width,height);
       await copyCaptionFonts(cwd);
       let last=0;
-      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels,undefined,outputFps),seconds=>{
+      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels,undefined,outputFps,false,{reframe:Boolean(editor.aspectRatio)}),seconds=>{
         const value=Math.min(89,Math.floor(15+seconds/record.snapshot.duration*74));
         if(value>=last+3) {last=value;void progress(value).catch(()=>{});}
       });

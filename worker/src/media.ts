@@ -49,7 +49,7 @@ function gradeFilters(clip?:VideoClip){
   return filters.length?','+filters.join(','):'';
 }
 
-function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
+function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string,frameScale:string){
   const {x,y,w,h,radius,feather}=clipMask(clip,width,height);
   const filters:string[]=[];
   let mask='';
@@ -69,7 +69,7 @@ function videoGraph(clip:VideoClip,width:number,height:number,subtitles:string){
     filters.push(`rotate=${angle}:ow=ceil(rotw(${angle})/2)*2:oh=ceil(roth(${angle})/2)*2:fillcolor=black@0`);
   }
   if(clip.opacity!==100) filters.push(`format=rgba,colorchannelmixer=aa=${clip.opacity/100},format=yuva444p`);
-  return `[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)},split[canvas][clip];[canvas]drawbox=c=black:t=fill[base];${mask}`+
+  return `[0:V:0]${frameScale},setsar=1${gradeFilters(clip)},split[canvas][clip];[canvas]drawbox=c=black:t=fill[base];${mask}`+
     `[${mask?'masked':'clip'}]format=yuva444p${filters.length?','+filters.join(','):''}[picture];`+
     `[base][picture]overlay=x=(W-w)/2+${width*clip.x/100}:y=(H-h)/2+${height*clip.y/100}:format=auto,${subtitles}[rendered]`;
 }
@@ -79,6 +79,7 @@ export type ExtraOverlay={
 };
 export type RenderExtras={
   subjectMask?:string;
+  reframe?:boolean;
   hasBehind?:boolean;
   overlays?:ExtraOverlay[];
 };
@@ -112,6 +113,9 @@ function glassGraph(input:string,blurLevels:number[],subtitles:string,width:numb
 }
 
 export function renderArguments(source:string,width:number,height:number,quality:'standard'|'high'|'maximum',bundledFonts=false,omitAudio=false,cleanAudio=false,clip?:VideoClip,speed=1,blurLevels:number[]=[],replacementAudio?:{file:string;duration:number},outputFps?:number,useNvenc=false,extras?:RenderExtras) {
+  const frameScale=extras?.reframe
+    ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`
+    : `scale=${width}:${height}`;
   const crf={standard:24,high:19,maximum:15}[quality];
   const encodePreset={standard:'veryfast',high:'faster',maximum:'fast'}[quality];
   const cpuCount=availableParallelism();
@@ -150,9 +154,9 @@ export function renderArguments(source:string,width:number,height:number,quality
     const parts:string[]=[];
     let current='[basePic]';
     if(transformed && clip){
-      parts.push(videoGraph(clip,width,height,'null').replace('[rendered]','[basePic]'));
+      parts.push(videoGraph(clip,width,height,'null',frameScale).replace('[rendered]','[basePic]'));
     } else {
-      parts.push(`[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)}[basePic]`);
+      parts.push(`[0:V:0]${frameScale},setsar=1${gradeFilters(clip)}[basePic]`);
     }
     if(blurLevels.length){
       parts.push(glassGraph(current,blurLevels,'null',width,height).replace('[glassRendered]','[glassed]'));
@@ -178,7 +182,7 @@ export function renderArguments(source:string,width:number,height:number,quality
     if(useMask){
       parts.push(`${current}split[bgIn][fgSrc]`);
       parts.push(`[bgIn]ass=captions-behind.ass${fontsSuffix}[bgCaps]`);
-      parts.push(`[${maskIndex}:V:0]scale=${width}:${height},format=gray[fgMask]`);
+      parts.push(`[${maskIndex}:V:0]${frameScale},format=gray[fgMask]`);
       parts.push(`[fgSrc]format=rgba[fgRgba]`);
       parts.push(`[fgRgba][fgMask]alphamerge[fgCut]`);
       parts.push(`[bgCaps][fgCut]overlay=0:0:format=auto,ass=captions-front.ass${fontsSuffix}[captioned]`);
@@ -196,9 +200,9 @@ export function renderArguments(source:string,width:number,height:number,quality
       '-filter_complex',parts.join(';'),'-map',current];
   } else {
     picture=blurLevels.length?['-filter_complex_threads',String(glassThreads),'-filter_complex',
-      (transformed?videoGraph(clip,width,height,'null'):`[0:V:0]scale=${width}:${height},setsar=1${gradeFilters(clip)}[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
-      transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles),'-map','[rendered]']:
-      ['-map','0:V:0','-vf',`scale=${width}:${height},setsar=1${gradeFilters(clip)},${subtitles}`];
+      (transformed?videoGraph(clip,width,height,'null',frameScale):`[0:V:0]${frameScale},setsar=1${gradeFilters(clip)}[rendered]`)+';'+glassGraph('[rendered]',blurLevels,subtitles,width,height),'-map','[glassRendered]']:
+      transformed?['-filter_complex_threads','1','-filter_complex',videoGraph(clip,width,height,subtitles,frameScale),'-map','[rendered]']:
+      ['-map','0:V:0','-vf',`${frameScale},setsar=1${gradeFilters(clip)},${subtitles}`];
   }
   return ['-i',source,...extraInputs,...picture,
     ...(audioOff?['-an']:['-map',replacement?'1:a:0':'0:a:0?','-c:a','aac','-b:a',quality==='maximum'?'320k':'192k']),

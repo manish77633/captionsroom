@@ -11,7 +11,7 @@ import { randomUUID,timingSafeEqual } from 'node:crypto';
 import {localRenderAccessHeader,startLocalRenderAccess} from './local-render-access.js';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
-import { emojiOverlays, hasBehindSubjectCaptions, outputDimensions } from '../../shared/subtitles.js';
+import { aspectDimensions, emojiOverlays, hasBehindSubjectCaptions, outputDimensions } from '../../shared/subtitles.js';
 import { parseCustomFont } from '../../shared/custom-font.js';
 import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles, type ExtraOverlay } from '../../worker/src/media.js';
 import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
@@ -489,8 +489,9 @@ app.post('/api/local-preview/render',requireLocalOrigin,requireEditorAccess,allo
       const [rate, divisor]=videoStream.avg_frame_rate?.split('/').map(Number)??[];
       const outputFps=renderFrameRate(parsed.fps,divisor?rate/divisor:0,policy?.maxFps,parsed.speed);
       const portraitTurn=Math.abs(rotation)%180===90;
-      const [width,height]=outputDimensions(portraitTurn?videoStream.height:videoStream.width,
-        portraitTurn?videoStream.width:videoStream.height,parsed.resolution,policy?.maxShortEdge);
+      const frame=aspectDimensions(portraitTurn?videoStream.height:videoStream.width,
+        portraitTurn?videoStream.width:videoStream.height,parsed.editor.aspectRatio);
+      const [width,height]=outputDimensions(...frame,parsed.resolution,policy?.maxShortEdge);
       const replacementAudio=audio instanceof File?{file:'audio.media',duration}:undefined;
       if(replacementAudio && audio instanceof File)
         await writeFile(join(directory,replacementAudio.file),new Uint8Array(await audio.arrayBuffer()),{signal:abort.signal});
@@ -550,7 +551,7 @@ app.post('/api/local-preview/render',requireLocalOrigin,requireEditorAccess,allo
       }
       report('rendering',0);
       const renderDirectory=directory;
-      const extras=subjectMask || overlays.length ? {subjectMask,hasBehind,overlays} : undefined;
+      const extras={subjectMask,hasBehind,overlays,reframe:Boolean(parsed.editor.aspectRatio)};
       const render=(gpu:boolean)=>runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
         ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps,gpu,extras)],renderDirectory,abort.signal,
         seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));

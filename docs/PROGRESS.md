@@ -1032,3 +1032,5 @@ New editable presets available in the Advanced library:
 - Added the six-tool mobile editor bottom bar and a Timeline shortcut beside the preview resize handle. Edge verified all six destinations, active states, 44 px touch targets and Timeline at 320 and 390 px in the Clipper sample editor.
 
 - Added a ratio picker beside Safe View for browser export editors. Edge verified 1:1 at 320 px and 16:9 at 390 px in Clipper, with the controls in one row. FFprobe confirmed a 1080 x 608 MP4 for the 16:9 export.
+
+- Exposed the ratio picker in Captioner preview and added matching crop dimensions to FFmpeg exports. Edge verified square preview at 320 px, and all four existing FFmpeg media tests passed.
