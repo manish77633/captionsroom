@@ -46,3 +46,19 @@ and returned to the homepage with Android Back. Airplane mode displayed the
 offline message and Retry action. A successful Retry tap, authenticated
 dashboard and session persistence, Google return, AI generation, uploads and
 downloads still need end-to-end verification.
+
+## Android 1.1
+
+The app uses the Android document picker for web file inputs, including
+extension-only accept lists. Version 1.1 is signed with the same key as 1.0.
+The MySQL API can translate browser-generated captions after deployment when
+GEMINI_API_KEY is configured on the server. Same-language transcription
+continues to use Deepgram. Google session handoff requires separate live
+backend and App Link work.
+
+## Android 1.2 Gallery export
+
+When Android WebView reports a trusted Captionroom MP4 blob download, the
+app copies the video into MediaStore under Movies/Captionroom and publishes
+it to Gallery after writing completes. No storage permission is needed.
+Keep the editor open until the save confirmation appears.
