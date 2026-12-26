@@ -1,5 +1,9 @@
 # Progress
 
+## Hosted Studio project creation regression
+
+- The admin create path introduced an empty active owner on unarchived projects, violating the existing browser project slot constraint. Restored owner assignment and slot reporting across roles. Hostinger logs showed error 4025, which MariaDB uses for constraint failures. The patch is local and still needs a hosted upload check after deployment.
+
 ## Mobile web-app navigation shell for Captioner, Admin & Clipper
 
 - Redesigned mobile navigation in [shell.tsx](../frontend/app/studio-ui/shell.tsx), [studio.css](../frontend/app/studio-ui/studio.css), [account-menu.css](../frontend/app/studio-ui/account-menu.css), [dashboard-switch.module.css](../frontend/app/studio-ui/dashboard-switch.module.css), [admin/page.tsx](../frontend/app/admin/page.tsx), [admin.css](../frontend/app/admin/admin.css), [clipper-chrome.tsx](../frontend/app/clipper/clipper-chrome.tsx), and [clipper.css](../frontend/app/clipper/clipper.css) into a native mobile web-app layout:

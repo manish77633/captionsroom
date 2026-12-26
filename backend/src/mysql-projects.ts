@@ -31,8 +31,7 @@ export function mysqlProjects(pool:Pool,resolveLimits:(account:{id:string;role:s
       pool.execute<ProjectRow[]>('SELECT id,name,media_key FROM browser_projects WHERE active_owner=?',[owner]),
     ]);
     const project=active[0];
-    const isAdmin=res.locals.account.role==='admin';
-    res.json({projects:rows.slice(0,24).map(summary),more:rows.length>24,slotOccupied:isAdmin?false:Boolean(project),
+    res.json({projects:rows.slice(0,24).map(summary),more:rows.length>24,slotOccupied:Boolean(project),
       activeProject:project?{id:project.id,name:project.name,uploaded:Boolean(project.media_key),uploading:false}:null});
   });
   routes.post('/',async(req,res)=>{
@@ -40,9 +39,8 @@ export function mysqlProjects(pool:Pool,resolveLimits:(account:{id:string;role:s
     const projectId=randomBytes(12).toString('hex');
     try{
       const owner:string=res.locals.account.id;
-      const activeOwner=res.locals.account.role==='admin'?null:owner;
       await pool.execute('INSERT INTO browser_projects (id,owner_id,active_owner,name,editor) VALUES (?,?,?,?,?)',
-        [projectId,owner,activeOwner,fields.name,JSON.stringify({captions:[],style:defaultStyle})]);
+        [projectId,owner,owner,fields.name,JSON.stringify({captions:[],style:defaultStyle})]);
     }catch(error){
       if((error as {code?:string}).code!=='ER_DUP_ENTRY') throw error;
       res.status(409).json({error:'Save or discard your current project before creating another'});return;
