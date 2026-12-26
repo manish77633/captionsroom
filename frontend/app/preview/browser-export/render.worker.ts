@@ -64,6 +64,7 @@ import {
   emphasizedText,
   glassOpacity,
   glassWordPaint,
+  aspectDimensions,
   outputDimensions,
   positionedCaptionLayers,
   resolveCaptionStyle,
@@ -331,7 +332,11 @@ async function render(request:BrowserExportRequest){
   const clip=editor.video;
   const transformed=Boolean(clip && hasVideoTransform(clip));
   const policy=exportPolicies[tier];
-  const [width,height]=outputDimensions(sourceWidth,sourceHeight,settings.resolution,policy.maxShortEdge);
+  const [frameWidth,frameHeight]=aspectDimensions(sourceWidth,sourceHeight,editor.aspectRatio);
+  const [width,height]=outputDimensions(frameWidth,frameHeight,settings.resolution,policy.maxShortEdge);
+  const drawWidth=width*sourceWidth/frameWidth;
+  const drawHeight=height*sourceHeight/frameHeight;
+  const drawX=(width-drawWidth)/2,drawY=(height-drawHeight)/2;
   const sourceFps=settings.fps==='source'?(await picture.computePacketStats(180)).averagePacketRate:0;
   const frameRate=renderFrameRate(settings.fps,sourceFps,policy.maxFps,speed);
   const filter=videoFilter(clip?.grade);
@@ -440,7 +445,7 @@ async function render(request:BrowserExportRequest){
   const maskScale=Math.min(1,288/Math.max(1,maskShort));
   const maskW=Math.max(2,Math.round(width*maskScale));
   const maskH=Math.max(2,Math.round(height*maskScale));
-  const maskSink=maskTrack && (await maskTrack.canDecode())?new CanvasSink(maskTrack,{width:maskW,height:maskH}):undefined;
+  const maskSink=maskTrack && (await maskTrack.canDecode())?new CanvasSink(maskTrack,{width:maskW,height:maskH,fit:editor.aspectRatio?'cover':undefined}):undefined;
   const fgCanvas=maskSink?new OffscreenCanvas(maskW,maskH):undefined;
   const fgCtx=fgCanvas?.getContext('2d',{willReadFrequently:true})??undefined;
   const alphaCanvas=maskSink?new OffscreenCanvas(maskW,maskH):undefined;
@@ -887,7 +892,7 @@ async function render(request:BrowserExportRequest){
     context.fillRect(0,0,width,height);
     if(transformed && clip && clipCanvas && clipCtx && clipMaskCanvas && clipMaskCtx){
       clipCtx.clearRect(0,0,width,height);
-      sample.draw(clipCtx,0,0,width,height);
+      sample.draw(clipCtx,drawX,drawY,drawWidth,drawHeight);
       if(hasClipMask && clipMaskCanvas){
         clipCtx.save();
         clipCtx.globalCompositeOperation='destination-in';
@@ -904,7 +909,7 @@ async function render(request:BrowserExportRequest){
       context.restore();
     } else {
       if(filter!=='none') context.filter=filter;
-      sample.draw(context,0,0,width,height);
+      sample.draw(context,drawX,drawY,drawWidth,drawHeight);
       if(filter!=='none') context.filter='none';
     }
     // Draw legacy per-caption B-Roll overlays and multi-lane Clipper layers underneath captions.

@@ -76,7 +76,7 @@ export function ClipperChrome() {
         {clipperNav.map(([href, title, , Icon]) => <Link href={href} key={href} aria-current={path === href ? 'page' : undefined}><Icon size={17} />{title}</Link>)}
       </nav>
       <div className="clipper-drawer-tools">
-        <ThemeToggle compact />
+        <ThemeToggle />
         <Link href="/clipper/plans" className="clipper-btn clipper-upgrade">Plans <ArrowUpRight size={14} /></Link>
       </div>
       <div className="clipper-rail-usage">
@@ -97,12 +97,12 @@ export function ClipperChrome() {
       </div>
       <div className="clipper-shell-switch"><DashboardSwitch active="clipper" /></div>
       <div className="clipper-controls-left">
+        <ThemeToggle />
         <span className="clipper-desktop-actions">
-          <ThemeToggle compact />
           <Link href="/clipper/plans" className="clipper-btn clipper-upgrade">Plans <ArrowUpRight size={14} /></Link>
         </span>
         {account.data ? <AccountMenu clipper account={account.data} onLogout={() => void logout()} signingOut={signingOut} />
-          : <Link href={loginLink(path)} className="clipper-btn clipper-signin-btn"><LogIn size={15} /><span>Sign in</span></Link>}
+          : <Link href={loginLink(path)} className="clipper-btn clipper-signin-btn" aria-label="Sign in"><LogIn size={15} /><span>Sign in</span></Link>}
       </div>
       {error && <span role="alert">{error}</span>}
     </header>

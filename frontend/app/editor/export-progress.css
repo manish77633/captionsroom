@@ -26,3 +26,20 @@
 @media (prefers-reduced-motion: reduce) {
   .export-side-panel,.export-side-panel * {animation:none!important; transition:none!important;}
 }
+
+@media (max-width: 620px) {
+  .studio .export-side-panel > header { padding: .4rem .6rem; }
+  .studio .export-side-panel h2 { font-size: 1rem; font-weight: 550; }
+  .studio .export-side-panel > header button { min-height: 36px; min-width: 36px; padding: .25rem; }
+  .studio .export-side-body { gap: .45rem; padding: .55rem .6rem; font-size: .75rem; }
+  .studio .export-side-body > label:has(> :is(select,.editor-select)) {
+    display: grid;
+    grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr);
+    align-items: center;
+    gap: .45rem;
+    font-size: .75rem;
+    font-weight: 450;
+  }
+  .studio .export-side-body :is(select,.editor-select) { min-width: 0; min-height: 36px; margin: 0; font-size: .75rem; }
+  .studio .export-side-body > button.accent { min-height: 40px; font-size: .8rem; }
+}

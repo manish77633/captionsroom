@@ -1,3 +1,4 @@
+import { EditorSelect } from './editor-select';
 import {captionFontFaces,captionFontWeight,fontFaces,fonts,templates,type Style} from '../../../shared/editor';
 import {Measurement,Section} from './text-inspector';
 
@@ -23,14 +24,14 @@ export function LiquidGlassControls({style,glass,onChange}:{style:Style;glass:Gl
       <label className="text-control">Box shadow<input type="checkbox" checked={glass.shadow} onChange={event=>change({shadow:event.target.checked})}/></label>
     </Section>
     <Section title="Text">
-      <label className="text-control">Font family<select value={style.font} onChange={event=>{
+      <label className="text-control">Font family<EditorSelect value={style.font} onChange={event=>{
         const font=event.target.value as Style['font'];
         onChange({font,fontWeight:captionFontWeight(style,font)});
-      }}>{fonts.map(font=><option key={font}>{font}</option>)}</select></label>
-      <label className="text-control">Font weight<select value={captionFontWeight(style)} onChange={event=>{
+      }}>{fonts.map(font=><option key={font}>{font}</option>)}</EditorSelect></label>
+      <label className="text-control">Font weight<EditorSelect value={captionFontWeight(style)} onChange={event=>{
         const fontWeight=Number(event.target.value) as keyof typeof fontFaces;
         onChange({fontWeight,bold:fontWeight>=700});
-      }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>)}</select></label>
+      }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>)}</EditorSelect></label>
       <div className="text-segment" role="group" aria-label="Text style">
         <button type="button" aria-pressed={style.italic} onClick={()=>onChange({italic:!style.italic})}>Italic</button>
         <button type="button" aria-pressed={style.textCase==='uppercase'} onClick={()=>onChange({textCase:style.textCase==='uppercase'?'original':'uppercase'})}>ALL CAPS</button>

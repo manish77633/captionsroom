@@ -1441,3 +1441,9 @@ html[data-theme='dark'] .clipper-page :is(.clipper-btn-primary,.clipper-upgrade)
   .clipper-mobile-brand { display: none; }
   .clipper-signin-btn span { display: none; }
 }
+
+@media (max-width: 480px) {
+  .clipper-shell-header > .clipper-controls-left { display: flex; flex-flow: row nowrap; align-items: center; }
+  .clipper-shell-header .clipper-signin-btn { width: 34px; padding: 0 !important; justify-content: center; }
+  .clipper-shell-header .clipper-signin-btn span { display: none; }
+}

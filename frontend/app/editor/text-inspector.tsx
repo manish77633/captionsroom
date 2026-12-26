@@ -1,3 +1,4 @@
+import { EditorSelect } from './editor-select';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Blend, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, MoveHorizontal, MoveVertical, PaintBucket, RotateCcw, Square, SquareRoundCorner, Trash2, Type, Underline, Upload } from 'lucide-react';
 import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type CustomFontMeta, type Style } from '../../../shared/editor';
@@ -156,7 +157,7 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
     <Section title="Fonts">
       <label className="text-control">Find a font<input type="search" value={fontSearch} onChange={event=>setFontSearch(event.target.value)}/></label>
       <div className="text-with-reset">
-        <label className="text-control">Font family<select value={style.font} style={{fontFamily:style.font}} onChange={event=>{
+        <label className="text-control">Font family<EditorSelect value={style.font} style={{fontFamily:style.font}} onChange={event=>{
           const font=event.target.value as Style['font'];
           onChange({font,fontWeight:captionFontWeight(style,font)});
         }}>
@@ -166,7 +167,7 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
           {(matchingCustom.length>0 || customFonts.some(f=>f.family===style.font)) && <optgroup label="My fonts">
             {[...new Set([...matchingCustom.map(f=>f.family),...(customFonts.some(f=>f.family===style.font)?[style.font]:[])])].map(family=><option key={family} value={family}>{family}</option>)}
           </optgroup>}
-        </select></label>
+        </EditorSelect></label>
         <Reset label="Font family" onClick={()=>{setFontSearch('');onChange({font:defaultStyle.font,fontWeight:null});}}/>
       </div>
       {!matching.length && !matchingCustom.length && <p className="hint" role="status">No matching fonts.</p>}
@@ -184,10 +185,10 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
         </div>}
       </div>}
       <div className="text-with-reset">
-        <label className="text-control">Font face<select value={captionFontWeight(style)} onChange={event=>{
+        <label className="text-control">Font face<EditorSelect value={captionFontWeight(style)} onChange={event=>{
           const fontWeight=Number(event.target.value) as keyof typeof fontFaces;
           onChange({fontWeight,bold:fontWeight>=700});
-        }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}</select></label>
+        }}>{captionFontFaces(style.font).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}</EditorSelect></label>
         <Reset label="Font face" onClick={()=>onChange({fontWeight:null,bold:defaultStyle.bold,italic:false})}/>
       </div>
       <Measurement label="Font size" unit="px" value={style.size*fontSizeBasis/100} min={fontSizeBasis*.02} max={fontSizeBasis*.14}
@@ -210,11 +211,11 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
     <Section title="Position">
       <Measurement label="X position" unit="%" slider={false} value={style.x*100} min={5} max={95} onChange={value=>onChange({x:value/100})} onReset={()=>onChange({x:defaultStyle.x})}/>
       <Measurement label="Y position" unit="%" slider={false} value={style.y*100} min={5} max={95} onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:defaultStyle.y})}/>
-      <label className="text-control">Caption layer<select value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as Style['layer']})}>
+      <label className="text-control">Caption layer<EditorSelect value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as Style['layer']})}>
         <option value="front">In front of subject</option>
         <option value="behind">Behind subject (masked)</option>
         <option value="subjectAccent">Head Accent</option>
-      </select></label>
+      </EditorSelect></label>
       {(style.layer==='behind' || style.layer==='subjectAccent') && onGenerateMask && <button type="button" disabled={maskBusy} onClick={onGenerateMask}>
         {maskBusy?'Generating mask…':hasMask?'Regenerate subject mask':'Generate subject mask'}
       </button>}
@@ -234,17 +235,17 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
         <ColorField label="Emphasis color" value={style.emphasisColor??style.highlightColor} onChange={emphasisColor=>onChange({emphasisColor})} onReset={()=>onChange({emphasisColor:null})}/>
         <Measurement label="Emphasis size" unit="×" value={style.emphasisScale??1} min={.5} max={3.2} onChange={emphasisScale=>onChange({emphasisScale})} onReset={()=>onChange({emphasisScale:1})}/>
         <div className="text-with-reset">
-          <label className="text-control">Emphasis family<select style={{fontFamily:emphasisFont}} value={style.emphasisFont??''} onChange={event=>onChange({emphasisFont:event.target.value as Style['font'] || null,emphasisWeight:null})}>
+          <label className="text-control">Emphasis family<EditorSelect style={{fontFamily:emphasisFont}} value={style.emphasisFont??''} onChange={event=>onChange({emphasisFont:event.target.value as Style['font'] || null,emphasisWeight:null})}>
             <option value="">Same as caption</option>
             {fonts.map(font=><option key={font}>{font}</option>)}
             {customFonts.map(font=><option key={font.id} value={font.family}>{font.family}</option>)}
-          </select></label>
+          </EditorSelect></label>
           <Reset label="Emphasis family" onClick={()=>onChange({emphasisFont:null,emphasisWeight:null})}/>
         </div>
         <div className="text-with-reset">
-          <label className="text-control">Emphasis face<select value={captionFontWeight(style,emphasisFont,true)} onChange={event=>onChange({emphasisWeight:Number(event.target.value) as keyof typeof fontFaces})}>
+          <label className="text-control">Emphasis face<EditorSelect value={captionFontWeight(style,emphasisFont,true)} onChange={event=>onChange({emphasisWeight:Number(event.target.value) as keyof typeof fontFaces})}>
             {captionFontFaces(emphasisFont).map(weight=><option key={weight} value={weight}>{fontFaces[weight]}</option>)}
-          </select></label>
+          </EditorSelect></label>
           <Reset label="Emphasis face" onClick={()=>onChange({emphasisWeight:null})}/>
         </div>
         <div className="text-control"><span>Emphasis styles</span><div className="text-segment" role="group" aria-label="Emphasis letter case">

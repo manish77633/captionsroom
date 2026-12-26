@@ -86,8 +86,9 @@ function TemplateSample({style,active}:{style:Style;active:boolean}){
   const video=useRef<HTMLVideoElement>(null);
   const [size,setSize]=useState({width:140,height:249});
   const [nearViewport,setNearViewport]=useState(false);
+  const [autoPlay,setAutoPlay]=useState(false);
   const [clock,setClock]=useState(1.6);
-  const playing=active && nearViewport;
+  const playing=(active || autoPlay) && nearViewport;
   const blocks=style.risingWords?captionRenderBlocks(style,[sampleCue,secondCue],3):[sampleCue];
   const sampleTime=playing?Math.min(2.999,clock):style.risingWords?.lines===2?2.47:1.25;
   const block=blocks.find(cue=>cue.start<=sampleTime && sampleTime<cue.end);
@@ -95,8 +96,13 @@ function TemplateSample({style,active}:{style:Style;active:boolean}){
     const element=sample.current;
     if(!element) return;
     const visibility=new IntersectionObserver(([entry])=>setNearViewport(entry.isIntersecting),{rootMargin:'160px'});
+    const mobile=window.matchMedia('(max-width: 620px) and (prefers-reduced-motion: no-preference)');
+    const visible=new IntersectionObserver(([entry])=>setAutoPlay(mobile.matches && entry.intersectionRatio >= .2),{threshold:.2});
+    const refresh=()=>{setAutoPlay(false);visible.unobserve(element);visible.observe(element);};
+    visible.observe(element);
+    mobile.addEventListener('change',refresh);
     visibility.observe(element);
-    return ()=>visibility.disconnect();
+    return ()=>{visibility.disconnect();visible.disconnect();mobile.removeEventListener('change',refresh);};
   },[]);
   useEffect(()=>{
     const element=sample.current;

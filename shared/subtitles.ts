@@ -568,7 +568,12 @@ export function wordPresentation(word:CaptionWord|undefined,time:number,nextRow?
 
 export function wordPose(arc:number,tilt:number,index:number,count:number,fontSize:number){
   const side=count>1?2*index/(count-1)-1:0;
-  return {angle:tilt+arc*side,offset:fontSize*(arc/45)*side*side*.65};
+  // Place words along a circular segment instead of tilting the ends sharply.
+  const signedArc=Math.max(-45,Math.min(45,arc));
+  const edgeAngle=Math.abs(signedArc)*.5*Math.PI/180;
+  const angle=tilt+signedArc*side*.5;
+  const offset=Math.sign(signedArc)*fontSize*1.4*(1-Math.cos(edgeAngle*side));
+  return {angle,offset};
 }
 
 export function templateMotionAt(style:Style,words:CaptionWord[],time:number,height:number){
@@ -1099,6 +1104,13 @@ export function subtitleFile(format: 'ass'|'srt'|'vtt'|'json', editor: Editor, w
   ];
   return [...lines,...events].join('\n') + '\n';
 }
+export function aspectDimensions(width:number,height:number,aspectRatio:Editor['aspectRatio']):[number,number] {
+  if(!aspectRatio) return [width,height];
+  const [horizontal,vertical]=aspectRatio.split(':').map(Number);
+  const ratio=horizontal/vertical;
+  return [Math.min(width,height*ratio),Math.min(height,width/ratio)];
+}
+
 export function outputDimensions(width: number, height: number, resolution:ExportResolution,maxShortEdge=Infinity) {
   const shortEdge=Math.min(width,height);
   const target=resolution==='original'?shortEdge:resolution==='4k'?2160:Number(resolution);

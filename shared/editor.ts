@@ -283,7 +283,8 @@ export const captionSchema = z.object({
   }
 });
 export type Caption = z.infer<typeof captionSchema>;
-export const editorSchema = z.object({ captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional(),customFonts:z.array(customFontSchema).max(12).optional(),clipperMedia:z.array(clipperMediaItemSchema).max(60).optional() }).superRefine(({ captions }, ctx) => {
+export const videoRatios = ['9:16','1:1','4:5','16:9'] as const;
+export const editorSchema = z.object({aspectRatio:z.enum(videoRatios).optional(), captions:z.array(captionSchema).max(2000), style:styleSchema,video:videoClipSchema.optional(),builtInTemplate:builtInTemplateSchema.optional(),customFonts:z.array(customFontSchema).max(12).optional(),clipperMedia:z.array(clipperMediaItemSchema).max(60).optional() }).superRefine(({ captions }, ctx) => {
   const ids = new Set<string>();
   captions.forEach((caption, index) => {
     if (ids.has(caption.id) || (index > 0 && caption.start < captions[index - 1].end)) {

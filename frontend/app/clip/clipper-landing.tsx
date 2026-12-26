@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Download, Scissors, SlidersHorizontal, Subtitles, Upload } from 'lucide-react';
 import { api } from '../api';
-import { ThemeSelect, ThemeToggle } from '../theme';
+import { ThemeToggle } from '../theme';
 import { loginLink } from '../../../shared/auth-destination';
 import s from './clipper-landing.module.css';
 
@@ -27,13 +27,13 @@ export function ClipperLandingPage() {
         </div>
 
         <div className={s.navActions}>
-          <ThemeToggle compact />
+          <ThemeToggle />
           <Link href="/clipper/dashboard">Dashboard</Link>
           <Link className={s.primary} href="/clipper">
             Open Clipper
           </Link>
         </div>
-        <div className={s.mobileTheme}><ThemeSelect /></div>
+        <div className={s.mobileTheme}><ThemeToggle /></div>
       </header>
 
       <main className={s.wrap}>

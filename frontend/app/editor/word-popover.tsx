@@ -1,4 +1,5 @@
 'use client';
+import { EditorSelect } from './editor-select';
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -256,7 +257,7 @@ export function WordPopover({
           <button type="button" className="word-chip-clear" aria-label="Clear word box" title="Remove word box"
             onClick={() => onUpdateStyle({ background: undefined })}><X size={11} /></button>
         )}
-        <select
+        <EditorSelect
           className="word-font-select"
           aria-label="Word font"
           title="Word font family"
@@ -266,7 +267,7 @@ export function WordPopover({
           <option value="">Font: Auto</option>
           {fonts.map(font => <option key={font} value={font}>{font}</option>)}
           {customFonts.map(font => <option key={font.id} value={font.family}>{font.family}</option>)}
-        </select>
+        </EditorSelect>
       </div>
 
       <div className="word-popover-row">

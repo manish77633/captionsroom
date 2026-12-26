@@ -996,3 +996,39 @@ New editable presets available in the Advanced library:
 - Edit > Video filters offers eight looks and Original with intensity, brightness, contrast, saturation and warmth. Grades affect video before caption compositing. The preview and browser worker use the same filter values. FFmpeg has a separate approximation.
 - TypeScript and ESLint passed. Vitest passed 28 subtitle/media tests with FFmpeg tools enabled. Eight distinct Edge Playwright cases passed across focused runs, including a two-second browser MP4 frame check for monochrome output and glass captions, explicit unsupported-effect handling without automatic fallback, inline editing, template reset, undo/redo, reload and Rising Words. Two old placement assertions were updated for the requested default reset and passed on rerun. Login and both health endpoints returned HTTP 200.
 - Reference scope was the public CutXflow site and Kalakar overview. Private editor parity, pixel matching across all looks, the live 150-second Sync chain and native long 4K/60 retest remain unverified. No push or deployment.
+
+### 2026-12-24 | Caption generation and emphasis polish
+
+- Generate opens a focused language dialog with automatic speech detection, Hinglish, Hindi Devanagari, Hindi in English letters, English, and additional supported languages. Regeneration still confirms before replacing captions.
+- Auto emphasis and emoji actions each toggle from one button. Emphasis keeps each template's own treatment; templates without a designed chip no longer inherit a background box. Curve placement follows a bounded circular segment so short lines no longer rotate into a steep zig-zag.
+- Centered the Captioner/Clipper switch in the Clipper landing header and aligned its hover treatment with Captioner's dark-green hover. Tightened template-card hover behavior to avoid the rounded green fill.
+- Clear audio works in local preview and MP4 export. It applies an 80 Hz high-pass, a soft gate for quiet passages, and linked-channel 3:1 speech compression. It reduces rumble and steadier noise; it does not isolate speech from changing background sounds.
+- `npm run check`, `npm run lint`, and `git diff --check` passed. Browser interaction checks were not run because local services were stopped at the user's request.
+
+- Moved caption import beside Sync, added searchable language pickers, and exposed the shared Light, Dark and System theme controls in the editor toolbar. TypeScript passed.
+
+- Matched the light editor chrome to the homepage palette, including selected controls, search fields, timeline lanes and export contrast.
+
+- Updated light editor and dialog control hover colors to maintain readable contrast.
+
+- Matched the editor toolbar theme switch to the dark palette, including hover and selection.
+
+- Made the mobile template gallery more compact with shorter previews, tighter gaps and smaller card labels.
+
+- Compacted the mobile Inspector with smaller typography and side-by-side labels and dropdowns.
+
+- Refined Inspector typography, added visible dropdown indicators and themed option colors, and stacked settings on narrow screens.
+
+- Compacted the mobile Export panel header and aligned export settings into label and dropdown rows.
+
+- Replaced editor native selects with themed in-app option dialogs and compacted mobile editor dialogs with Instrument Sans.
+
+- Edge mobile emulation at 320 and 390 px confirmed one-row playback controls, an in-viewport speed dialog, changing playback speed, and muted autoplay for visible template cards.
+
+- Replaced theme controls with a single icon in Captioner and Clipper headers, dashboards and editors. Edge verified both landing pages at mobile widths and the preview editor at 320 and 1280 px.
+
+- Edge confirmed single-row Clipper dashboard and sample editor headers with one working theme icon at 320 and 390 px. Liquid Glass settings fit at both widths.
+
+- Added the six-tool mobile editor bottom bar and a Timeline shortcut beside the preview resize handle. Edge verified all six destinations, active states, 44 px touch targets and Timeline at 320 and 390 px in the Clipper sample editor.
+
+- Added a ratio picker beside Safe View for browser export editors. Edge verified 1:1 at 320 px and 16:9 at 390 px in Clipper, with the controls in one row. FFprobe confirmed a 1080 x 608 MP4 for the 16:9 export.

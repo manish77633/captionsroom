@@ -1,7 +1,8 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import styles from './theme.module.css';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -85,52 +86,31 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
-export function ThemeSelect() {
-  const { preference, setPreference } = useTheme();
-  const Icon = preference === 'light' ? Sun : preference === 'dark' ? Moon : Monitor;
-  return <>
-    <Icon size={16} aria-hidden="true" />
-    <select aria-label="Change theme" value={preference}
-      onChange={event => setPreference(event.currentTarget.value as ThemePreference)}>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-      <option value="system">System</option>
-    </select>
-  </>;
-}
+const themes = [
+  { id: 'light', label: 'Light', Icon: Sun },
+  { id: 'dark', label: 'Dark', Icon: Moon },
+  { id: 'system', label: 'System', Icon: Monitor },
+] as const;
 
-export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+export function ThemeToggle() {
   const { preference, setPreference } = useTheme();
-  const options: Array<{ id: ThemePreference; label: string; icon: ReactNode }> = [
-    { id: 'light', label: 'Light', icon: <Sun size={13} aria-hidden="true" /> },
-    { id: 'dark', label: 'Dark', icon: <Moon size={13} aria-hidden="true" /> },
-    { id: 'system', label: 'System', icon: <Monitor size={13} aria-hidden="true" /> },
-  ];
-
-  return (
-    <div
-      className={`cr-theme-toggle ${styles.toggle}`}
-      role="group"
-      aria-label="Color theme"
-      data-compact={compact || undefined}
-    >
-      {options.map(opt => {
-        const active = preference === opt.id;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            aria-label={`${opt.label} theme`}
-            aria-pressed={active}
-            title={`${opt.label} theme`}
-            onClick={() => setPreference(opt.id)}
-            className={styles.option}
-          >
-            {opt.icon}
-            {!compact && <span>{opt.label}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const CurrentIcon = themes.find(theme => theme.id === preference)?.Icon ?? Monitor;
+  return <Dialog.Root>
+    <span className={`cr-theme-toggle ${styles.toggle}`}>
+      <Dialog.Trigger type="button" className={styles.trigger} aria-label="Change theme" title="Change theme">
+        <CurrentIcon size={16} aria-hidden="true" />
+      </Dialog.Trigger>
+    </span>
+    <Dialog.Portal>
+      <Dialog.Overlay className={styles.overlay} />
+      <Dialog.Content className={styles.menu} aria-describedby={undefined}>
+        <Dialog.Title>Color theme</Dialog.Title>
+        {themes.map(({ id, label, Icon }) => <Dialog.Close key={id} type="button"
+          aria-pressed={preference === id} onClick={() => setPreference(id)}>
+          <Icon size={15} aria-hidden="true" /> <span>{label}</span>
+          {preference === id && <Check size={15} aria-hidden="true" />}
+        </Dialog.Close>)}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }

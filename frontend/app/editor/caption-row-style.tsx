@@ -1,4 +1,5 @@
 'use client';
+import { EditorSelect } from './editor-select';
 
 import {useRef,useState} from 'react';
 import {Copy,ClipboardPaste,Film,Smile,Sparkles,Trash2} from 'lucide-react';
@@ -78,15 +79,15 @@ export function CaptionRowStyle({
     onToggle={event=>onToggle?.(event.currentTarget.open)}>
     <summary>Edit line or word style</summary>
     <div className="caption-style-fields">
-      <label>Edit target<select value={word?target:-1} onChange={event=>{
+      <label>Edit target<EditorSelect value={word?target:-1} onChange={event=>{
         const index=Number(event.target.value);
         setTarget(index);onSeek(words[index]?.start??caption.start);
       }}>
         <option value={-1}>Whole line</option>
         {words.map((item,index)=><option key={index} value={index}>{index+1}. {item.text}{item.style?.emoji?` ${item.style.emoji}`:''}</option>)}
-      </select></label>
+      </EditorSelect></label>
       {!word && (onApplyBuiltIn || onApplyMotion || onApplySaved) && <label>Line template
-        <select value={activeTemplateValue} onChange={event=>selectLineTemplate(event.target.value)}>
+        <EditorSelect value={activeTemplateValue} onChange={event=>selectLineTemplate(event.target.value)}>
           <option value="">Use project template</option>
           <optgroup label="Built-in presets">
             {Object.keys(templates).map(name=><option key={name} value={`builtin:${name}`}>{name}</option>)}
@@ -97,9 +98,9 @@ export function CaptionRowStyle({
           {savedPresets.length>0 && <optgroup label="My presets">
             {savedPresets.map(preset=><option key={preset.name} value={`saved:${preset.name}`}>{preset.name}</option>)}
           </optgroup>}
-        </select>
+        </EditorSelect>
       </label>}
-      <label>Font<select value={look.font} onChange={event=>{
+      <label>Font<EditorSelect value={look.font} onChange={event=>{
         const font=event.target.value as Style['font'];
         typography({font,fontWeight:captionFontWeight(look,font)});
       }}>
@@ -109,20 +110,20 @@ export function CaptionRowStyle({
         {customFonts.length>0 && <optgroup label="My fonts">
           {customFonts.map(font=><option key={font.id} value={font.family}>{font.family}</option>)}
         </optgroup>}
-      </select></label>
-      <label>Font face<select value={captionFontWeight(look)} onChange={event=>typography({fontWeight:Number(event.target.value) as Style['fontWeight']})}>
+      </EditorSelect></label>
+      <label>Font face<EditorSelect value={captionFontWeight(look)} onChange={event=>typography({fontWeight:Number(event.target.value) as Style['fontWeight']})}>
         {captionFontFaces(look.font).map(face=><option key={face} value={face}>{fontFaces[face]}</option>)}
-      </select></label>
+      </EditorSelect></label>
       {word?<label>Word size (%)<TimingField label="Word size (%)" value={(word.style?.scale??1)*100} min={50} max={200} onChange={value=>changeWord({scale:value/100})}/></label>
         :<label>Line size (px)<TimingField label="Line size (px)" value={style.size*sizeBasis/100} min={sizeBasis*.02} max={sizeBasis*.14} onChange={value=>onLine({size:value*100/sizeBasis})}/></label>}
       <label>Text color<input type="color" aria-label={word?'Word text color':'Line text color'} value={look.color}
         onChange={event=>word?changeWord({color:event.currentTarget.value}):onLine({color:event.currentTarget.value})}/></label>
       <label>Highlight color<input type="color" aria-label={word?'Word highlight color':'Line highlight color'} value={look.highlightColor??'#dcfa7b'}
         onChange={event=>word?changeWord({highlightColor:event.currentTarget.value}):onLine({highlightColor:event.currentTarget.value})}/></label>
-      {!word && <label>Layer<select value={style.layer??'front'} onChange={event=>onLine({layer:event.target.value as 'front'|'behind'})}>
+      {!word && <label>Layer<EditorSelect value={style.layer??'front'} onChange={event=>onLine({layer:event.target.value as 'front'|'behind'})}>
         <option value="front">In front of subject</option>
         <option value="behind">Behind subject (masked)</option>
-      </select></label>}
+      </EditorSelect></label>}
       {(['x','y'] as const).map(axis=><label key={axis}>{axis.toUpperCase()} position (%)
         <TimingField label={axis.toUpperCase()+' position (%)'} value={position[axis]*100} min={5} max={95}
           onChange={value=>word?changeWord({position:{x:position.x,y:position.y,[axis]:value/100}}):onLine({[axis]:value/100})}/>
@@ -176,10 +177,10 @@ export function CaptionRowStyle({
         <input ref={brollInput} type="file" accept="image/*,video/mp4,video/webm,video/quicktime" hidden
           onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) onAttachBroll(file,brollIdeas[0]?.keyword);}}/>
         {caption.broll && <>
-          <select aria-label="B-Roll mode" value={caption.broll.mode} onChange={event=>onUpdateBroll?.({mode:event.target.value as 'pip'|'cutaway'})}>
+          <EditorSelect aria-label="B-Roll mode" value={caption.broll.mode} onChange={event=>onUpdateBroll?.({mode:event.target.value as 'pip'|'cutaway'})}>
             <option value="pip">Picture-in-picture</option>
             <option value="cutaway">Full cutaway</option>
-          </select>
+          </EditorSelect>
           <button type="button" onClick={onRemoveBroll} aria-label="Remove B-Roll"><Trash2 size={13}/> Remove</button>
         </>}
       </div>

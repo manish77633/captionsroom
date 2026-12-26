@@ -1,22 +1,25 @@
 'use client';
+import { EditorSelect } from './editor-select';
 import { Fragment, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
+import { ThemeToggle } from '../theme';
+import { CaptionLanguagePicker } from './caption-language-picker';
 import {openRazorpay} from '../razorpay-checkout';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
 import {TimelineCaptionClip,type ClipMode} from './timeline-caption-clip';
 import { ExportProgressCard } from './export-progress';
-import { advancedMotionTemplates, captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
+import { advancedMotionTemplates, videoRatios, captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
 import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
 import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
-import { activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
+import { aspectDimensions, activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
 import { transcriptionLanguageOptions } from '../../../shared/transcription-languages';
 import {notifyGenerationUsage} from '../generation-notify';
 import { Brand } from '../brand';
@@ -426,6 +429,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [exportJobId,setExportJobId]=useState<string>();
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
+  const generationOutput=target==='Hindi'?(script==='Roman Hindi'?(spoken==='mixed Hindi-English'?'hinglish':'roman-hindi'):'hindi-devanagari')
+    :target==='English'?'english':target||'same';
   const showHindiScript=target==='Hindi' || (!target && ['auto','Hindi','mixed Hindi-English'].includes(spoken));
   const subtitleExample=(target || spoken)==='English'?'How are you?':
     showHindiScript && script==='Roman Hindi'?'Aap kaise hain?':
@@ -511,8 +516,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const inspectorWord=wordCue && selectedWord?(wordCue.words??estimateWordTimings(wordCue))[selectedWord.index]:undefined;
   const scopedCaption=styleScope==='selected'?picked:undefined;
   const style=scopedCaption?resolveCaptionStyle(editor.style,scopedCaption):editor.style;
-  const videoHeight=project.height || stageSize.height || 360;
-  const videoWidth=project.width || stageSize.width || 640;
+  const selectedRatio=browserOnly?editor.aspectRatio:undefined;
+  const [videoWidth,videoHeight]=aspectDimensions(project.width || stageSize.width || 640,project.height || stageSize.height || 360,selectedRatio);
   const inspectorCue=picked??active??editor.captions[0];
   const styleSample=scopedCaption ?? {id:'inspector-sample',start:0,end:1,text:''};
   const inspectorStyle=style.templateId?captionPresentation(editor.style,styleSample,videoWidth,videoHeight).style:style;
@@ -842,7 +847,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     setGenerationNotice('');
     const preferences={spoken,script:showHindiScript?script:'original',target:target||undefined};
     if(!previewTranscriber){
-      await persist();await api(path+'/transcribe','POST',preferences);notifyGenerationUsage(queryClient);setPanel('jobs');return;
+      await persist();await api(path+'/transcribe','POST',preferences);setCaptionSetupOpen(false);notifyGenerationUsage(queryClient);setPanel('jobs');return;
     }
     const controller=new AbortController();
     transcriptionController.current=controller;
@@ -1340,7 +1345,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   }
   function openCaptionMask(cue:Caption){
     openCaptionTool(cue,'mask');
-    requestAnimationFrame(()=>document.querySelector<HTMLSelectElement>('.inspector [data-mask-target]')?.focus({preventScroll:true}));
+    requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.inspector [data-mask-target]')?.focus({preventScroll:true}));
   }
   function beginFrameEdit(event:PointerEvent<HTMLElement>,caption:Caption,resize=false){
     if(event.button!==0) return;
@@ -1795,8 +1800,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
 
   const StudioRoot=embedded ? 'div' : 'main';
   return <StudioRoot className="studio">
-    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" onClick={()=>void onReturnToClipper()}>← Back to Clipper</button>}<span className="project-name">{project.name}</span></div>
-      <div className="row editor-nav-actions"><span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
+    <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" aria-label="Back to Clipper" title="Back to Clipper" onClick={()=>void onReturnToClipper()}><ArrowLeft size={15}/><span>Back to Clipper</span></button>}<span className="project-name">{project.name}</span></div>
+      <div className="row editor-nav-actions">{!embedded && <ThemeToggle />}<span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}
           title={preview?'Save draft':'Save'} disabled={busy || mediaBusy || !duration}
           onClick={()=>preview && onFinishProject ? finishProject(true) : void action(persist,false)}><Save size={16}/><span>{preview?'Save draft':'Save'}</span></button>}
@@ -1826,58 +1831,17 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {(!preview || previewTranscriber || onRequestGeneration) && <button type="button" className="caption-generate-toggle"
           aria-expanded={onRequestGeneration?undefined:captionSetupOpen}
           aria-controls={onRequestGeneration?undefined:'caption-generation-options'}
-          disabled={!duration} onClick={onRequestGeneration??(()=>setCaptionSetupOpen(!captionSetupOpen))}><Sparkles size={14}/> Generate</button>}
+          disabled={!duration} onClick={onRequestGeneration??(()=>setCaptionSetupOpen(true))}><Sparkles size={14}/> Generate</button>}
         {onAlign && <button type="button" className="icon-button" aria-label="Fix sync with audio" title="Fix sync with audio"
           disabled={busy || mediaProcessing || !editor.captions.some(cue=>cue.text.trim())}
           onClick={()=>void action(fixAudioSync,false)}><AudioLines size={16}/> <span>Sync</span></button>}
-        <span>{editor.captions.length}</span><button className="icon-button" aria-label="Find and replace captions" aria-expanded={searchOpen} onClick={()=>setSearchOpen(!searchOpen)}><Search size={16}/></button></div>
-        <div className="stack pane-body">
-          {(!preview || previewTranscriber) && duration>0 && <section id="caption-generation-options" className="caption-setup" hidden={!captionSetupOpen}>
-          <div className="stack">
-          <label>Spoken language<select value={spoken} onChange={e=>setSpoken(e.target.value)}>
-            <option value="auto">Auto detect</option><option>Hindi</option><option>English</option><option>mixed Hindi-English</option>
-            <optgroup label="More languages">
-              {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
-            </optgroup>
-          </select></label>
-          <label>Subtitle language<select aria-label="Subtitle language" aria-describedby="subtitle-language-help" value={target} onChange={e=>setTarget(e.target.value)}>
-            <option value="">Same as spoken</option><option>Hindi</option><option>English</option>
-            {transcriptionLanguageOptions.map(({code,label})=><option key={code} value={code}>{label}</option>)}
-          </select></label>
-          <p className="hint" id="subtitle-language-help">Keep the spoken language, or choose another language to translate the subtitles.</p>
-          {showHindiScript && <label>How should Hindi be written?<select aria-label="How should Hindi be written?" value={script} onChange={e=>setScript(e.target.value)}>
-            <option value="original">Use the detected script</option>
-            <option value="Devanagari">Hindi (देवनागरी)</option>
-            <option value="Roman Hindi">Hindi (English letters)</option>
-          </select></label>}
-          {previewTranscriber && !browserBeta && <GenerationUsage usage={usage}/>}
-          {clipError&&<p role="status">{clipError}</p>}
-          {subtitleExample && <p className="caption-language-example" aria-live="polite"><span>Example</span> <strong>{subtitleExample}</strong></p>}
-          <button disabled={busy || mediaProcessing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(j=>j.kind==='transcription') ||
-            Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
-            onClick={()=>{
-              const generate=()=>void action(generateSubtitles,!preview);
-              if(editor.captions.length){
-                showEditorDialog({title:'Regenerate subtitles',description:'If generation succeeds, the new transcript will replace your current captions.',submit:'Regenerate',confirm:generate});
-              }else generate();
-            }}><Sparkles size={16}/> {transcribing?'Generating subtitles…':'Generate subtitles'}</button>
-          {transcribing && <>
-            <p className="hint" role="status">Preparing audio and generating captions…</p>
-            <button onClick={()=>transcriptionController.current?.abort()}>Cancel transcription</button>
-          </>}
-          {generationSeconds!==undefined && <p className="hint">Generation time <span role="timer" aria-label="Generation time">
-            {Math.floor(generationSeconds/60)}:{String(generationSeconds%60).padStart(2,'0')}
-          </span></p>}
-          {onAlign && <>
-            <button disabled={busy} onClick={()=>captionBackup.current?.click()}>Import SRT or JSON</button>
+          {onAlign && <><button type="button" className="icon-button" aria-label="Import captions" title="Import captions (SRT or JSON)" disabled={busy} onClick={()=>captionBackup.current?.click()}><Upload size={14}/></button>
             <input ref={captionBackup} type="file" aria-label="Choose SRT or JSON captions" accept=".srt,.json,application/x-subrip,application/json" hidden onChange={event=>{
               const backup=event.currentTarget.files?.[0];event.currentTarget.value='';
               if(backup) void action(()=>importCaptionBackup(backup),false);
-            }}/>
-          </>}
-          {previewTranscriber && <p className="hint">Review flagged captions against the audio. You can adjust individual word timings.</p>}
-
-          </div></section>}
+            }}/></>}
+        <span>{editor.captions.length}</span><button className="icon-button" aria-label="Find and replace captions" aria-expanded={searchOpen} onClick={()=>setSearchOpen(!searchOpen)}><Search size={16}/></button></div>
+        <div className="stack pane-body">
           {generationNotice && <p className="hint row spaced" role="status">{generationNotice}<button aria-label="Dismiss generation result"
             onClick={()=>setGenerationNotice('')}><X size={14}/></button></p>}
           {aligning && <><p className="hint" role="status">Matching captions to the original speech. The first run may download models.</p>
@@ -1888,14 +1852,12 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           </span></p>}
           {!editor.captions.length && <button disabled={!duration} onClick={add}><Plus size={16}/> Add</button>}
           {!!editor.captions.length && <div className="caption-emoji-bar" role="group" aria-label="Caption quick actions">
-            <button type="button" title="Automatically emphasize key words across all captions" onClick={applyAutoEmphasisAll}>
-              <Sparkles size={13}/> Auto emphasis{emphasizedWordCount?` (${emphasizedWordCount})`:''}
+            <button type="button" aria-pressed={emphasizedWordCount>0} title={emphasizedWordCount?'Clear emphasis from all captions':'Automatically emphasize key words across all captions'} onClick={emphasizedWordCount?clearAllEmphasis:applyAutoEmphasisAll}>
+              {emphasizedWordCount?<X size={13}/>:<Sparkles size={13}/>} {emphasizedWordCount?'Clear emphasis':'Auto emphasis'}
             </button>
-            {emphasizedWordCount>0 && <button type="button" title="Clear all emphasized words" onClick={clearAllEmphasis}>
-              <X size={13}/> Clear emphasis
-            </button>}
-            <button type="button" onClick={addAllEmojis}><Smile size={14}/> Add emojis</button>
-            {anyEmoji && <button type="button" onClick={removeAllEmojis}><X size={14}/> Remove emojis</button>}
+            <button type="button" aria-pressed={anyEmoji} title={anyEmoji?'Remove emojis from all captions':'Add suggested emojis to captions'} onClick={anyEmoji?removeAllEmojis:addAllEmojis}>
+              {anyEmoji?<X size={14}/>:<Smile size={14}/>} {anyEmoji?'Remove emojis':'Add emojis'}
+            </button>
             {emojiNotice && <span className="hint" role="status">{emojiNotice}</span>}
           </div>}
           {!!editor.captions.length && <details className="caption-setup caption-command-group"><summary><Scissors size={15}/> Timing tools</summary><div className="stack">
@@ -1953,7 +1915,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               <div className="caption-row-actions" role="group" aria-label="Caption actions">
                 <button type="button" aria-label="Edit line or word style" title="Edit caption and style" data-active={hasLineOverride} aria-expanded={panel==='caption-tools' && captionTool==='line' && picked?.id===c.id} onClick={()=>openCaptionTool(c,'line')}><Pencil size={15}/></button>
                 {onGenerateMask && <button type="button" aria-label="Mask caption" title="Mask a word or this line" data-active={Boolean(c.subjectAccent)} aria-expanded={panel==='caption-tools' && captionTool==='mask' && picked?.id===c.id} onClick={()=>openCaptionMask(c)}><Layers size={15}/></button>}
-                <button type="button" aria-label="Curve caption" title="Curve this caption" onClick={()=>openCaptionTool(c,'curve')}><Spline size={15} aria-hidden="true" style={{rotate:'45deg'}}/></button>
+                <button type="button" aria-label="Curve caption" title="Curve this caption" onClick={()=>openCaptionTool(c,'curve')}><Spline size={15} aria-hidden="true"/></button>
                 <button type="button" aria-label="Caption timing" title="Edit caption and word timings" onClick={()=>openCaptionTool(c,'timing')}><Clock3 size={15}/></button>
                 <button type="button" aria-label="Line template" title="Choose a template for this line" onClick={()=>{setSelected(c.id);setSelectedWord(undefined);setStyleScope('selected');setPanel('templates');setCompactPane('inspector');jump(c.start);}}><LayoutGrid size={15}/></button>
               </div>
@@ -2048,6 +2010,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             onClick={onFinishProject || !preview ? replaceVideo : onChooseVideo}><RefreshCw size={16}/></button>}
           <SafeViewControl profile={safeProfile} active={safeVisible} opacity={guideOpacity}
             onToggle={()=>setSafeVisible(visible=>!visible)} onSelect={profile=>{setSafeProfile(profile);setSafeVisible(true);}} onOpacity={setGuideOpacity}/>
+          {browserOnly && <EditorSelect className="preview-ratio" aria-label="Video aspect ratio" value={selectedRatio??''}
+            onChange={event=>edit({...store.getState().editor,aspectRatio:(event.target.value||undefined) as Editor['aspectRatio']})}>
+            <option value="">Original</option>
+            {videoRatios.map(ratio=><option key={ratio} value={ratio}>{ratio}</option>)}
+          </EditorSelect>}
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
           {active && <button type="button" aria-label="Edit on video" title="Edit on video" onClick={()=>{video.current?.pause();setFrameText({id:active.id,text:active.text});}}><Pencil size={15}/></button>}
           <button type="button" className="accent preview-export" aria-label="Export" title="Export"
@@ -2057,8 +2024,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           {onRemoveVideo && <button type="button" className="preview-remove" aria-label="Remove video" title="Remove video" disabled={mediaBusy || busy || mediaProcessing} onClick={onRemoveVideo}><Trash2 size={15}/></button>}
         </div>}
         <div className="monitor-body">
-        {project.video ? <div className="frame" ref={stage} style={{aspectRatio:project.width+'/'+project.height,
-          width:'min(100%, calc(var(--frame-height-limit, 450px) * '+((project.width || 1)/(project.height || 1))+'))'}}>
+        {project.video ? <div className="frame" ref={stage} data-reframed={Boolean(selectedRatio) || undefined} style={{aspectRatio:videoWidth+'/'+videoHeight,
+          width:'min(100%, calc(var(--frame-height-limit, 450px) * '+(videoWidth/videoHeight)+'))'}}>
           <div className="video-picture" style={pictureStyle}>
           <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback} loop={repeatPlayback}
             onClick={togglePlayback} style={{cursor:'pointer'}}
@@ -2184,9 +2151,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               onVolume={value=>{setMonitorVolume(value);setMonitorMuted(false);}} onToggleMute={()=>setMonitorMuted(!monitorMuted)}/>
             <output className="preview-clock" aria-label="Playback time">{time(timecode).split('.')[0]} / {time(duration).split('.')[0]}</output>
             <label className="preview-icon-select" title="Playback speed"><Gauge size={16} aria-hidden="true"/>
-              <select value={playbackRate} aria-label="Playback speed" onChange={e=>setPlaybackRate(Number(e.target.value))}>
+              <EditorSelect value={playbackRate} aria-label="Playback speed" onChange={e=>setPlaybackRate(Number(e.target.value))}>
                 {[.5,.75,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
-              </select>
+              </EditorSelect>
             </label>
             <button type="button" className="preview-fullscreen" aria-label={fullscreen || theater?'Exit fullscreen':'Fullscreen preview'}
               title={fullscreen || theater?'Exit fullscreen':'Fullscreen preview'} onClick={()=>{
@@ -2203,9 +2170,29 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       <PaneDivider label="Resize mobile preview" axis="y" className="mobile-pane-divider"
         value={mobilePreviewHeight} min={minMobilePreview} max={maxMobilePreview}
         onResize={height=>{if(mobilePaneSpace) setMobilePreviewShares(previous=>({...previous,[mobileLayout]:height/mobilePaneSpace}));}}/>
-      <div className="studio-pane-picker" ref={mobilePanePicker} role="group" aria-label="Workspace panel">
-        {([['captions','Captions',Captions],['timeline','Timeline',Clapperboard],['inspector','Inspector',Type]] as const).map(([id,label,Icon])=>
-          <button key={id} type="button" aria-pressed={compactPane===id} onClick={()=>setCompactPane(id)}><Icon aria-hidden="true" size={14}/>{label}</button>)}
+      <button type="button" className="mobile-timeline-shortcut" aria-pressed={compactPane==='timeline'}
+        disabled={Boolean(localExportProgress)} onClick={()=>{setExportOpen(false);setCompactPane('timeline');}}>
+        <Clapperboard size={13} aria-hidden="true"/> Timeline
+      </button>
+      <div className="studio-pane-picker mobile-editor-tools" ref={mobilePanePicker} role="group" aria-label="Mobile editor tools">
+        {([
+          ['captions','Captions',Captions], ['style','Text',Type], ['templates','Templates',LayoutTemplate],
+          ['audio','Audio Cleaning',AudioLines], ['mask','Masking',Layers], ['transitions','Transitions',Clapperboard],
+        ] as const).map(([id,label,Icon])=>{
+          const pressed=!exportOpen && (id==='captions'?compactPane==='captions':
+            compactPane==='inspector' && (id==='mask'?panel==='caption-tools' && captionTool==='mask':panel===id));
+          return <button key={id} type="button" aria-pressed={pressed} disabled={Boolean(localExportProgress)} onClick={()=>{
+            setExportOpen(false);
+            if(id==='captions'){setClipperRail('captions');setCompactPane('captions');return;}
+            setCompactPane('inspector');
+            setSelectedWord(undefined);
+            if(id==='mask'){
+              const cue=picked ?? active ?? editor.captions[0];
+              if(cue) openCaptionMask(cue);
+              else {setCaptionTool('mask');setPanel('caption-tools');}
+            }else setPanel(id);
+          }}><Icon aria-hidden="true" size={15}/><span>{label}</span></button>;
+        })}
       </div>
       <PaneDivider label="Resize inspector panel" axis="x" direction={-1} value={effectiveInspectorWidth} min={minInspectorWidth} max={maxInspectorWidth} onResize={setInspectorWidth}/>
       <aside className="panel inspector">
@@ -2222,30 +2209,30 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         </div>
         <div className="stack pane-body inspector-body">
           {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope">
-            <label>Apply styles to<select value={scopedCaption?'selected':'all'} onChange={e=>{
+            <label>Apply styles to<EditorSelect value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
               if(scope==='selected'&&picked) jump(picked.start);
             }}>
               <option value="all">Whole project</option><option value="selected" disabled={!picked}>Selected caption</option>
-            </select></label>
+            </EditorSelect></label>
             {scopedCaption && <p className="hint">{scopedCaption.style?'Caption style override':'Using project style'} · {time(scopedCaption.start)}</p>}
-            {(panel==='style' || panel==='templates') && <label>Playback layout<select value={style.displayLayout??'template'}
+            {(panel==='style' || panel==='templates') && <label>Playback layout<EditorSelect value={style.displayLayout??'template'}
               onChange={event=>writeStyle({displayLayout:event.target.value as Style['displayLayout']})}>
               <option value="template">Use template layout</option><option value="full">Full phrase</option>
               <option value="single">Word by word</option>
               <option value="stack1">1 row</option><option value="stack2">2-row stack</option>
               <option value="stack3">3-row stack</option><option value="stack4">4-row stack</option>
-            </select></label>}
+            </EditorSelect></label>}
             {(panel==='style' || panel==='templates') && <label>Words per row
-              <select value={style.displayLayout?.startsWith('stack')?style.wordsPerRow??3:''}
+              <EditorSelect value={style.displayLayout?.startsWith('stack')?style.wordsPerRow??3:''}
                 onChange={event=>writeStyle(event.target.value?{
                   displayLayout:style.displayLayout?.startsWith('stack')?style.displayLayout:'stack1',
                   wordsPerRow:Number(event.target.value),
                 }:{displayLayout:'template',wordsPerRow:3})}>
                 <option value="">Auto</option>
                 {Array.from({length:8},(_,i)=><option key={i} value={i+1}>{i+1} {i?'words':'word'}</option>)}
-              </select>
+              </EditorSelect>
             </label>}
             {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
               onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
@@ -2262,6 +2249,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
             hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>}
 
+          {panel==='caption-tools' && captionTool==='mask' && !picked &&
+            <section aria-label="Masking settings"><h3>Masking</h3><p className="hint">Add a caption to choose a word or line to place behind the subject.</p>
+              <button type="button" disabled={!duration} onClick={add}>Add caption</button></section>}
           {panel==='caption-tools' && picked && (()=>{const c=picked;const index=editor.captions.indexOf(c);return <section className="caption-inspector-card" aria-label="Caption settings">
             <header className="caption-inspector-heading"><div><small>Caption {index+1} · {time(c.start)}</small><h3>{{line:'Text and style',curve:'Curve',timing:'Timing',mask:'Mask'}[captionTool]}</h3></div>
               <button type="button" title="Close caption settings" aria-label="Close caption settings" onClick={()=>setPanel('style')}><X size={15}/></button></header>
@@ -2358,10 +2348,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               const caption=scopedCaption ?? active ?? picked ?? editor.captions[0];
               if(caption){jump(caption.start);void video.current?.play().catch(()=>{});}
             }}/>}
-          {panel==='audio' && <section className="audio-cleanup">
+            {panel==='audio' && <section className="audio-cleanup">
             <AudioLines size={24} aria-hidden="true"/>
-            <h3>Audio enhancement</h3>
-            <p className="hint">Reduce steady background noise and even out speech volume with local audio processing.</p>
+            <h3>Clear audio</h3>
+            <p className="hint">Local cleanup cuts low rumble, soft-gates quiet noise, and evens speech volume with 3:1 compression. It helps with steady noise; changing background sounds are not fully removed.</p>
             {onCleanAudio ? <>
               <button type="button" className="accent" disabled={busy || mediaProcessing || transcribing || aligning || !duration}
                 onClick={()=>cleanedVideo?switchAudio(!useCleanAudio):void cleanAudio()}>
@@ -2408,11 +2398,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               <button aria-pressed={templateSource==='built-in' && advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(true);}}>Advanced</button>
               <button aria-pressed={templateSource==='saved'} onClick={()=>setTemplateSource('saved')}>My presets</button>
             </div>
-            <label>Filter by effect<select value={templateEffect} onChange={e=>setTemplateEffect(e.target.value)}>
+            <label>Filter by effect<EditorSelect value={templateEffect} onChange={e=>setTemplateEffect(e.target.value)}>
               <option value="">All effects</option><option value="box">Glass &amp; backgrounds</option>
               <option value="word">Word focus</option><option value="light">Glow &amp; depth</option>
               <option value="curve">Curved text</option>
-            </select></label>
+            </EditorSelect></label>
             <label>Find a template<input type="search" value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)} /></label>
             <div className="inspector-preset-actions">
               <button disabled={busy || (!preview && !account.data)} onClick={()=>{
@@ -2557,15 +2547,15 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             {exportJob?.status==='failed' && <p className="error" role="alert">{exportJob.error || 'MP4 export failed. Try again.'}</p>}
             <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'For a faster export, choose High or Standard quality and a lower resolution or frame rate.'}</p>
             {preview && !previewExporter ? <Link href="/signup" className="button accent">Create an account</Link> : <>
-            <label>Resolution<select disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
+            <label>Resolution<EditorSelect disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
               {resolutions.map(value=><option key={value} value={value}>{value==='original'?(policy?`Match source (up to ${policy.maxShortEdge===2160?'4K':policy.maxShortEdge+'p'})`:'Original'):value==='4k'?'4K':value+'p'}</option>)}
-            </select></label>
-            <label>Frame rate<select disabled={busy} value={fps} onChange={e=>setFps(e.target.value as ExportOptions['fps'])}>
+            </EditorSelect></label>
+            <label>Frame rate<EditorSelect disabled={busy} value={fps} onChange={e=>setFps(e.target.value as ExportOptions['fps'])}>
               {frameRates.map(value=><option key={value} value={value}>{value==='source'?(policy?`Match source (up to ${policy.maxFps} fps)`:'Match source'):value+' fps'}</option>)}
-            </select></label>
-            <label>Quality<select disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as ExportOptions['quality'])}>
+            </EditorSelect></label>
+            <label>Quality<EditorSelect disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as ExportOptions['quality'])}>
               {qualities.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
-            </select></label>
+            </EditorSelect></label>
             {clipError&&<p role="status">{clipError}</p>}
             {preview && previewExporter && playbackRate!==1 && <label>
               <input type="checkbox" checked={exportAtPreviewSpeed} onChange={e=>setExportAtPreviewSpeed(e.target.checked)} disabled={busy}/>
@@ -2599,6 +2589,56 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         </section>}
       </aside>
     </div>
+    <Dialog.Root open={!onRequestGeneration && captionSetupOpen} onOpenChange={setCaptionSetupOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="overlay" />
+        <Dialog.Content id="caption-generation-options" className="panel modal caption-generation-modal" aria-describedby="caption-generation-description">
+          <header className="caption-generation-heading">
+            <div><Dialog.Title>Generate subtitles</Dialog.Title>
+              <Dialog.Description id="caption-generation-description">Choose the spoken language and how you want subtitles written.</Dialog.Description></div>
+            <Dialog.Close asChild><button type="button" aria-label="Close generation settings"><X size={17}/></button></Dialog.Close>
+          </header>
+          <div className="caption-generation-fields">
+            <CaptionLanguagePicker label="Spoken language" value={spoken} onChange={setSpoken} primary={[
+              {code:'auto',label:'Auto detect'}, {code:'Hindi',label:'Hindi'}, {code:'English',label:'English'},
+              {code:'mixed Hindi-English',label:'Hinglish (Hindi + English)'},
+            ]}/>
+            <CaptionLanguagePicker label="Subtitle output" value={generationOutput} primary={[
+              {code:'same',label:'Same as spoken'}, {code:'hinglish',label:'Hinglish (English letters)'},
+              {code:'hindi-devanagari',label:'Hindi (देवनागरी)'}, {code:'roman-hindi',label:'Hindi (English letters)'},
+              {code:'english',label:'English'},
+            ]} onChange={value=>{
+              if(value==='same'){setTarget('');setScript('original');}
+              else if(value==='hindi-devanagari'){setTarget('Hindi');setScript('Devanagari');}
+              else if(value==='roman-hindi'){setTarget('Hindi');setScript('Roman Hindi');}
+              else if(value==='hinglish'){setSpoken('mixed Hindi-English');setTarget('Hindi');setScript('Roman Hindi');}
+              else if(value==='english'){setTarget('English');setScript('original');}
+              else {setTarget(value);setScript('original');}
+            }}/>
+            <p className="hint">Auto detect identifies speech language. English-letter Hindi keeps Hindi words in Roman script; Hinglish keeps spoken English words unchanged.</p>
+            {subtitleExample && <p className="caption-language-example" aria-live="polite"><span>Output example</span><strong>{subtitleExample}</strong></p>}
+            {previewTranscriber && !browserBeta && <GenerationUsage usage={usage}/>}
+            {clipError && <p role="status">{clipError}</p>}
+            {problem && <p className="error" role="alert">{problem}</p>}
+            {transcribing && <p className="hint" role="status">Preparing audio and generating captions…</p>}
+            {transcribing && generationSeconds!==undefined && <p className="hint">Elapsed <span role="timer" aria-label="Generation time">
+              {Math.floor(generationSeconds/60)}:{String(generationSeconds%60).padStart(2,'0')}
+            </span></p>}
+            <div className="row caption-generation-actions">
+              {transcribing ? <button type="button" onClick={()=>transcriptionController.current?.abort()}>Cancel generation</button>
+                : <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>}
+              <button type="button" className="accent" disabled={busy || mediaProcessing || transcribing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(job=>job.kind==='transcription') ||
+                Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
+                onClick={()=>{
+                  const generate=()=>void action(generateSubtitles,!preview);
+                  if(editor.captions.length){setCaptionSetupOpen(false);showEditorDialog({title:'Regenerate subtitles',description:'If generation succeeds, the new transcript will replace your current captions.',submit:'Regenerate',confirm:generate});}
+                  else generate();
+                }}><Sparkles size={15}/>{transcribing?'Generating subtitles…':editor.captions.length?'Regenerate subtitles':'Generate subtitles'}</button>
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
     <Dialog.Root open={editorDialog!==null} onOpenChange={open=>{if(!open) setEditorDialog(null);}}>
       <Dialog.Portal>
         <Dialog.Overlay className="overlay"/>

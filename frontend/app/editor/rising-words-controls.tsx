@@ -1,3 +1,4 @@
+import { EditorSelect } from './editor-select';
 import {fonts,templates,type Style} from '../../../shared/editor';
 import {Measurement,Section} from './text-inspector';
 
@@ -13,12 +14,12 @@ export function RisingWordsControls({style,settings,onChange}:{
       onChange={value=>change({[key]:value/multiplier})} onReset={()=>change({[key]:preset.risingWords[key]})}/>;
   return <div className="text-inspector" aria-label="Rising Words settings">
     <Section title="Layout and type">
-      <label className="text-control">Lines per block<select value={settings.lines}
-        onChange={event=>change({lines:event.target.value==='1'?1:2})}><option value="1">1</option><option value="2">2</option></select></label>
-      <label className="text-control">Font family<select value={style.font}
+      <label className="text-control">Lines per block<EditorSelect value={settings.lines}
+        onChange={event=>change({lines:event.target.value==='1'?1:2})}><option value="1">1</option><option value="2">2</option></EditorSelect></label>
+      <label className="text-control">Font family<EditorSelect value={style.font}
         onChange={event=>onChange({font:event.target.value as Style['font'],fontWeight:null})}>
         {fonts.map(font=><option key={font}>{font}</option>)}
-      </select></label>
+      </EditorSelect></label>
       <div className="text-segment" role="group" aria-label="Typeface">
         <button type="button" aria-pressed={style.italic} onClick={()=>onChange({italic:!style.italic})}>Italic</button>
         <button type="button" aria-pressed={style.bold} onClick={()=>onChange({bold:!style.bold,fontWeight:null})}>Bold</button>
@@ -33,8 +34,8 @@ export function RisingWordsControls({style,settings,onChange}:{
         onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:preset.y})}/>
     </Section>
     <Section title="Fill and spotlight">
-      <label className="text-control">Fill type<select value={settings.fill}
-        onChange={event=>change({fill:event.target.value==='solid'?'solid':'gradient'})}><option value="solid">Solid</option><option value="gradient">Gradient</option></select></label>
+      <label className="text-control">Fill type<EditorSelect value={settings.fill}
+        onChange={event=>change({fill:event.target.value==='solid'?'solid':'gradient'})}><option value="solid">Solid</option><option value="gradient">Gradient</option></EditorSelect></label>
       <label className="text-control">Colour 1<input type="color" value={style.color} onChange={event=>onChange({color:event.target.value})}/></label>
       {settings.fill==='gradient' && <>
         <label className="text-control">Colour 2<input type="color" value={settings.color2} onChange={event=>change({color2:event.target.value})}/></label>

@@ -1,4 +1,5 @@
 'use client';
+import { EditorSelect } from './editor-select';
 
 import {useState} from 'react';
 import {
@@ -37,14 +38,14 @@ export function CaptionPresentationControls({caption,onChange}:{caption:Caption;
     <summary>Grouping and emphasis</summary>
     <div className="caption-tools-fields caption-presentation-controls">
       <div className="caption-presentation-selects">
-        <label>Cue tag<select value={caption.tag??'none'} onChange={event=>{
+        <label>Cue tag<EditorSelect value={caption.tag??'none'} onChange={event=>{
           const tag=cueTags.find(value=>value===event.target.value);
           if(tag) onChange({tag:tag==='none'?undefined:tag});
-        }}>{cueTags.map(tag=><option key={tag} value={tag}>{tagText[tag]}</option>)}</select></label>
-        <label>Grouping override<select value={caption.groupingMode??''} onChange={event=>{
+        }}>{cueTags.map(tag=><option key={tag} value={tag}>{tagText[tag]}</option>)}</EditorSelect></label>
+        <label>Grouping override<EditorSelect value={caption.groupingMode??''} onChange={event=>{
           const groupingMode=cueGroupingModes.find(value=>value===event.target.value);
           onChange({groupingMode});
-        }}><option value="">Use template</option>{cueGroupingModes.map(mode=><option key={mode} value={mode}>{groupingText[mode]}</option>)}</select></label>
+        }}><option value="">Use template</option>{cueGroupingModes.map(mode=><option key={mode} value={mode}>{groupingText[mode]}</option>)}</EditorSelect></label>
       </div>
       {words.length>0&&<>
         <label>Keywords or names<input value={keywords} maxLength={500} placeholder="Separate with commas"
@@ -55,10 +56,10 @@ export function CaptionPresentationControls({caption,onChange}:{caption:Caption;
         <div className="caption-emphasis-list">
           {words.map((word,index)=><label key={index}>
             <span className="caption-mark" data-emphasis={current[index]}>{word}</span>
-            <select value={current[index]} aria-label={`Emphasis for ${word} ${index+1}`} onChange={event=>{
+            <EditorSelect value={current[index]} aria-label={`Emphasis for ${word} ${index+1}`} onChange={event=>{
               const value=wordEmphasis.find(option=>option===event.target.value);
               if(value) apply(current.map((selected,i)=>i===index?value:selected));
-            }}>{wordEmphasis.map(value=><option key={value} value={value}>{emphasisText[value]}</option>)}</select>
+            }}>{wordEmphasis.map(value=><option key={value} value={value}>{emphasisText[value]}</option>)}</EditorSelect>
           </label>)}
         </div>
       </>}

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Captions, Clapperboard, Scissors } from 'lucide-react';
 import { api } from './api';
-import { ThemeSelect, ThemeToggle } from './theme';
+import { ThemeToggle } from './theme';
 import { PreviewWorkspace } from './preview/workspace';
 import {
   ClipWorkflowSection,
@@ -30,11 +30,11 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
         <Link href="/clip"><Scissors size={12} aria-hidden="true"/>Clipper</Link>
       </nav>
       <div className={s.navActions}>
-        <ThemeToggle compact />
+        <ThemeToggle />
         {!account.data && <Link href="/login">Sign in</Link>}
         <Link className={s.primary} href={studio}>Open Studio</Link>
       </div>
-      <div className={s.mobileTheme}><ThemeSelect /></div>
+      <div className={s.mobileTheme}><ThemeToggle /></div>
     </header>
     <main>
       <section className={s.hero} aria-labelledby="landing-title">

@@ -1,3 +1,4 @@
+import { EditorSelect } from './editor-select';
 import { useState } from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, CircleMinus, Feather, Focus, Play, Scan, Sparkles, Waves, Wind } from 'lucide-react';
 import { captionAppearances, captionTransitions, type Style } from '../../../shared/editor';
@@ -27,9 +28,9 @@ export function TransitionInspector({style,onChange,onPreview,canPreview}:{
     <div className="row spaced"><strong>{words?'Word animation':phases[phase]}</strong>
       <button type="button" disabled={!canPreview} onClick={onPreview}><Play size={13}/> Preview</button>
     </div>
-    {words ? <label>Appearance<select value={style.appearance??'phrase'} onChange={e=>onChange({appearance:e.target.value as Style['appearance']})}>
+    {words ? <label>Appearance<EditorSelect value={style.appearance??'phrase'} onChange={e=>onChange({appearance:e.target.value as Style['appearance']})}>
       {Object.entries(captionAppearances).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-    </select></label> : <>
+    </EditorSelect></label> : <>
       <div className="transition-grid" role="group" aria-label={phases[phase]+' effects'}>
         {(Object.entries(effects) as [keyof typeof transitionIcons,string][]).map(([effect,label])=>{
           const Icon=transitionIcons[effect];

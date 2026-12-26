@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
 import { AccountMenu } from './account-menu';
+import { ThemeToggle } from '../theme';
 import { DashboardSwitch } from './dashboard-switch';
 export { Avatar } from './account-menu';
 import './studio.css';
@@ -123,6 +124,7 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
           <DashboardSwitch active={path.startsWith('/clipper') ? 'clipper' : 'captioner'} />
         </div>
         <div className="desk-toolbar-end">
+          <ThemeToggle />
           <div className="desk-toolbar-desktop-action">
             {workspace ? workspace.action : account && <Link href="/subscription?tab=web" className="desk-button desk-primary">Upgrade <ArrowUpRight size={15}/></Link>}
           </div>
