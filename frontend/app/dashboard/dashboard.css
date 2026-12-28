@@ -20,3 +20,44 @@
   .my-dashboard-panel dt { font-size:10.5px; }
   .my-dashboard-panel dd { font-size:12.5px; }
 }
+
+.my-dashboard {
+  gap: clamp(14px, 2vw, 24px);
+}
+.my-dashboard > .desk-section-head {
+  background: #181a1f;
+  border-radius: 12px;
+  padding: clamp(16px, 2.5vw, 32px);
+}
+.my-dashboard h1 {
+  font-size: clamp(25px, 3vw, 42px);
+  font-weight: 680;
+  letter-spacing: -.04em;
+}
+.my-dashboard-panel {
+  background: #15161a;
+  border-radius: 12px;
+  padding: clamp(14px, 2vw, 24px);
+}
+.my-dashboard-panel dl { gap: 8px; }
+.my-dashboard-panel dl div {
+  background: #202229;
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.my-dashboard-panel dd { font-size: clamp(14px, 1.5vw, 20px); font-weight: 620; }
+html[data-theme="light"] .my-dashboard > .desk-section-head,
+html[data-theme="light"] .my-dashboard-panel { background: #fff; }
+html[data-theme="light"] .my-dashboard-panel dl div { background: #eff1f5; }
+
+.my-dashboard button[aria-pressed="true"] {
+  background: #292e39;
+  border-color: transparent;
+  color: #dbe4f6;
+}
+html[data-theme="light"] .my-dashboard button[aria-pressed="true"] {
+  background: #e6ebf4;
+  color: #263448;
+}

@@ -1,8 +1,10 @@
 'use client';
 
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {ArrowDown,ArrowUp,GripVertical,RotateCcw} from 'lucide-react';
+import {ArrowDown,ArrowUp,GripVertical,RotateCcw,Trash2,Play} from 'lucide-react';
 import {useRef,useState} from 'react';
+import {defaultStyle,templates} from '../../../shared/editor';
+import {TemplateSample} from '../editor/template-gallery';
 import {getTemplate} from '../../../shared/templates';
 import {
   defaultSectionOrder,
@@ -28,6 +30,7 @@ export function TemplateOrderEditor(){
   const query=useQuery({queryKey:templateOrderQueryKey,queryFn:()=>api<TemplateOrderSettings>('/template-order'),retry:false});
   const [draft,setDraft]=useState<TemplateOrderSettings>();
   const [group,setGroup]=useState<TemplateSection>('presets');
+  const [playing,setPlaying]=useState<string>();
   const [status,setStatus]=useState('');
   const dragIndex=useRef<number|null>(null);
   const [dropIndex,setDropIndex]=useState<number|null>(null);
@@ -37,13 +40,13 @@ export function TemplateOrderEditor(){
     onSuccess:value=>{
       client.setQueryData(templateOrderQueryKey,value);
       setDraft(undefined);
-      setStatus('Template order and sections saved.');
+      setStatus('Template gallery changes saved.');
     },
   });
 
   if(!settings) return <p role={query.error?'alert':'status'}>{query.error?message(query.error):'Loading template order…'}</p>;
 
-  const sections=resolveGallerySections(settings);
+  const sections=resolveGallerySections(settings,true);
   const layout={
     presets:sections.presets.map(entry=>entry.key),
     motion:sections.motion.map(entry=>entry.key),
@@ -51,7 +54,7 @@ export function TemplateOrderEditor(){
   const currentList=layout[group];
   const sectionOrder=sections.sectionOrder;
 
-  function commit(nextSectionOrder:TemplateSection[],nextLayout:{presets:string[];motion:string[]}){
+  function commit(nextSectionOrder:TemplateSection[],nextLayout:{presets:string[];motion:string[]}, removed=settings?.removed??[]){
     if(!settings) return;
     const flat=layoutToOrderLists(nextLayout);
     setDraft({
@@ -60,6 +63,7 @@ export function TemplateOrderEditor(){
       motion:flat.motion,
       sectionOrder:nextSectionOrder,
       layout:nextLayout,
+      removed,
     });
     setStatus('');
     save.reset();
@@ -91,7 +95,7 @@ export function TemplateOrderEditor(){
     commit([...defaultSectionOrder],{
       presets:defaultTemplateOrder.presets.map(presetKey),
       motion:defaultTemplateOrder.motion.map(motionKey),
-    });
+    },[]);
   }
   function switchGroup(next:TemplateSection){
     dragIndex.current=null;
@@ -103,7 +107,7 @@ export function TemplateOrderEditor(){
     <div className="owner-heading">
       <p>Manage template section order, move any template between sections, and drag rows to set exact positions shown in the editor.</p>
       <button type="button" className="desk-button desk-primary" disabled={!draft || save.isPending}
-        onClick={()=>save.mutate(settings)}>{save.isPending?'Saving…':'Save order'}</button>
+        onClick={()=>save.mutate(settings)}>{save.isPending?'Saving…':'Save changes'}</button>
     </div>
 
     <div className="owner-form">
@@ -132,6 +136,8 @@ export function TemplateOrderEditor(){
       {currentList.map((key,index)=>{
         const entry=parseTemplateKey(key);
         const name=entry?.kind==='motion'?getTemplate(entry.id)?.name??entry.id:entry?.id??key;
+        const removed=settings.removed?.includes(key)??false;
+        const previewStyle=entry?.kind==='preset'?templates[entry.id]:{...defaultStyle,templateId:entry?.id as typeof defaultStyle.templateId};
         const kindLabel=entry?.kind==='motion'?'Motion':'Preset';
         return <li key={key} data-drop-target={dropIndex===index || undefined}
           onDragOver={event=>{
@@ -151,8 +157,13 @@ export function TemplateOrderEditor(){
             onDragEnd={()=>{dragIndex.current=null;setDropIndex(null);}}>
             <GripVertical size={18} aria-hidden="true"/>
           </span>
+          <button type="button" className="owner-template-preview" aria-label={'Play preview for '+name}
+            aria-pressed={playing===key} onClick={()=>setPlaying(playing===key?undefined:key)}>
+            <TemplateSample style={previewStyle} active={playing===key}/>
+            {playing!==key && <Play size={14} aria-hidden="true"/>}
+          </button>
           <span className="owner-template-name">
-            {name} <small className="owner-template-kind">{kindLabel}</small>
+            {name} <small className="owner-template-kind">{kindLabel}{removed?' · Removed':''}</small>
           </span>
           <label className="owner-template-section-select" aria-label={'Section for '+name}>
             <select value={group} disabled={save.isPending}
@@ -161,6 +172,11 @@ export function TemplateOrderEditor(){
               <option value="motion">{sectionLabels.motion}</option>
             </select>
           </label>
+          <button type="button" className="desk-button" disabled={save.isPending}
+            aria-label={(removed?'Restore ':'Remove ')+name}
+            onClick={()=>commit(sectionOrder,layout,removed?(settings.removed??[]).filter(id=>id!==key):[...(settings.removed??[]),key])}>
+            {removed?<RotateCcw size={15}/>:<Trash2 size={15}/>} {removed?'Restore':'Remove'}
+          </button>
           <div className="owner-template-arrows">
             <button type="button" className="desk-button" title="Move up" aria-label={'Move '+name+' up'}
               disabled={save.isPending || index===0} onClick={()=>moveItem(index,index-1)}><ArrowUp size={16}/></button>

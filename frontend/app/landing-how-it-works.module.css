@@ -1,0 +1,1382 @@
+.section {
+  --hiw-base: var(--base, #0b0e15);
+  --hiw-card: var(--surface, #141926);
+  --hiw-inset: var(--inset, #10141f);
+  --hiw-border: var(--line, #252d40);
+  --hiw-blue: var(--blue, #4c7dff);
+  --hiw-sky: var(--sky, #8fb4ff);
+  --hiw-amber: var(--amber, #ffb547);
+  --hiw-text: var(--ink, #eef1f8);
+  --hiw-muted: var(--muted, #9aa4bc);
+  --hiw-dim-title: color-mix(in srgb, var(--ink, #eef1f8) 76%, var(--muted, #9aa4bc));
+  --hiw-dim-text: color-mix(in srgb, var(--muted, #9aa4bc) 86%, var(--base, #0b0e15));
+  --hiw-mint: #a8ffcf;
+  --hiw-mint-ink: #102c22;
+
+  position: relative;
+  width: 100%;
+  background: var(--hiw-base);
+  color: var(--hiw-text);
+  font-family: 'Inter Variable', 'Inter', 'Noto Sans Devanagari', sans-serif;
+  scroll-margin-top: 96px;
+}
+
+.inner {
+  width: min(100% - 32px, 1200px);
+  margin-inline: auto;
+  padding-block: clamp(56px, 7vw, 96px);
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 48px;
+  align-items: center;
+}
+
+@media (min-width: 768px) {
+  .pinned {
+    min-height: 100svh;
+    display: flex;
+    align-items: center;
+  }
+
+  .pinned .inner {
+    padding-block: 88px 32px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1080px) {
+  .inner {
+    gap: 28px;
+  }
+}
+
+/* Left rail (5 cols) */
+.left {
+  grid-column: span 5;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.eyebrowIcon {
+  color: var(--hiw-sky);
+  margin-bottom: 12px;
+  flex: none;
+}
+
+.heading {
+  margin: 0;
+  font: 760 clamp(38px, 4.4vw, 56px) / 1.04 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
+  letter-spacing: -0.04em;
+  color: var(--hiw-text);
+  text-wrap: balance;
+}
+
+.lead {
+  margin: 12px 0 28px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--hiw-muted);
+}
+
+/* Steps list */
+.steps {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.railTrack,
+.railFill {
+  position: absolute;
+  left: 19px;
+  top: var(--hiw-rail-top, 38px);
+  width: 2px;
+  height: var(--hiw-rail-len, calc(100% - 76px));
+  pointer-events: none;
+  border-radius: 999px;
+}
+
+.railTrack {
+  background: var(--hiw-border);
+}
+
+.railFill {
+  background: var(--hiw-amber);
+  transform-origin: top center;
+  transform: scaleY(var(--hiw-rail-progress, 0));
+  will-change: transform;
+}
+
+.stepItem {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.node {
+  position: relative;
+  z-index: 2;
+  margin-top: 16px;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--hiw-border);
+  background: var(--hiw-inset);
+  color: var(--hiw-muted);
+  transition: background-color 260ms ease, border-color 260ms ease, color 260ms ease, transform 260ms ease;
+}
+
+.nodeIcon {
+  display: grid;
+  place-items: center;
+}
+
+.nodeCheck {
+  display: none;
+  place-items: center;
+}
+
+.section .stepButton {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  box-sizing: border-box;
+  text-align: left;
+  white-space: normal;
+  font-family: inherit;
+  padding: 15px 18px 17px;
+  border: 1px solid var(--hiw-border);
+  border-radius: 16px;
+  background: var(--hiw-inset);
+  color: var(--hiw-dim-title);
+  cursor: pointer;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    background-color 240ms ease,
+    box-shadow 240ms ease;
+}
+
+.stepButton:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--hiw-sky) 55%, var(--hiw-border));
+}
+
+.stepButton:focus-visible {
+  outline: 2px solid var(--hiw-sky);
+  outline-offset: 3px;
+}
+
+.stepTitle {
+  display: block;
+  margin: 0;
+  font: 720 22px / 1.18 'Bricolage Grotesque Variable', 'Bricolage Grotesque', sans-serif;
+  letter-spacing: -0.025em;
+  color: var(--hiw-dim-title);
+}
+
+.stepDetail {
+  display: block;
+  margin: 0;
+  font: 400 16px / 1.45 'Inter Variable', 'Inter', sans-serif;
+  color: var(--hiw-dim-text);
+  white-space: normal;
+}
+
+.stepProgressTrack {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.stepProgressFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--hiw-amber);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+/* Active step state */
+.stepItem[data-state='active'] .node {
+  background: var(--hiw-amber);
+  border-color: var(--hiw-amber);
+  color: var(--hiw-base);
+}
+
+.stepItem[data-state='active'] .stepButton {
+  background: var(--hiw-card);
+  border-color: var(--hiw-blue);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hiw-blue) 40%, transparent),
+    0 18px 40px -24px rgba(76, 125, 255, 0.55);
+}
+
+.stepItem[data-state='active'] .stepTitle {
+  color: var(--hiw-text);
+}
+
+.stepItem[data-state='active'] .stepDetail {
+  color: var(--hiw-muted);
+}
+
+.stepItem[data-state='active'] .stepProgressTrack {
+  background: rgba(255, 181, 71, 0.16);
+}
+
+.stepItem[data-state='active'] .stepProgressFill {
+  opacity: 1;
+}
+
+/* Done step state */
+.stepItem[data-state='done'] .node {
+  background: var(--hiw-card);
+  border-color: var(--hiw-amber);
+  color: var(--hiw-amber);
+}
+
+.stepItem[data-state='done'] .nodeIcon {
+  display: none;
+}
+
+.stepItem[data-state='done'] .nodeCheck {
+  display: grid;
+}
+
+.stepItem[data-state='done'] .stepButton {
+  background: var(--hiw-inset);
+  border-color: color-mix(in srgb, var(--hiw-amber) 32%, var(--hiw-border));
+}
+
+.stepItem[data-state='done'] .stepTitle {
+  color: var(--hiw-text);
+}
+
+.stepItem[data-state='done'] .stepDetail {
+  color: var(--hiw-muted);
+}
+
+/* Right demo stage (7 cols) */
+.right {
+  grid-column: span 7;
+  min-width: 0;
+}
+
+.stage {
+  position: relative;
+  height: 620px;
+  border-radius: 24px;
+  border: 1px solid var(--hiw-border);
+  background-color: var(--hiw-card);
+  background-image:
+    radial-gradient(ellipse 75% 44% at 50% 0%, color-mix(in srgb, var(--hiw-blue) 18%, transparent), transparent 72%),
+    radial-gradient(color-mix(in srgb, var(--hiw-sky) 16%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+  box-shadow: 0 36px 90px -28px rgba(15, 23, 42, 0.24),
+    inset 0 1px 0 color-mix(in srgb, var(--hiw-sky) 18%, transparent);
+  overflow: hidden;
+}
+
+@media (min-width: 768px) and (max-height: 750px) {
+  .stage {
+    height: 580px;
+  }
+}
+
+.stageChrome {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 52px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hiw-border);
+  background: color-mix(in srgb, var(--hiw-inset) 86%, transparent);
+}
+
+.chromeLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hiw-text);
+}
+
+.chromeIcon {
+  color: var(--hiw-sky);
+  flex: none;
+}
+
+.chromeStep {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hiw-muted);
+  white-space: nowrap;
+}
+
+.stageViewport {
+  position: relative;
+  height: calc(100% - 52px);
+  width: 100%;
+}
+
+/* Shared continuous thumbnail driven by GSAP Flip on desktop */
+.sharedThumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 225px;
+  height: 400px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(143, 180, 255, 0.28);
+  background: var(--hiw-base);
+  box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.75);
+  transform-origin: top left;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.sharedThumb img,
+.inlineThumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
+.sharedThumbScrim {
+  position: absolute;
+  inset: 42% 0 0;
+  background: linear-gradient(transparent, rgba(11, 14, 21, 0.88));
+  pointer-events: none;
+}
+
+.stagePanel {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* Step 3 sits over the shared thumbnail so live captions and cursor render above the video frame */
+.stagePanel[data-stage-panel='2'] {
+  z-index: 3;
+}
+
+.stagePanel[data-visible='true'] {
+  pointer-events: auto;
+}
+
+.panelLabel {
+  align-self: flex-start;
+  margin: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hiw-muted);
+}
+
+/* Mobile inline demo slot (hidden on desktop) */
+.mobileDemo {
+  display: none;
+}
+
+/* ---------------- Step 1: Upload ---------------- */
+.uploadWrap {
+  position: relative;
+  width: 100%;
+  max-width: 470px;
+  height: 410px;
+  margin: auto;
+  display: grid;
+  place-items: center;
+}
+
+.dropZone {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 20px;
+  border: 1.5px dashed var(--hiw-border);
+  background: var(--hiw-inset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  overflow: hidden;
+}
+
+.dropGlow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid var(--hiw-blue);
+  background: radial-gradient(ellipse 80% 65% at 50% 50%, rgba(76, 125, 255, 0.2), transparent 72%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.dropPrompt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.dropIcon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--hiw-card);
+  border: 1px solid var(--hiw-border);
+  color: var(--hiw-sky);
+}
+
+.dropTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--hiw-text);
+}
+
+.dropHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--hiw-muted);
+}
+
+.fileCard {
+  position: absolute;
+  z-index: 2;
+  top: 24px;
+  left: 24px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(143, 180, 255, 0.4);
+  background: var(--hiw-card);
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.72);
+  color: var(--hiw-text);
+  will-change: transform, opacity;
+}
+
+.fileIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(76, 125, 255, 0.16);
+  color: var(--hiw-sky);
+  flex: none;
+}
+
+.fileName {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--hiw-text);
+}
+
+.fileMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--hiw-muted);
+}
+
+.uploadMeter {
+  position: absolute;
+  z-index: 2;
+  left: 32px;
+  right: 32px;
+  bottom: 28px;
+  display: grid;
+  gap: 8px;
+  opacity: 0;
+  will-change: opacity, transform;
+}
+
+.uploadMeterHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hiw-text);
+}
+
+.uploadPercent {
+  font-variant-numeric: tabular-nums;
+  color: var(--hiw-amber);
+}
+
+.uploadBarTrack {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--hiw-border);
+  overflow: hidden;
+}
+
+.uploadBarFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--hiw-amber);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.uploadThumbSlot {
+  position: absolute;
+  z-index: 2;
+  width: 144px;
+  height: 256px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -54%);
+  border-radius: 12px;
+}
+
+.uploadReady {
+  position: absolute;
+  z-index: 4;
+  bottom: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 181, 71, 0.5);
+  background: var(--hiw-card);
+  color: var(--hiw-text);
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.uploadReady svg {
+  color: var(--hiw-amber);
+}
+
+/* ---------------- Step 2: Caption ---------------- */
+.captionCard {
+  width: 100%;
+  max-width: 520px;
+  margin: auto;
+  padding: 22px;
+  border-radius: 20px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-inset);
+  display: grid;
+  gap: 20px;
+}
+
+.captionHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.captionThumbSlot {
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 96px;
+  border-radius: 8px;
+}
+
+.captionMeta {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.captionTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--hiw-text);
+}
+
+.captionStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--hiw-muted);
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--hiw-amber);
+}
+
+.waveBox {
+  position: relative;
+  padding: 18px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-base);
+  overflow: hidden;
+}
+
+.waveSvg {
+  display: block;
+  width: 100%;
+  height: 72px;
+}
+
+.playheadWrap {
+  position: absolute;
+  inset: 10px 14px;
+  pointer-events: none;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--hiw-amber);
+  box-shadow: 0 0 12px rgba(255, 181, 71, 0.7);
+  will-change: transform;
+}
+
+.playhead::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--hiw-amber);
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-card);
+  font-family: 'Noto Sans Devanagari', 'Inter Variable', sans-serif;
+}
+
+.wordChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-inset);
+  color: var(--hiw-text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.wordChip[data-active='true'] {
+  background: var(--hiw-amber);
+  border-color: var(--hiw-amber);
+  color: var(--hiw-base);
+}
+
+.wordChip[data-handles='true'] {
+  padding-inline: 18px;
+  border-color: var(--hiw-blue);
+}
+
+.handleLeft,
+.handleRight {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 5px;
+  border-radius: 4px;
+  background: var(--hiw-blue);
+  opacity: 0;
+  will-change: opacity;
+}
+
+.handleLeft {
+  left: 3px;
+}
+
+.handleRight {
+  right: 3px;
+}
+
+.wordChip[data-active='true'] .handleLeft,
+.wordChip[data-active='true'] .handleRight {
+  background: var(--hiw-base);
+}
+
+.captionHint {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--hiw-muted);
+}
+
+/* ---------------- Step 3: Style ---------------- */
+.styleWrap {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  height: 100%;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+}
+
+.styleStage {
+  position: relative;
+  width: 225px;
+  height: 400px;
+  border-radius: 16px;
+  flex: none;
+}
+
+.styleCaptionLayer {
+  position: absolute;
+  z-index: 5;
+  inset: auto 14px 32px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  min-height: 92px;
+  pointer-events: none;
+}
+
+.captionSample {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 6px;
+  text-align: center;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+/* Real app template: Jade spotlight */
+.sampleJade {
+  font-family: 'Poppins', 'Noto Sans Devanagari', sans-serif;
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.sampleJade span {
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--hiw-mint-ink);
+  background: var(--hiw-mint);
+}
+
+.sampleJade .jadeActive {
+  box-shadow: 0 0 0 2px var(--hiw-amber);
+}
+
+/* Real app template: Liquid Glass */
+.sampleGlass {
+  font-family: 'Figtree', 'Noto Sans Devanagari', sans-serif;
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 9px 14px;
+  border-radius: 14px;
+  color: var(--hiw-text);
+  background: rgba(11, 14, 21, 0.56);
+  border: 1px solid rgba(238, 241, 248, 0.34);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.sampleGlass .glassMuted {
+  color: rgba(238, 241, 248, 0.72);
+}
+
+/* Real app template: Editorial Word Rise */
+.sampleEditorial {
+  font-family: 'Instrument Serif', 'Noto Sans Devanagari', serif;
+  font-weight: 400;
+  font-style: italic;
+  font-size: 20px;
+  line-height: 1.32;
+  color: #fff6e8;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+}
+
+.sampleEditorial span {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.templatePills {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.templatePill {
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-inset);
+  color: var(--hiw-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.templatePill[data-active='true'] {
+  background: color-mix(in srgb, var(--hiw-blue) 20%, var(--hiw-card));
+  border-color: var(--hiw-blue);
+  color: var(--hiw-text);
+}
+
+.cursor {
+  position: absolute;
+  z-index: 9;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  color: var(--hiw-text);
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.65));
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* ---------------- Step 4: Export ---------------- */
+.exportWrap {
+  position: relative;
+  width: 100%;
+  max-width: 500px;
+  height: 440px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0 6px;
+}
+
+.exportTop {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-inset);
+}
+
+.exportThumbSlot {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 128px;
+  border-radius: 10px;
+}
+
+.exportAction {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.exportActionTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--hiw-text);
+}
+
+.exportActionSub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--hiw-muted);
+}
+
+.exportButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--hiw-blue);
+  color: var(--hiw-base);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+  will-change: transform;
+}
+
+.exportDeck {
+  position: relative;
+  width: 100%;
+  height: 220px;
+  display: grid;
+  place-items: center;
+}
+
+.progressRingWrap {
+  position: absolute;
+  width: 116px;
+  height: 116px;
+  display: grid;
+  place-items: center;
+  will-change: transform, opacity;
+}
+
+.progressRingSvg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ringTrack {
+  fill: none;
+  stroke: var(--hiw-border);
+  stroke-width: 6;
+}
+
+.ringFill {
+  fill: none;
+  stroke: var(--hiw-amber);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 289;
+  stroke-dashoffset: 289;
+}
+
+.ringLabel {
+  position: absolute;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hiw-text);
+}
+
+.formatCards {
+  position: relative;
+  width: 100%;
+  height: 164px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.formatCard {
+  position: absolute;
+  width: 116px;
+  padding: 15px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--hiw-border);
+  background: var(--hiw-card);
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.8);
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  text-align: center;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.formatIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: rgba(76, 125, 255, 0.14);
+  color: var(--hiw-sky);
+}
+
+.formatCard[data-primary='true'] {
+  border-color: var(--hiw-blue);
+}
+
+.formatName {
+  font-family: 'Bricolage Grotesque Variable', sans-serif;
+  font-size: 18px;
+  font-weight: 720;
+  color: var(--hiw-text);
+}
+
+.formatCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hiw-amber);
+}
+
+@media (min-width: 768px) and (max-width: 1080px) {
+  .formatCard {
+    width: 92px;
+    padding: 12px 8px;
+  }
+
+  .formatName {
+    font-size: 15px;
+  }
+}
+
+/* Inline thumbnail used on mobile (<768px) or reduced motion */
+.inlineThumb {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  border: 1px solid rgba(143, 180, 255, 0.28);
+  background: var(--hiw-base);
+}
+
+.inlineThumb {
+  position: relative;
+}
+
+/* ---------------- Mobile (< 768px) ---------------- */
+@media (max-width: 767px) {
+  .inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding-block: 48px 56px;
+  }
+
+  .left {
+    grid-column: 1 / -1;
+  }
+
+  .right {
+    display: none;
+  }
+
+  .heading {
+    font-size: 38px;
+  }
+
+  .lead {
+    margin-bottom: 22px;
+  }
+
+  .steps {
+    gap: 18px;
+  }
+
+  .railTrack,
+  .railFill {
+    display: none;
+  }
+
+  .stepItem {
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .node {
+    width: 36px;
+    height: 36px;
+    margin-top: 12px;
+  }
+
+  .stepCardColumn {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .section .stepButton {
+    background: var(--hiw-card);
+    padding: 13px 15px 15px;
+  }
+
+  .stepTitle {
+    font-size: 20px;
+    color: var(--hiw-text);
+  }
+
+  .stepDetail {
+    font-size: 15px;
+    color: var(--hiw-muted);
+  }
+
+  .mobileDemo {
+    display: block;
+    position: relative;
+    border-radius: 18px;
+    border: 1px solid var(--hiw-border);
+    background-color: var(--hiw-card);
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% 0%, rgba(76, 125, 255, 0.16), transparent 72%),
+      radial-gradient(rgba(143, 180, 255, 0.1) 1px, transparent 1px);
+    background-size: 100% 100%, 22px 22px;
+    padding: 16px;
+    overflow: hidden;
+  }
+
+  .uploadWrap {
+    height: 310px;
+  }
+
+  .uploadThumbSlot {
+    width: 112px;
+    height: 200px;
+  }
+
+  .fileCard {
+    top: 16px;
+    left: 16px;
+    padding: 10px 12px;
+  }
+
+  .captionCard {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .captionThumbSlot {
+    width: 45px;
+    height: 80px;
+  }
+
+  .wordChip {
+    padding: 6px 11px;
+    font-size: 16px;
+  }
+
+  .styleStage {
+    width: 190px;
+    height: 338px;
+  }
+
+  .sampleJade {
+    font-size: 14px;
+  }
+
+  .sampleGlass {
+    font-size: 13px;
+  }
+
+  .sampleEditorial {
+    font-size: 18px;
+  }
+
+  .exportWrap {
+    height: auto;
+    gap: 16px;
+  }
+
+  .exportTop {
+    gap: 14px;
+    padding: 12px 14px;
+  }
+
+  .exportThumbSlot {
+    width: 54px;
+    height: 96px;
+  }
+
+  .exportDeck {
+    height: auto;
+    min-height: 150px;
+  }
+
+  .formatCards {
+    height: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .formatCard {
+    position: relative;
+    width: auto;
+    padding: 12px 10px;
+  }
+}
+
+/* Reduced motion: show crisp final states without transitions */
+@media (prefers-reduced-motion: reduce) {
+  .section * {
+    transition: none !important;
+  }
+
+  .sharedThumb {
+    display: none;
+  }
+
+  .pinned {
+    min-height: auto;
+  }
+
+  .right {
+    display: block;
+  }
+
+  .stage {
+    height: auto;
+    padding-bottom: 24px;
+  }
+
+  .stageViewport {
+    height: auto;
+    display: grid;
+    gap: 20px;
+    padding: 20px;
+  }
+
+  .stagePanel {
+    position: relative;
+    opacity: 1 !important;
+    transform: none !important;
+    padding: 16px;
+    border: 1px solid var(--hiw-border);
+    border-radius: 18px;
+    background: var(--hiw-inset);
+    pointer-events: auto;
+  }
+
+  .stepItem[data-state='done'] .node {
+    background: var(--hiw-card);
+    border-color: var(--hiw-amber);
+    color: var(--hiw-amber);
+  }
+
+  .dropGlow,
+  .uploadReady,
+  .wordChip,
+  .handleLeft,
+  .handleRight,
+  .sampleEditorial,
+  .formatCard {
+    opacity: 1 !important;
+  }
+
+  .fileCard,
+  .uploadMeter,
+  .sampleJade,
+  .sampleGlass,
+  .cursor,
+  .progressRingWrap {
+    opacity: 0 !important;
+  }
+
+  .formatCards {
+    height: auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .formatCard {
+    position: relative;
+    width: auto;
+    transform: none !important;
+  }
+
+  .uploadWrap {
+    height: 320px;
+  }
+
+  .exportWrap {
+    height: auto;
+    gap: 16px;
+  }
+
+  .exportDeck {
+    height: auto;
+  }
+
+  .railFill {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (max-width: 767px) {
+  .right {
+    display: none;
+  }
+
+  .formatCards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

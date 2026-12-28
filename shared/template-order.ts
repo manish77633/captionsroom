@@ -40,6 +40,7 @@ export const templateOrderSchema=z.object({
   motion:orderList(defaultTemplateOrder.motion),
   sectionOrder:sectionOrderSchema.optional(),
   layout:layoutSchema.optional(),
+  removed:z.array(z.enum(allTemplateKeys)).max(allTemplateKeys.length).optional(),
 });
 export type TemplateOrder=z.infer<typeof templateOrderSchema>;
 export type TemplateOrderSettings=TemplateOrder & {revision:number};
@@ -54,6 +55,7 @@ export function resolveTemplateOrder(saved?:{
   presets?:string[];
   motion?:string[];
   sectionOrder?:string[];
+  removed?:string[];
   layout?:{presets?:string[];motion?:string[]};
 } | null):TemplateOrder{
   const presets=completeOrder(saved?.presets??[],defaultTemplateOrder.presets);
@@ -84,6 +86,7 @@ export function resolveTemplateOrder(saved?:{
   return {
     presets,
     motion,
+    removed:[...new Set(saved?.removed??[])].filter(key=>validKeys.has(key)),
     ...(saved?.sectionOrder?{sectionOrder}:{}),
     ...(saved?.layout?{layout:{presets:layoutPresets,motion:layoutMotion}}:{}),
   };
@@ -99,19 +102,20 @@ export function parseTemplateKey(key:string):TemplateEntry|undefined{
   }
 }
 
-export function resolveGallerySections(order?:TemplateOrder|null):{
+export function resolveGallerySections(order?:TemplateOrder|null, includeRemoved=false):{
   sectionOrder:TemplateSection[];
   presets:TemplateEntry[];
   motion:TemplateEntry[];
 }{
   const resolved=resolveTemplateOrder(order);
   const sectionOrder=completeOrder(resolved.sectionOrder??[],defaultSectionOrder);
+  const removed=new Set(includeRemoved?[]:resolved.removed);
   const rawPresets=resolved.layout?.presets??resolved.presets.map(presetKey);
   const rawMotion=resolved.layout?.motion??resolved.motion.map(motionKey);
   return {
     sectionOrder,
-    presets:rawPresets.map(parseTemplateKey).filter((entry):entry is TemplateEntry=>Boolean(entry)),
-    motion:rawMotion.map(parseTemplateKey).filter((entry):entry is TemplateEntry=>Boolean(entry)),
+    presets:rawPresets.filter(key=>!removed.has(key)).map(parseTemplateKey).filter((entry):entry is TemplateEntry=>Boolean(entry)),
+    motion:rawMotion.filter(key=>!removed.has(key)).map(parseTemplateKey).filter((entry):entry is TemplateEntry=>Boolean(entry)),
   };
 }
 

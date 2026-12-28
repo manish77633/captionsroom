@@ -127,7 +127,7 @@
 
 .inspector-preset-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .inspector-preset-actions > * { flex: 1; }
-.inspector-body .template-builder { width: 100%; border-color: #43594b; color: var(--accent); }
+.inspector-body .template-builder { width: 100%; border-color: #3D5073; color: var(--accent); }
 .inspector-caption-copy {display:grid;gap:.45rem;padding:.6rem;border:1px solid var(--border);border-radius:.55rem;background:var(--layer)}
 .inspector-caption-copy textarea {font-size:.85rem}
 .inspector-caption-copy button {justify-self:start}
@@ -292,10 +292,10 @@
 .studio .video-looks button span {display:block;aspect-ratio:1.6;border-radius:5px;
   background:url('/videos/template-portrait.webp') center 35% / cover;}
 .studio .video-looks button:hover {border-color:var(--muted);}
-.studio .video-looks button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:#13241d;}
+.studio .video-looks button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:#1D2C47;}
 .studio .video-inspector {gap:10px;}
 .studio .inspector select {border-radius:8px;background:var(--canvas);color:var(--ink);min-height:34px;}
-.studio .inspector-tabs button[aria-pressed=true] {background:#152b22;box-shadow:inset 0 -2px var(--accent);}
+.studio .inspector-tabs button[aria-pressed=true] {background:#233354;box-shadow:inset 0 -2px var(--accent);}
 .caption-curve-control {display:grid;gap:.45rem;}
 .caption-curve-control > input[type="range"] {width:100%;accent-color:var(--accent);}
 
@@ -366,4 +366,32 @@
     grid-template-columns: minmax(0, 1fr);
     gap: .25rem;
   }
+}
+
+.studio .inspector .inspector-body {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: hidden;
+}
+.studio .inspector-body :is(.caption-style-scope, .caption-inspector-copy, .text-inspector, .text-section, .text-section-fields, .accent-command) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.studio .inspector-body :is(.caption-style-scope, .caption-inspector-copy, .accent-command) :is(input, textarea, .editor-select) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.studio .inspector-body .accent-command .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.studio .inspector-body .accent-command button,
+.studio .inspector-body .text-inspector button:not(:has(svg)) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-height: 32px;
+  padding: .25rem .5rem;
+  font-size: .75rem;
+  white-space: normal;
 }

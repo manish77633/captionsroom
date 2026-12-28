@@ -86,7 +86,7 @@ export function StartingPointSection() {
   // Interactive editable controls inside the Captioner preview card
   const [fontChoice, setFontChoice] = useState<'Figtree' | 'Poppins' | 'Instrument Serif'>('Figtree');
   const [sizeChoice, setSizeChoice] = useState<'S' | 'M' | 'L'>('M');
-  const [accentChoice, setAccentChoice] = useState<'#205E4D' | '#141C2D' | '#0E7490'>('#205E4D');
+  const [accentChoice, setAccentChoice] = useState<'#605093' | '#141C2D' | '#486186'>('#605093');
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 860px)');
@@ -172,7 +172,7 @@ export function StartingPointSection() {
                         className={idx === activeWordIdx ? s.miniWordActive : undefined}
                         style={
                           idx === activeWordIdx
-                            ? { background: accentChoice === '#205E4D' ? '#E0F4EA' : accentChoice, color: accentChoice === '#205E4D' ? '#141C2D' : '#FFFFFF' }
+                            ? { background: accentChoice === '#605093' ? '#E9E3F7' : accentChoice, color: accentChoice === '#605093' ? '#141C2D' : '#FFFFFF' }
                             : undefined
                         }
                       >
@@ -241,9 +241,9 @@ export function StartingPointSection() {
                       <div className={s.swatchGroup} role="group" aria-label="Captioner demo accent">
                         {(
                           [
-                            { hex: '#205E4D', name: 'Mint green' },
+                            { hex: '#605093', name: 'Muted violet' },
                             { hex: '#141C2D', name: 'Deep ink' },
-                            { hex: '#0E7490', name: 'Teal' },
+                            { hex: '#486186', name: 'Slate blue' },
                           ] as const
                         ).map(sw => (
                           <button
@@ -581,11 +581,11 @@ export function ClipWorkflowSection() {
                           fill="none"
                           aria-hidden="true"
                         >
-                          <circle cx="10" cy="10" r="8.5" stroke="#205E4D" strokeWidth="1.5" fill="#E0F4EA" />
+                          <circle cx="10" cy="10" r="8.5" stroke="#605093" strokeWidth="1.5" fill="#E9E3F7" />
                           <path
                             className={s.checkDrawPath}
                             d="M6.2 10.3L8.8 12.9L14 7.5"
-                            stroke="#205E4D"
+                            stroke="#605093"
                             strokeWidth="1.9"
                             strokeLinecap="round"
                             strokeLinejoin="round"

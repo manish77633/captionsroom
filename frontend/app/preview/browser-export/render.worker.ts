@@ -558,15 +558,18 @@ async function render(request:BrowserExportRequest){
       }
     }
   }
-  await Promise.all([...faces.values()].map(async face=>{
-    try {worker.fonts.add(await face.load());} catch { /* fallback to system/Noto */ }
-  }));
-  for(const weight of [400,700]){
-    try {
-      const face=new FontFace('Noto Sans Devanagari',`url(/caption-fonts/NotoSansDevanagari-${weight===700?'Bold':'Regular'}.ttf)`,{weight:String(weight)});
-      worker.fonts.add(await face.load());
-    } catch {}
+  if(allCues.length){
+    for(const weight of [400,700]){
+      const key=`Noto Sans Devanagari/${weight}/false`;
+      if(!faces.has(key)){
+        faces.set(key,new FontFace('Noto Sans Devanagari',
+          `url(/caption-fonts/NotoSansDevanagari-${weight===700?'Bold':'Regular'}.ttf)`,{weight:String(weight)}));
+      }
+    }
   }
+  await Promise.all([...faces.values()].map(async face=>{
+    try {worker.fonts.add(await face.load());} catch { /* fallback to system fonts */ }
+  }));
 
   type CueEntry=typeof allCues[number];
   const drawCue=(item:CueEntry,time:number)=>{
@@ -585,7 +588,7 @@ async function render(request:BrowserExportRequest){
 
     const anchor=style.alignment==='center'?.5:style.alignment==='right'?1:0;
     const baseRunFont=cssFont(style.font,rising&&style.bold&&!style.fontWeight?700:captionFontWeight(style),style.italic,fontSize);
-    const gap=measureWidth(baseRunFont,' ',letterSpacing);
+    const gap=measureWidth(baseRunFont,' ',letterSpacing)+item.wordSpacing;
     const measuredLines=paint.lines.map((line,rowIndex)=>{
       let advance=0;
       const runs=line.map((run,colIndex)=>{
@@ -998,6 +1001,8 @@ async function render(request:BrowserExportRequest){
   const volume=(clip?.volume??100)/100;
   const needsCustomAudio=Boolean(!mute && (audioLayers.length || replacementAudio || settings.cleanAudio || Math.abs(volume-1)>.005 || Math.abs(speed-1)>.005));
   const needsManualPipeline=needsCustomAudio || Math.abs(speed-1)>.005;
+  const needsComposition=transformed || filter!=='none' || drawX!==0 || drawY!==0 ||
+    allCues.length>0 || legacyBrolls.length>0 || visualLayers.length>0;
   try {
     if(needsManualPipeline){
       const videoSource=new CanvasSource(canvas,{
@@ -1109,7 +1114,7 @@ async function render(request:BrowserExportRequest){
         video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,
           keyFrameInterval:2,hardwareAcceleration:encoderOptions.hardwareAcceleration,
           allowTransformationMetadata:false,
-          process:renderFrame,
+          ...(needsComposition?{process:renderFrame}:{}),
         },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
       if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
         throw new Error('This browser cannot encode the requested MP4 resolution, frame rate or audio.');

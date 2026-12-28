@@ -1,5 +1,8 @@
 'use client';
 
+import '@fontsource-variable/outfit';
+import '@fontsource-variable/jetbrains-mono';
+
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';

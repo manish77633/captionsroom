@@ -29,12 +29,12 @@
 .switch a[aria-current='page'],
 .switch a:not([aria-current]):is(:hover,:focus-visible),
 .switch a[aria-current='page']:is(:hover,:focus-visible) {
-  background: var(--cl-mint, #20342d);
-  color: var(--cl-mint-ink, #90dfba);
+  background: var(--cl-mint, #282c36);
+  color: var(--cl-mint-ink, #dee5f3);
 }
 
 .switch a:focus-visible {
-  outline: 2px solid var(--cl-green, var(--desk-accent, #67c7a0));
+  outline: 2px solid var(--cl-green, var(--desk-accent, #78a6ff));
   outline-offset: 1px;
 }
 

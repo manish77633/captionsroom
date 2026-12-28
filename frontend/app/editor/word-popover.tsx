@@ -16,6 +16,7 @@ export function WordPopover({
   wordIndex,
   wordText,
   wordStyle,
+  captionColor,
   emphasis,
   scope = 'word',
   emphasizedCount = 0,
@@ -42,6 +43,7 @@ export function WordPopover({
   wordIndex: number;
   wordText: string;
   wordStyle?: WordStyle;
+  captionColor: string;
   emphasis: WordEmphasis;
   scope?: 'word' | 'emphasized';
   emphasizedCount?: number;
@@ -171,17 +173,17 @@ export function WordPopover({
           type="button"
           aria-pressed={Boolean(wordStyle?.highlightColor)}
           title="Highlight color during speech"
-          onClick={() => onUpdateStyle({ highlightColor: wordStyle?.highlightColor ? undefined : '#67c7a0' })}
+          onClick={() => onUpdateStyle({ highlightColor: wordStyle?.highlightColor ? undefined : captionColor })}
         >
           <Highlighter size={13} /> Highlight
         </button>
         <button
           type="button"
           aria-pressed={isSpotlight}
-          title="Spotlight scale & highlight"
+          title="Spotlight scale"
           onClick={() => {
-            if (isSpotlight) onUpdateStyle({ spotlight: false, highlightColor: undefined, scale: undefined });
-            else onUpdateStyle({ spotlight: true, highlightColor: '#67c7a0', scale: 1.25 });
+            if (isSpotlight) onUpdateStyle({ spotlight: false, scale: undefined });
+            else onUpdateStyle({ spotlight: true, scale: 1.25 });
           }}
         >
           <Sparkles size={13} /> Spotlight
@@ -235,8 +237,8 @@ export function WordPopover({
           <input
             type="color"
             aria-label="Word color"
-            value={wordStyle?.color ?? '#ffffff'}
-            onChange={event => onUpdateStyle({ color: event.currentTarget.value })}
+            value={wordStyle?.color ?? captionColor}
+            onInput={event => onUpdateStyle({ color: event.currentTarget.value })}
           />
         </label>
         {wordStyle?.color && (

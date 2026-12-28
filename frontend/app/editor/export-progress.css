@@ -2,29 +2,60 @@
 .export-side-panel > header {display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.85rem 1rem; border-bottom:1px solid var(--border);}
 .export-side-panel h2,.export-side-panel h3,.export-side-panel p {margin:0;}
 .export-side-body {display:grid; gap:.85rem; overflow:auto; padding:1rem;}
-.export-run {display:grid; justify-items:center; gap:1.1rem; text-align:center; padding:.65rem 0 1rem;}
-.export-art {width:min(100%, 13rem); height:11rem; position:relative; display:grid; place-items:center; isolation:isolate;}
-.export-art > div {width:6.6rem; aspect-ratio:1; border-radius:30%; display:grid; place-items:center; background:radial-gradient(circle at top,#376456,#203830 70%); color:#b8f2da; box-shadow:0 0 0 7px #6ac6a21a; animation:export-enter .28s ease both, export-float 3.2s .28s infinite ease-in-out;}
-.export-art i {position:absolute; width:9.2rem; aspect-ratio:1; border:1px dashed #6ac6a280; border-radius:50%; animation:export-orbit 16s linear infinite; z-index:-1;}
-.export-art i::after {content:''; position:absolute; width:.45rem; height:.45rem; background:#abebd0; border-radius:50%; top:8%; left:17%;}
-.export-art i + i {width:11rem; opacity:.6; animation-direction:reverse;}
-.export-meter {display:grid; grid-template-columns:1fr auto; width:100%; text-align:left; gap:.35rem; color:var(--muted);}
-.export-meter progress {grid-column:1/-1; width:100%; height:.66rem; appearance:none; border:0; border-radius:1rem; overflow:hidden; background:var(--raised);}
-.export-meter progress::-webkit-progress-bar {background:var(--raised);}
-.export-meter progress::-webkit-progress-value {background:linear-gradient(90deg,#6ac6a2,#a8e8ce); transition:width .28s ease;}
-.export-meter progress::-moz-progress-bar {background:linear-gradient(90deg,#6ac6a2,#a8e8ce);}
-.export-meter progress:indeterminate {background:linear-gradient(90deg,var(--raised),#609e83,var(--raised)); background-size:200% 100%; animation:export-meter 2s infinite linear;}
+.media-progress-overlay {
+  z-index: 100;
+  background: #0b0e15db;
+  backdrop-filter: blur(5px);
+}
+
+.modal.media-progress-modal {
+  z-index: 101;
+  width: min(calc(100% - 2rem), 32rem);
+  padding: clamp(1.25rem, 5vw, 2rem);
+  border: 1px solid #c6a7ff42;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at top, #252045, #141926 65%);
+  color: #eef1f8;
+  box-shadow: 0 24px 75px #080a13c0;
+  text-align: center;
+}
+
+.media-progress-modal .caption-generation-heading {justify-content:center; text-align:center;}
+.media-progress-modal h2, .media-progress-modal h3, .media-progress-modal p {margin:0;}
+.media-progress-modal button {color:#eef1f8; background:#252d40; border-color:#8fb4ff45;}
+.media-progress-modal button:focus-visible {outline:2px solid #c6a7ff; outline-offset:3px;}
+.media-progress-modal .media-progress-description, .media-progress-modal .export-stage p {color:#b7bfd3;}
+
+.export-run {display:grid; justify-items:center; gap:1rem; text-align:center; padding:.4rem 0;}
+.export-art {width:12rem; height:10rem; position:relative; display:grid; place-items:center; isolation:isolate;}
+.export-art > div {width:5.5rem; aspect-ratio:1; border-radius:20%; display:grid; place-items:center; background:linear-gradient(150deg,#382b63,#1a2238); color:#e3d3ff; border:1px solid #c6a7ff66; box-shadow:0 0 26px #8b5cf64d; animation:export-enter .24s ease-out both;}
+.export-art i {position:absolute; width:8.4rem; aspect-ratio:1; border:1px solid #c6a7ff38; border-radius:50%; animation:export-orbit 7s linear infinite; z-index:-1;}
+.export-art i::after {content:''; position:absolute; width:.38rem; aspect-ratio:1; background:#c6a7ff; box-shadow:0 0 10px #c6a7ff; border-radius:50%; top:7%; left:20%;}
+.export-art i + i {width:9.7rem; opacity:.65; animation-direction:reverse; animation-duration:11s;}
+.export-meter {display:grid; grid-template-columns:1fr auto; width:100%; text-align:left; gap:.4rem; color:#b7bfd3;}
+.export-meter progress {grid-column:1/-1; width:100%; height:.42rem; appearance:none; border:0; border-radius:1rem; overflow:hidden; background:#252d40;}
+.export-meter progress::-webkit-progress-bar {background:#252d40;}
+.export-meter progress::-webkit-progress-value {background:linear-gradient(90deg,#8fb4ff,#c6a7ff); transition:width .16s ease;}
+.export-meter progress::-moz-progress-bar {background:linear-gradient(90deg,#8fb4ff,#c6a7ff);}
+.export-meter progress:indeterminate {background:linear-gradient(90deg,#252d40,#a383f3,#252d40); background-size:200% 100%; animation:export-meter 2s infinite linear;}
 .export-meter progress:indeterminate::-webkit-progress-bar {background:transparent;}
-.export-stage {animation:export-enter .25s both;}
-.export-stage p {color:var(--muted); margin-top:.35rem;}
+.export-stage {animation:export-enter .22s both;}
+.export-stage p {margin-top:.35rem;}
+.generation-art {width:min(100%,17rem); display:grid; justify-items:center; gap:.65rem; padding:.7rem 1rem; border-radius:12px; border:1px solid #c6a7ff32; background:#0b0e1570;}
+.generation-wave {height:3.5rem; display:flex; align-items:center; justify-content:center; gap:clamp(3px,1vw,6px);}
+.generation-wave i {width:4px; border-radius:4px; background:linear-gradient(#c6a7ff,#8fb4ff); animation:generation-wave 1.3s ease-in-out infinite alternate;}
+.generation-glyph {color:#e3d3ff;}
+.generation-caption-lines {width:75%; display:grid; justify-items:center; gap:.4rem;}
+.generation-caption-lines i {display:block; height:.24rem; width:100%; border-radius:4px; background:linear-gradient(90deg,#252d40,#c6a7ff,#252d40); background-size:200% 100%; animation:export-meter 2s linear infinite;}
+.generation-caption-lines i + i {width:65%; animation-delay:-.4s;}
+@keyframes generation-wave {from {transform:scaleY(.44); opacity:.65;} to {transform:scaleY(1); opacity:1;}}
 .export-complete {display:grid; grid-template-columns:auto 1fr; align-items:center; gap:.35rem .6rem; padding:.75rem; border:1px solid #6ac6a260; background:#6ac6a215; border-radius:.65rem; animation:export-enter .25s both;}
 .export-complete :is(span,button) {grid-column:2;}
 @keyframes export-enter {from {opacity:0; transform:translateY(6px);} to {opacity:1; transform:translateY(0);}}
-@keyframes export-float {50% {transform:translateY(-5px);}}
 @keyframes export-orbit {to {transform:rotate(1turn);}}
 @keyframes export-meter {to {background-position:-200% 0;}}
 @media (prefers-reduced-motion: reduce) {
-  .export-side-panel,.export-side-panel * {animation:none!important; transition:none!important;}
+  .export-side-panel,.export-side-panel *, .media-progress-modal, .media-progress-modal * {animation:none!important; transition:none!important;}
 }
 
 @media (max-width: 620px) {

@@ -1,6 +1,6 @@
 # Captionroom
 
-Captionroom is an in-house subtitle workspace for editors producing Hindi, English, and Hinglish videos. It combines cloud transcription, a browser caption editor, and server-side video export.
+Captionroom is an in-house subtitle workspace for editors producing Hindi, English, and Hinglish videos. It combines cloud speech transcription with on-device video editing and MP4 export.
 
 ## Features
 
@@ -36,7 +36,7 @@ npm run dev -w frontend
 
 Open [Captionroom locally](http://localhost:3000) or [try the editor with a sample clip](http://localhost:3000/preview). The sample editor saves edits in the browser and exports subtitle files. Authenticated project actions require the configured backend.
 
-Open [the sample editor](http://localhost:3000/preview) without an account. Sign in or sign up and open Studio to use your own video or generate subtitles. Run `npm run e2e` for the browser suite after installing its browser dependencies.
+Open [the sample editor](http://localhost:3000/preview) without an account. Sign in and open Studio to choose a local video. Studio keeps the video in this browser, sends extracted speech for transcription, and renders MP4 on this device. Open a draft created with the previous cloud editor and choose the original video from your device to continue editing. Run `npm run e2e` for the browser suite after installing its browser dependencies.
 
 To render a local Studio project, run the frontend, account preview API, and local renderer. The renderer accepts browser-playable video within the account's clip limit and the 500 MiB request limit. It binds to loopback. Set `FFMPEG_PATH` and `FFPROBE_PATH` in the ignored `.env.preview` file if the executables are outside PATH.
 

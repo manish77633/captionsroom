@@ -4,7 +4,7 @@ import {mkdir, readdir, copyFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {expect, test, type Page} from '@playwright/test';
-import {editorSchema, templates} from '../../shared/editor';
+import {defaultStyle, editorSchema, templates} from '../../shared/editor';
 import {renderArguments, writeCaptionRenderFiles} from '../../worker/src/media';
 import {BufferSource, Input, OGG} from 'mediabunny';
 import {fixtureProjectId, openAccountPreview} from './account-preview-fixture';
@@ -68,8 +68,13 @@ async function inspect(file:string,marks:number[]){
 async function exportControls(page:Page,resolution='720',fps='30',quality='standard'){
   await page.getByRole('button',{name:'Export',exact:true}).click();
   const panel=page.getByRole('region',{name:'Export video'});
-  for(const [label,value] of [['Resolution',resolution],['Frame rate',fps],['Quality',quality]]){
-    await panel.locator('label').filter({hasText:label}).locator('select').selectOption(value,{timeout:5000});
+  const resolutionLabel=resolution==='original'?/^Match source/:resolution==='4k'?'4K':resolution+'p';
+  const fpsLabel=fps==='source'?/^Match source/:fps+' fps';
+  for(const [label,option] of [
+    ['Resolution',resolutionLabel],['Frame rate',fpsLabel],['Quality',quality[0].toUpperCase()+quality.slice(1)],
+  ] as const){
+    await panel.getByRole('button',{name:label,exact:true}).click();
+    await page.locator('.editor-select-options').getByRole('button',{name:option,exact:true}).click();
   }
   return page.getByRole('button',{name:'Download captioned MP4'});
 }
@@ -535,4 +540,72 @@ test('native 150s 4K 60 fps browser export preserves timing',async({page},testIn
     expect(Math.abs(check.first-check.position)).toBeLessThan(.15);
     expect(check.second).toBeGreaterThan(check.first);
   }
+});
+
+test('browser editor previews word color and shows generation and export progress',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('source.mp4');
+  await ff(['-f','lavfi','-i','color=c=black:s=360x640:r=30','-i',source,'-map','0:v','-map','1:a','-t','3',
+    '-c:v','libx264','-preset','ultrafast','-c:a','aac',input]);
+  const captions=editorSchema.shape.captions.parse([{
+    id:'progress-caption',start:.2,end:2.7,text:'Preview this word',timingSource:'aligned',
+    words:[{text:'Preview',start:.2,end:.8},{text:'this',start:.8,end:1.3,emphasis:'soft'},{text:'word',start:1.3,end:2.7}],
+  }]);
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
+  const draft=await openAccountPreview(page,[],{style:{...defaultStyle,appearance:'wordPop'},captions:[]},true);
+  let finishTranscription!:()=>void;
+  const transcription=new Promise<void>(resolve=>{finishTranscription=resolve;});
+  await page.route(`**/api/projects/${fixtureProjectId}/local-transcribe?*`,async route=>{
+    await transcription;
+    await route.fulfill({json:{captions}});
+  });
+  await page.getByLabel('Choose local video').setInputFiles(input,{timeout:12_000});
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await page.getByRole('button',{name:'Generate subtitles',exact:true}).click();
+  const generation=page.getByRole('dialog',{name:'Generating subtitles'});
+  try {
+    await expect(generation.getByRole('status')).toContainText('timing the subtitles');
+    await expect(generation.getByLabel('Spoken language')).toHaveCount(0);
+    await expect(generation.getByRole('timer')).toHaveCount(0);
+    await expect(generation.locator('.generation-wave i').first()).toHaveCSS('animation-name','generation-wave');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await expect(generation.locator('.generation-wave i').first()).toHaveCSS('animation-name','none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+  } finally {finishTranscription();}
+  await expect(generation).toHaveCount(0);
+  await page.getByTitle('Edit word: this',{exact:true}).click({timeout:10_000});
+  const picker=page.getByLabel('Word color',{exact:true});
+  const word=page.locator('.frame .caption-preview-word[data-word-text="this"]');
+  await picker.evaluate((input:HTMLInputElement)=>{
+    input.value='#e65afe';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await expect(word).toBeVisible();
+  await expect(word).toHaveCSS('color','rgb(230, 90, 254)');
+  await expect.poll(()=>draft().captions[0]?.words?.[1]?.style?.color).toBe('#e65afe');
+
+  const button=await exportControls(page,'720','30','standard');
+  const start=Date.now();
+  const pending=page.waitForEvent('download');
+  await button.click();
+  const exporting=page.getByRole('dialog',{name:'Exporting video'});
+  await expect(exporting.getByRole('progressbar',{name:'Export progress'})).toBeVisible();
+  expect(await page.locator('.media-progress-overlay').evaluate(overlay=>{
+    const bounds=overlay.getBoundingClientRect();
+    return bounds.width===innerWidth && bounds.height===innerHeight;
+  })).toBe(true);
+  const download=await pending;
+  console.info(`3-second captioned MP4 download started in ${Date.now()-start} ms`);
+  const rendered=testInfo.outputPath('rendered.mp4');
+  await download.saveAs(rendered);
+  const {streams}=JSON.parse((await media(ffprobe!,['-v','error','-show_entries','stream=codec_name','-of','json',rendered])).toString());
+  expect(streams.map((track:{codec_name:string})=>track.codec_name)).toEqual(['h264','aac']);
+  await expect(exporting).toHaveCount(0);
+  const frame=await ff(['-ss','1.20','-i',rendered,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  let coloredPixels=0;
+  for(let i=0;i<frame.length;i+=3){
+    if(frame[i]>170 && frame[i+1]<145 && frame[i+2]>180) coloredPixels++;
+  }
+  expect(coloredPixels).toBeGreaterThan(10);
 });

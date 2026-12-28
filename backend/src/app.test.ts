@@ -17,6 +17,7 @@ import { createApp, envSchema } from './app.js';
 
 const origin='http://localhost:3000';
 const testEnv=envSchema.parse({
+  BROWSER_FIRST_MEDIA:'0',
   FRONTEND_URL:origin,JWT_ACCESS_SECRET:'test-access-secret-not-for-production',
   JWT_REFRESH_SECRET:'test-refresh-secret-not-for-production',NODE_ENV:'test',
   MONGODB_URI:'mongodb://127.0.0.1:27017/captionroom',
@@ -177,7 +178,8 @@ describe('API boundaries',()=>{
       }),
     ];
     const save=()=>request(app).put('/api/admin/template-order').set('Origin',origin).set('Cookie','cr_access='+access);
-    const order={...defaultTemplateOrder,presets:[...defaultTemplateOrder.presets].reverse(),revision:0};
+    const order={...defaultTemplateOrder,presets:[...defaultTemplateOrder.presets].reverse(),
+      removed:['preset:'+defaultTemplateOrder.presets[0]],revision:0};
     try {
       expect((await request(app).get('/api/template-order')).body.presets).toEqual(defaultTemplateOrder.presets);
       expect((await save().send(order)).status).toBe(403);
@@ -619,8 +621,8 @@ describe('API boundaries',()=>{
       [...mocks,aggregate].forEach(mock=>mock.mockRestore());
     }
   });
-  it('enables browser-first local media for new projects while keeping existing R2 projects readable',async()=>{
-    const browserApp=createApp(envSchema.parse({...testEnv,BROWSER_FIRST_MEDIA:'1'}));
+  it('defaults to local media, preserves legacy drafts and rejects cloud processing',async()=>{
+    const browserApp=createApp(envSchema.parse({...testEnv,BROWSER_FIRST_MEDIA:undefined}));
     const owner='0123456789abcdef01234567', localId='0123456789abcdef01234561', r2Id='0123456789abcdef01234562';
     const access=jwt.sign({sid:'0123456789abcdef01234568'},testEnv.JWT_ACCESS_SECRET,{subject:owner});
     const mocks=[
@@ -637,8 +639,13 @@ describe('API boundaries',()=>{
       expect(localRes.body.browserProject).toBe(true);
       const r2Res=await request(browserApp.app).get('/api/projects/'+r2Id).set('Cookie',`cr_access=${access}`);
       expect(r2Res.status).toBe(200);
-      expect(r2Res.body.accountPreview).toBeUndefined();
-      expect(r2Res.body.uploaded).toBe(true);
+      expect(r2Res.body).toMatchObject({name:'Old R2 Clip',revision:1,editor:{captions:[]},
+        accountPreview:true,browserProject:true,uploaded:false,video:null});
+      for(const path of ['upload','upload/complete','transcribe','export-checkout','exports']){
+        const response=await request(browserApp.app).post('/api/projects/'+r2Id+'/'+path)
+          .set('Cookie',`cr_access=${access}`).set('Origin',testEnv.FRONTEND_URL).send({});
+        expect(response.status,path).toBe(410);
+      }
     } finally {
       mocks.forEach(mock=>mock.mockRestore());
       await browserApp.close();

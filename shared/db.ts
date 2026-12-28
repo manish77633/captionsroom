@@ -80,6 +80,7 @@ export const ExportPurchase=model('ExportPurchase',exportPurchase);
 
 export const TemplateOrderConfig = model('TemplateOrderConfig', new Schema({
   _id:String, revision:{type:Number,required:true}, presets:[String], motion:[String],
+  removed:[String], sectionOrder:[String], layout:Schema.Types.Mixed,
   adminChanges:[adminChange],
 }));
 

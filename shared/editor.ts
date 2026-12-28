@@ -115,6 +115,7 @@ const styleFields = z.object({
   depthColor: color.optional(),
   depthOpacity: z.number().min(0).max(1).optional(),
   depthAngle: z.number().min(0).max(360).optional(),
+  wordSpacing: z.number().min(0).max(24).optional(),
   letterSpacing: z.number().min(-8).max(20).optional(),
   lineSpacing: z.number().min(.8).max(2).optional(),
   displayLayout:z.enum(['template','full','single','stack1','stack2','stack3','stack4']).optional(),
@@ -237,7 +238,8 @@ const wordStyleSchema=styleFields.pick({font:true,fontWeight:true,italic:true,un
   motionOut:z.enum(wordTransitions).optional(),
   scale:z.number().min(.5).max(2).optional(),
   color:color.optional(),
-  highlightColor:color.optional(),
+  // Clear the orange highlight saved by the former word quick actions.
+  highlightColor:color.transform(value=>value.toLowerCase()==='#e99a72'?undefined:value).optional(),
   background:color.optional(),
   emoji:z.string().min(1).max(16).optional(),
   position:styleFields.pick({x:true,y:true}).optional(),

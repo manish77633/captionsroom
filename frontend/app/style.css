@@ -1592,17 +1592,18 @@ button[aria-pressed=true] {
 }
 
 .access {
-  --canvas:#08090a;
-  --layer:#111315;
-  --raised:#1b1e20;
-  --border:#292d30;
-  --ink:#ecedef;
-  --muted:#a8adb2;
-  --accent:#67c7a0;
-  --accent-hover:#84d7b6;
+  --canvas:#0b0e15;
+  --layer:#141926;
+  --raised:#10141f;
+  --border:#252d40;
+  --ink:#eef1f8;
+  --muted:#9aa4bc;
+  --accent:#4c7dff;
+  --accent-hover:#8fb4ff;
   color:var(--ink);
-  background:radial-gradient(ellipse at 50% 0%,#20342d 0%,transparent 34rem),var(--canvas);
+  background:radial-gradient(ellipse at 50% 0%,rgba(76,125,255,.18) 0%,transparent 34rem),var(--canvas);
 }
+.access button.accent {color:#0b0e15; font-weight:700;}
 .authcard {border-radius:16px; background:var(--layer);}
 .auth-password {display:grid; gap:.35rem;}
 .auth-password-field {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px; padding-right:5px; background:var(--canvas); border:1px solid var(--border); border-radius:8px;}

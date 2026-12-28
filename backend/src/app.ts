@@ -93,7 +93,7 @@ const projectList = 'name duration width height updatedAt thumbnail source previ
 export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   if(mockMode && env.NODE_ENV==='production') throw new Error('Mock authentication is unavailable in production');
   if(accountPreview && env.NODE_ENV==='production') throw new Error('Account preview requires development mode');
-  const browserFirst = env.BROWSER_FIRST_MEDIA === '1';
+  const browserFirst = env.BROWSER_FIRST_MEDIA === '1' || (!accountPreview && env.BROWSER_FIRST_MEDIA !== '0');
   const localMediaMode = accountPreview || browserFirst;
   const app = express();
   const log = pino();
@@ -218,12 +218,12 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const findProject = async (req:Request,res:Response) =>
     await Project.findOne({_id:id(req.params.id),owner:owner(res),deleted:false}) ?? fail(404,'Project unavailable');
   const mediaProject = async (project:Awaited<ReturnType<typeof findProject>>) => {
-    const localProject = accountPreview || (browserFirst && !project.source);
+    const localProject = localMediaMode;
     return {
       id:String(project._id),name:project.name,revision:project.revision,editor:project.editor,
       duration:project.duration,width:project.width,height:project.height,audio:project.audio,
-      uploaded:Boolean(project.source || (localProject && project.localMediaKey)),
-      video:project.preview ? await signMedia(project.preview) : null,
+      uploaded:Boolean(localProject ? project.localMediaKey : project.source),
+      video:!localProject && project.preview ? await signMedia(project.preview) : null,
       ...(localProject ? {accountPreview:true,...(browserFirst?{browserProject:true}:{}),previewOwner:String(project.owner),localMediaKey:project.localMediaKey} : {}),
     };
   };
@@ -344,7 +344,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   app.use('/api',rateLimit({windowMs:60000,limit:240,message:{error:'Too many requests'}}));
   app.use(express.json({limit:'4mb'}),cookieParser());
   app.get(['/api/health','/api/v1/health'], async (_req,res)=>{
-    await queue?.metadata.waitUntilReady();
+    if(!browserFirst) await queue?.metadata.waitUntilReady();
     await Project.db.db!.admin().ping();
     res.json(accountPreview?{status:'ok',mode:'account-preview'}:{status:'ok'});
   });
@@ -570,7 +570,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.set('Cache-Control','no-store').json(catalog.videos.filter(video=>video.published));
   });
   const readTemplateOrder=async()=>{
-    const saved=await TemplateOrderConfig.findById('gallery').select('revision presets motion').lean();
+    const saved=await TemplateOrderConfig.findById('gallery').select('revision presets motion removed sectionOrder layout').lean();
     return {revision:saved?.revision??0,...resolveTemplateOrder(saved)};
   };
   routes.get('/template-order',async(_req,res)=>{
@@ -756,6 +756,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!updated.modifiedCount) return fail(409,'This project was changed in another tab. Reload before saving.');
     res.json({revision:revision+1});
   });
+  if(browserFirst) routes.post([
+    '/projects/:id/upload','/projects/:id/upload/complete','/projects/:id/transcribe',
+    '/projects/:id/export-checkout','/projects/:id/exports',
+  ],()=>fail(410,'Open the project and choose a local video to generate subtitles or export in your browser.'));
   routes.post('/projects/:id/upload',async(req,res)=>{
     requireVerifiedEmail(res);
     const p=await findProject(req,res);
@@ -850,7 +854,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     const clipper=!req.params.id;
     const project=clipper?undefined:await findProject(req,res);
     const contentType=req.is(['audio/ogg','audio/wav','application/octet-stream']);
-    if(!contentType || (clipper && contentType!=='audio/ogg')) return fail(415,'Send extracted browser speech audio.');
+    if(!contentType || ((clipper || browserFirst) && contentType!=='audio/ogg')) return fail(415,'Send extracted browser speech audio.');
     if(clipper && (!Buffer.isBuffer(req.body) || !req.body.length)) return fail(400,'Send extracted browser speech audio.');
     const preferences=language.parse(req.query);
     const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);

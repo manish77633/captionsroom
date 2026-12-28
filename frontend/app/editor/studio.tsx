@@ -1,12 +1,12 @@
 'use client';
 import { EditorSelect } from './editor-select';
-import { Fragment, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { Fragment, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, Sparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, WandSparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { ThemeToggle } from '../theme';
 import { CaptionLanguagePicker } from './caption-language-picker';
@@ -15,7 +15,7 @@ import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
 import {TimelineCaptionClip,type ClipMode} from './timeline-caption-clip';
-import { ExportProgressCard } from './export-progress';
+import { ExportProgressCard, GenerationProgressCard } from './export-progress';
 import { advancedMotionTemplates, videoRatios, captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
 import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
 import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
@@ -50,6 +50,8 @@ import { LiquidGlassControls } from './liquid-glass-controls';
 import { TransitionInspector } from './transition-inspector';
 import './inspector.css';
 import './studio-viewport.css';
+import '@fontsource-variable/outfit';
+import '@fontsource-variable/jetbrains-mono';
 import {defaultTemplateOrder,resolveGallerySections,templateOrderQueryKey,type TemplateOrder} from '../../../shared/template-order';
 import {getTemplate} from '../../../shared/templates';
 import {TemplateCard,TemplateGallery,TemplateSettingsHeader} from './template-gallery';
@@ -81,6 +83,20 @@ type AudioEdit={omitAudio:boolean;cleanedVideo?:string;audioReplacement?:{url:st
 
 type PresetSelection={name:BuiltInTemplate|null;overrides:'reset'|'clear-motion'};
 
+function clearPresetWordColors(caption:Caption):Caption {
+  function clearColors(wordStyle:NonNullable<CaptionWord['style']>) {
+    const next={...wordStyle};
+    delete next.color;
+    delete next.highlightColor;
+    return next;
+  }
+  return {
+    ...caption,
+    words:caption.words?.map(word=>word.style?{...word,style:clearColors(word.style)}:word),
+    untimedWordStyles:caption.untimedWordStyles?.map(mark=>({...mark,style:clearColors(mark.style)})),
+  };
+}
+
 function inheritProjectPreset(caption:Caption,preset:PresetSelection):Caption {
   if(preset.overrides==='clear-motion'){
     if(caption.style?.templateId===undefined && !caption.style?.motionOverrides) return caption;
@@ -89,7 +105,7 @@ function inheritProjectPreset(caption:Caption,preset:PresetSelection):Caption {
     delete style.motionOverrides;
     return {...caption,style};
   }
-  return {...caption,style:undefined,builtInTemplate:undefined,
+  return {...clearPresetWordColors(caption),style:undefined,builtInTemplate:undefined,
     groupingMode:undefined};
 }
 
@@ -376,13 +392,14 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [captionsWidth,setCaptionsWidth]=useState<number>();
   const [inspectorWidth,setInspectorWidth]=useState<number>();
   const [editorWidth,setEditorWidth]=useState(1200);
-  const minInspectorWidth=embedded ? 280 : 190;
-  const minCaptionsWidth=embedded ? 330 : 260;
+  const minInspectorWidth=190;
+  const minCaptionsWidth=260;
   const maxInspectorWidth=Math.max(minInspectorWidth,editorWidth-minCaptionsWidth-190);
-  const effectiveInspectorWidth=clamp(inspectorWidth??Math.round(editorWidth*(embedded ? .29 : .23)),minInspectorWidth,maxInspectorWidth);
-  const maxCaptionsWidth=Math.max(minCaptionsWidth,editorWidth-effectiveInspectorWidth-190);
-  const effectiveCaptionsWidth=clamp(captionsWidth??Math.round(editorWidth*(embedded ? .34 : .52)),minCaptionsWidth,maxCaptionsWidth);
-  const timelineReserve=embedded ? 120+trackHeight*3 : 170;
+  const effectiveInspectorWidth=clamp(inspectorWidth??Math.round(editorWidth*.23),minInspectorWidth,maxInspectorWidth);
+  const maxCaptionsWidth=Math.max(minCaptionsWidth,editorWidth-effectiveInspectorWidth-(embedded?100:190));
+  const effectiveCaptionsWidth=clamp(captionsWidth??Math.round(editorWidth*(embedded ? .72 : .52)),minCaptionsWidth,maxCaptionsWidth);
+  const [embeddedTimelineReserve,setEmbeddedTimelineReserve]=useState<number>();
+  const timelineReserve=embedded ? embeddedTimelineReserve??120+trackHeight*3 : 170;
   const [captionHeight,setCaptionHeight]=useState<number>();
   const [expandedHeight,setExpandedHeight]=useState<number>();
   const [expandedCaptionsWidth,setExpandedCaptionsWidth]=useState<number>();
@@ -419,7 +436,6 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const exportController=useRef<AbortController|undefined>(undefined);
   const transcriptionController=useRef<AbortController|undefined>(undefined);
   const [transcribing,setTranscribing]=useState(false);
-  const [generationSeconds,setGenerationSeconds]=useState<number>();
   const [generationNotice,setGenerationNotice]=useState('');
   const [aligning,setAligning]=useState(false);
   const [alignmentNotice,setAlignmentNotice]=useState('');
@@ -462,7 +478,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>(embedded ? 'style' : 'templates');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -526,7 +542,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     enabled:panel==='templates',retry:false});
   const galleryOrder:TemplateOrder=templateOrder.data??defaultTemplateOrder;
   const gallerySections=resolveGallerySections(galleryOrder);
-  const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.map(name=>({name,style:templates[name]})))
+  const removedTemplates=new Set(galleryOrder.removed);
+  const visibleMotion=galleryOrder.motion.filter(id=>!removedTemplates.has(`motion:${id}`));
+  const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.filter(name=>!removedTemplates.has(`preset:${name}`)).map(name=>({name,style:templates[name]})))
     .filter(t=>templateSource!=='built-in' || !advancedOnly || Object.hasOwn(advancedMotionTemplates,t.name))
     .filter(({style:s})=>{
       switch(templateEffect){
@@ -808,7 +826,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       writeStyle({templateId:null},true,undefined,{name:null,overrides:'clear-motion'});
       return;
     }
-    writeStyle({...defaultStyle,templateId,displayLayout:'template',wordsPerRow:3,arc:0,glass:null,risingWords:null,
+    writeStyle({...defaultStyle,templateId,arc:0,glass:null,risingWords:null,
       appearance:'phrase',glow:0,depth:0,decoration:null,layer:'front'},true,undefined,{name:null,overrides:'reset'});
   }
   function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'}){
@@ -819,7 +837,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
       transitionHold:'none',transitionDuration:.2,effectControls:[],inactiveWordOpacity:1,decoration:null,
-      displayLayout:'template',wordsPerRow:3,arc:0,...presetStyle};
+      arc:0,...presetStyle};
     const builtInTemplate=source==='built-in'?name as BuiltInTemplate:undefined;
     writeStyle(nextStyle,
       true,target?.caption.id,{name:builtInTemplate??null,overrides:'reset'},target?'selected':styleScope);
@@ -851,10 +869,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     }
     const controller=new AbortController();
     transcriptionController.current=controller;
-    const started=performance.now();
-    const elapsed=()=>Math.floor((performance.now()-started)/1000);
-    const clock=setInterval(()=>setGenerationSeconds(elapsed()),250);
-    setGenerationSeconds(0);
+    setCaptionSetupOpen(true);
     setTranscribing(true);
     try {
       const source=await readActiveAudioMedia(controller.signal);
@@ -868,8 +883,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       controller.signal.throwIfAborted();
       if(!captions.length) throw new Error('No speech was detected in this video.');
       const snapshot=store.getState().editor;
-      const highlightColor=snapshot.style.highlightColor || templates['Speech highlight'].highlightColor;
-      edit({...snapshot,captions:captions.map(addAutoEmphasis),style:{...snapshot.style,highlightColor}});
+      edit({...snapshot,captions:captions.map(addAutoEmphasis)});
       await persist();
       const count=`${captions.length} caption${captions.length===1?'':'s'}`;
       const output=preferences.script==='Roman Hindi'?'Roman Hindi':
@@ -882,8 +896,6 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     } catch(error){
       if(!controller.signal.aborted) throw error;
     } finally {
-      clearInterval(clock);
-      setGenerationSeconds(elapsed());
       transcriptionController.current=undefined;
       setTranscribing(false);
       void refreshUsage();
@@ -988,6 +1000,16 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     const target=scope==='selected'?(dragCaption ?? scopedCaption?.id):undefined;
     const targetCaption=snapshot.captions.find(c=>c.id===target);
     const existing=targetCaption?.style ?? (target?undefined:snapshot.style);
+    if(preset?.overrides==='reset'){
+      const currentLayout=targetCaption?resolveCaptionStyle(snapshot.style,targetCaption):snapshot.style;
+      patch={
+        ...patch,
+        displayLayout:currentLayout.displayLayout??patch.displayLayout,
+        wordsPerRow:currentLayout.wordsPerRow??patch.wordsPerRow,
+        size:currentLayout.size,
+        wordSpacing:currentLayout.wordSpacing??patch.wordSpacing,
+      };
+    }
     const motion=targetCaption?resolveCaptionStyle(snapshot.style,targetCaption).templateId:snapshot.style.templateId;
     if('templateId' in patch) patch={...patch,motionOverrides:[]};
     else if(motion){
@@ -995,7 +1017,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       patch={...patch,motionOverrides:[...new Set([...(existing?.motionOverrides??[]),...keys])]};
     }
     const addWords=(c:Caption)=>!preset && patch.highlightColor && !c.words ? withEstimatedWords(c) : c;
-    if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...c,style:preset?.overrides==='reset'?patch:{...c.style,...patch},
+    if(target) edit({...snapshot,captions:snapshot.captions.map(c=>c.id===target?addWords({...((preset?.overrides==='reset' && !keepLineStyles)?clearPresetWordColors(c):c),style:preset?.overrides==='reset'?patch:{...c.style,...patch},
       ...(preset?.overrides==='reset'?{groupingMode:undefined}:{}),
       ...(preset?{builtInTemplate:preset.name}:{})}):c)},remember);
     else {
@@ -1412,7 +1434,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     setSelectedWord({captionId:cue.id,index});
     setPanel('transitions');
     setCompactPane('inspector');
-    jump(word.start);
+    jump((word.start+word.end)/2);
   }
   function maskWord(cue:Caption,index:number){
     const old=cue.subjectAccent;
@@ -1745,22 +1767,45 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       }
     },false);
   }
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const pane=captionPane.current, rail=pane?.parentElement;
     if(!pane || !rail) return;
-    const observer=new ResizeObserver(()=>{
+    const timeline=rail.querySelector<HTMLElement>('.timeline');
+    const timelineWindow=timeline?.querySelector<HTMLElement>('.timeline-window');
+    const toolbar=timeline?.querySelector<HTMLElement>('.timeline-toolbar');
+    const measure=()=>{
       setDefaultCaptionHeight(pane.offsetHeight);
       setMeasuredCaptionsWidth(pane.offsetWidth);
       const grid=rail.parentElement;
+      const desktopEmbedded=embedded && !timelineExpanded && window.matchMedia('(min-width: 1061px)').matches;
       const height=embedded && timelineExpanded?(grid?.clientHeight??0):rail.clientHeight || (grid?.clientHeight??0)-25;
-      setMaxCaptionHeight(Math.max(145,height-timelineReserve-(embedded?12:0)));
+      let reserve=timelineReserve;
+      if(desktopEmbedded && timeline && timelineWindow){
+        // Reserve the toolbar and tracks, rather than the extra space created by dragging the divider up.
+        const bounds=timeline.getBoundingClientRect();
+        const contentBottom=timelineWindow.getBoundingClientRect().bottom-bounds.top+timeline.scrollTop;
+        const style=getComputedStyle(timeline);
+        reserve=Math.ceil(contentBottom+parseFloat(style.paddingBottom)+parseFloat(style.borderBottomWidth));
+        setEmbeddedTimelineReserve(reserve);
+      }else if(embeddedTimelineReserve!==undefined){
+        reserve=120+trackHeight*3;
+        setEmbeddedTimelineReserve(undefined);
+      }
+      const paneHeight=desktopEmbedded && grid
+        ?grid.clientHeight-parseFloat(getComputedStyle(grid).paddingTop)-parseFloat(getComputedStyle(grid).paddingBottom)
+        :height;
+      setMaxCaptionHeight(Math.max(145,Math.floor(paneHeight-reserve-(embedded?12:0))));
       if(grid) setEditorWidth(grid.clientWidth-parseFloat(getComputedStyle(grid).paddingInlineStart)-parseFloat(getComputedStyle(grid).paddingInlineEnd));
-    });
+    };
+    if(embedded) measure();
+    const observer=new ResizeObserver(measure);
     observer.observe(pane);
     observer.observe(rail);
     if(rail.parentElement) observer.observe(rail.parentElement);
+    if(embedded && timelineWindow) observer.observe(timelineWindow);
+    if(embedded && toolbar) observer.observe(toolbar);
     return ()=>observer.disconnect();
-  },[embedded,timelineExpanded,timelineReserve]);
+  },[embedded,embeddedTimelineReserve,timelineExpanded,timelineReserve,trackHeight]);
   useEffect(()=>{
     const grid=editorGrid.current, picker=mobilePanePicker.current;
     const handle=grid?.querySelector<HTMLElement>('.mobile-pane-divider');
@@ -1799,7 +1844,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
 
   const StudioRoot=embedded ? 'div' : 'main';
-  return <StudioRoot className="studio">
+  return <StudioRoot className="studio" data-editor-workspace data-clipper-editor={clipperEditor || undefined}>
     <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" aria-label="Back to Clipper" title="Back to Clipper" onClick={()=>void onReturnToClipper()}><ArrowLeft size={15}/><span>Back to Clipper</span></button>}<span className="project-name">{project.name}</span></div>
       <div className="row editor-nav-actions">{!embedded && <ThemeToggle />}<span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}
@@ -1814,6 +1859,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     {mediaProblem && <p className="error studio-alert" role="alert">{mediaProblem}</p>}
     {!exportOpen && problem && <p role="alert" className="error studio-alert">{problem}<button aria-label="Dismiss error" onClick={()=>setProblem('')}><X size={16}/></button></p>}
     <div className="editgrid" ref={editorGrid} data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':effectiveCaptionsWidth+'px',
+      '--landing-preview-adjustment':embedded && captionsWidth!==undefined?(effectiveCaptionsWidth-Math.round(editorWidth*.72))+'px':'0px',
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
       '--mobile-preview-height':mobilePaneSpace?mobilePreviewHeight+'px':undefined,
       '--expanded-height':expandedHeight===undefined?undefined:expandedHeight+'px',
@@ -1822,7 +1868,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
       <div className="editing-rail">
       <aside className="panel captions" ref={captionPane}>
         {clipperEditor && <div className="clipper-editor-rail-tabs" role="group" aria-label="Clipper editor tools">
-          <button type="button" aria-pressed={clipperRail==='captions'} onClick={()=>setClipperRail('captions')}><Captions size={15}/> Captions</button>
+          <button type="button" aria-pressed={clipperRail==='captions'} onClick={()=>setClipperRail('captions')}><TextCursorInput size={16}/> Captions</button>
           <button type="button" aria-pressed={clipperRail==='audio'} onClick={()=>setClipperRail('audio')}><AudioLines size={15}/> Audio gallery</button>
           <button type="button" aria-pressed={clipperRail==='broll'} onClick={()=>setClipperRail('broll')}><Clapperboard size={15}/> B-roll</button>
         </div>}
@@ -1831,7 +1877,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {(!preview || previewTranscriber || onRequestGeneration) && <button type="button" className="caption-generate-toggle"
           aria-expanded={onRequestGeneration?undefined:captionSetupOpen}
           aria-controls={onRequestGeneration?undefined:'caption-generation-options'}
-          disabled={!duration} onClick={onRequestGeneration??(()=>setCaptionSetupOpen(true))}><Sparkles size={14}/> Generate</button>}
+          disabled={!duration} data-editor-ai onClick={onRequestGeneration??(()=>setCaptionSetupOpen(true))}><WandSparkles size={16}/> Generate</button>}
         {onAlign && <button type="button" className="icon-button" aria-label="Fix sync with audio" title="Fix sync with audio"
           disabled={busy || mediaProcessing || !editor.captions.some(cue=>cue.text.trim())}
           onClick={()=>void action(fixAudioSync,false)}><AudioLines size={16}/> <span>Sync</span></button>}
@@ -1852,8 +1898,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           </span></p>}
           {!editor.captions.length && <button disabled={!duration} onClick={add}><Plus size={16}/> Add</button>}
           {!!editor.captions.length && <div className="caption-emoji-bar" role="group" aria-label="Caption quick actions">
-            <button type="button" aria-pressed={emphasizedWordCount>0} title={emphasizedWordCount?'Clear emphasis from all captions':'Automatically emphasize key words across all captions'} onClick={emphasizedWordCount?clearAllEmphasis:applyAutoEmphasisAll}>
-              {emphasizedWordCount?<X size={13}/>:<Sparkles size={13}/>} {emphasizedWordCount?'Clear emphasis':'Auto emphasis'}
+            <button type="button" data-editor-ai aria-pressed={emphasizedWordCount>0} title={emphasizedWordCount?'Clear emphasis from all captions':'Automatically emphasize key words across all captions'} onClick={emphasizedWordCount?clearAllEmphasis:applyAutoEmphasisAll}>
+              {emphasizedWordCount?<X size={13}/>:<WandSparkles size={15}/>} {emphasizedWordCount?'Clear emphasis':'Auto emphasis'}
             </button>
             <button type="button" aria-pressed={anyEmoji} title={anyEmoji?'Remove emojis from all captions':'Add suggested emojis to captions'} onClick={anyEmoji?removeAllEmojis:addAllEmojis}>
               {anyEmoji?<X size={14}/>:<Smile size={14}/>} {anyEmoji?'Remove emojis':'Add emojis'}
@@ -2070,7 +2116,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               ?? editor.captions.find(c=>c.id===block?.id);
             const brollCue=editor.captions.find(c=>c.broll && brollUrls[c.broll.id] && captionTime>=c.broll.start && captionTime<c.broll.end);
             const curvePreview=!playing && panel==='caption-tools' && captionTool==='curve'?picked:undefined;
-            const stageCaption=curvePreview ?? (frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current);
+            const wordPreview=!playing && panel==='transitions' && inspectorWord &&
+              captionTime>=inspectorWord.start && captionTime<inspectorWord.end?wordCue:undefined;
+            const wordPreviewTime=wordPreview && inspectorWord?(inspectorWord.start+inspectorWord.end)/2:captionTime;
+            const stageCaption=wordPreview ?? curvePreview ?? (frameGesture.current?editor.captions.find(c=>c.id===frameGesture.current?.caption)??current:current);
             const stageStyle=stageCaption && resolveCaptionStyle(editor.style,stageCaption);
             const behindSubject=stageStyle?.layer==='behind' && !stageCaption?.subjectAccent?.manual && Boolean(maskState.url);
             const accent=stageCaption && maskState.url?subjectAccentCue(editor.style,stageCaption):undefined;
@@ -2078,9 +2127,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             const grouped=(!stageStyle?.displayLayout || stageStyle.displayLayout==='template') && Boolean(stageStyle?.risingWords || stageStyle?.glass);
             return <>
               {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
-              {stageCaption && (block || !grouped || curvePreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped?block:undefined} style={editor.style} timecode={captionTime}
+              {stageCaption && (block || !grouped || curvePreview || wordPreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped && !wordPreview?block:undefined} style={editor.style} timecode={wordPreviewTime}
               width={stageSize.width} height={stageSize.height} liveMotion={playing} paused={!playing}
-              editing={Boolean(curvePreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
+              editing={Boolean(curvePreview || wordPreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
               className={[behindSubject?'caption-layer-behind':'caption-layer-front',frameSelected && selected===stageCaption.id?'caption-frame-selected':''].filter(Boolean).join(' ')}
               onWordClick={()=>{}}
               onRemoveEmoji={removeEmojiAt}
@@ -2118,13 +2167,6 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 onClick={()=>openCaptionMask(stageCaption)}/>}
             </>;
           }}</PreviewCaptionClock>}
-          {frameText && <form className="frame-caption-editor" onSubmit={event=>{
-            event.preventDefault();updateCaption(frameText.id,{text:frameText.text});setFrameText(undefined);
-          }}>
-            <label>Edit caption on video<textarea autoFocus value={frameText.text} maxLength={500} rows={2}
-              onChange={event=>setFrameText({...frameText,text:event.currentTarget.value})}/></label>
-            <div className="row"><button type="submit" className="accent">Apply</button><button type="button" onClick={()=>setFrameText(undefined)}>Cancel</button></div>
-          </form>}
         </div> : onChooseVideo ? <div className="empty"><Film/><h2>Add a video</h2>
           <button className="accent" disabled={mediaBusy} onClick={onChooseVideo}><Upload size={16}/> {onFinishProject?'Choose video and keep subtitles':'Choose video'}</button>
           {onFinishProject && <button type="button" disabled={mediaBusy || busy} onClick={replaceVideo}>Replace video</button>}
@@ -2138,6 +2180,13 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           {file && <button className="accent" disabled={busy} onClick={beginUpload}>Upload video</button>}
           {uploadPct!==undefined && <><span role="status">Cloud sync: {Math.round(uploadPct)}%</span><progress aria-label="Cloud sync progress" value={uploadPct} max={100}/><button onClick={()=>uploadController.current?.abort()}>Cancel upload</button></>}
         </div>}
+          {frameText && <form className="frame-caption-editor" onSubmit={event=>{
+            event.preventDefault();updateCaption(frameText.id,{text:frameText.text});setFrameText(undefined);
+          }}>
+            <label>Edit caption on video<textarea autoFocus value={frameText.text} maxLength={500} rows={2}
+              onChange={event=>setFrameText({...frameText,text:event.currentTarget.value})}/></label>
+            <div className="row"><button type="submit" className="accent">Apply</button><button type="button" onClick={()=>setFrameText(undefined)}>Cancel</button></div>
+          </form>}
         </div>
         {project.video && <div className="preview-transport" style={{'--preview-picture-width':stageSize.width?stageSize.width+'px':undefined,'--preview-progress':(duration?clamp(timecode/duration*100,0,100):0)+'%'} as CSSProperties}>
           <input className="clip-preview-seek" type="range" aria-label="Preview playhead" min={0} max={duration||1}
@@ -2194,18 +2243,18 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           }}><Icon aria-hidden="true" size={15}/><span>{label}</span></button>;
         })}
       </div>
-      <PaneDivider label="Resize inspector panel" axis="x" direction={-1} value={effectiveInspectorWidth} min={minInspectorWidth} max={maxInspectorWidth} onResize={setInspectorWidth}/>
+      <PaneDivider label="Resize inspector panel" className="inspector-divider" axis="x" direction={-1} value={effectiveInspectorWidth} min={minInspectorWidth} max={maxInspectorWidth} onResize={setInspectorWidth}/>
       <aside className="panel inspector">
         {!exportOpen ? <><div className="inspector-nav">
           <div className="inspector-modes" role="group" aria-label="Inspector mode">
-            <button type="button" aria-pressed={panel!=='edit' && panel!=='jobs'} onClick={()=>setPanel('style')}><Captions size={15}/> Captions</button>
-            <button type="button" aria-pressed={panel==='edit'} onClick={()=>setPanel('edit')}><Scissors size={15}/> Edit</button>
+            <button type="button" aria-pressed={panel!=='edit' && panel!=='jobs'} onClick={()=>setPanel('style')}><TextCursorInput size={16}/> Captions</button>
+            <button type="button" aria-pressed={panel==='edit'} onClick={()=>setPanel('edit')}><Film size={16}/> Edit</button>
             {!preview && <button type="button" aria-pressed={panel==='jobs'} onClick={()=>setPanel('jobs')}>Jobs</button>}
           </div>
-          {panel!=='edit' && panel!=='jobs' && <div className="inspector-tabs" role="group" aria-label="Caption controls">
+          <div className="inspector-tabs" data-context-hidden={panel==='edit'||panel==='jobs'||undefined} role="group" aria-label="Caption controls">
             {([['style','Text',Type],['templates','Templates',LayoutTemplate],['transitions','Transitions',Clapperboard],['audio','AI Audio',AudioLines]] as const).map(([value,label,Icon])=>
               <button type="button" key={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
-          </div>}
+          </div>
         </div>
         <div className="stack pane-body inspector-body">
           {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope">
@@ -2319,7 +2368,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             const wordStyle=(cue.words?.[selectedWord.index]?.style)??cue.untimedWordStyles?.find(m=>m.index===selectedWord.index&&m.text===wordText)?.style;
             const emphasis=captionEmphasisAt(cue,selectedWord.index,wordText);
             return <WordPopover caption={cue} wordIndex={selectedWord.index} wordText={wordText}
-              wordStyle={wordStyle} emphasis={emphasis}
+              wordStyle={wordStyle} captionColor={cue.style?.color??style.color} emphasis={emphasis}
               scope={wordStyleScope} emphasizedCount={emphasizedWordCount}
               customFonts={customFonts} applyNotice={wordApplyNotice}
               onScopeChange={setWordStyleScope}
@@ -2463,7 +2512,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 return <>
                   {renderPresetGrid(visiblePresets)}
                   {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
-                    order={galleryOrder.motion} active={style.templateId} onChange={writeStyle} onEdit={()=>setPanel('style')}
+                    order={visibleMotion} active={style.templateId} onChange={writeStyle} onEdit={()=>setPanel('style')}
                     onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
                 </>;
               }
@@ -2472,7 +2521,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               if(!hasCustomLayout){
                 return <>
                   {renderPresetGrid(visiblePresets)}
-                  <TemplateGallery style={style} order={galleryOrder.motion} active={style.templateId} onChange={writeStyle}
+                  <TemplateGallery style={style} order={visibleMotion} active={style.templateId} onChange={writeStyle}
                     onEdit={()=>setPanel('style')} onReset={applyMotionPreset} onSelect={applyMotionPreset}/>
                 </>;
               }
@@ -2533,12 +2582,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           </>}
         </div>
         </> : <section className="export-side-panel" aria-labelledby="export-heading">
-          <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(localExportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
+          <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(exportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
           <div className="pane-body export-side-body">
-            {exportProgress ? <ExportProgressCard progress={exportProgress} onCancel={()=>{
-              if(localExportProgress) exportController.current?.abort();
-              else if(exportJob && exportJob.status!=='cancelling') void action(()=>api('/jobs/'+exportJob.id+'/cancel','POST'));
-            }} cancelling={exportJob?.status==='cancelling' || (cloudExporting && !exportJob)} /> : <>
+            {!exportProgress && <>
             {(localExported || exportJob?.status==='completed') && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong>
               {localExported ? <span>Your download started.</span> : <button type="button" onClick={()=>void action(async()=>{
                 await openAccountDownload('/jobs/'+exportJobId+'/download');
@@ -2584,21 +2630,37 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               <button type="button" disabled={busy||mediaProcessing} onClick={()=>void renderPreview(undefined,true)}>Download MP4 with basic captions</button>
             </div>}
             </>}
-            {exportProgress && problem && <p className="error" role="alert">{problem}</p>}
           </div>
         </section>}
       </aside>
     </div>
-    <Dialog.Root open={!onRequestGeneration && captionSetupOpen} onOpenChange={setCaptionSetupOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="overlay" />
-        <Dialog.Content id="caption-generation-options" className="panel modal caption-generation-modal" aria-describedby="caption-generation-description">
+    <Dialog.Root open={Boolean(exportProgress)}>
+      {exportProgress && <Dialog.Portal container={typeof document==='undefined'?undefined:document.fullscreenElement as HTMLElement|null}>
+        <Dialog.Overlay className="overlay media-progress-overlay" />
+        <Dialog.Content className="panel modal media-progress-modal" onEscapeKeyDown={event=>event.preventDefault()}
+          onPointerDownOutside={event=>event.preventDefault()}>
+          <Dialog.Title>Exporting video</Dialog.Title>
+          <Dialog.Description className="media-progress-description">{localExportProgress && browserOnly?'Rendering on this device.':'Preparing your MP4.'}</Dialog.Description>
+          <ExportProgressCard progress={exportProgress} onCancel={()=>{
+            if(localExportProgress) exportController.current?.abort();
+            else if(exportJob && exportJob.status!=='cancelling') void action(()=>api('/jobs/'+exportJob.id+'/cancel','POST'));
+          }} cancelling={exportJob?.status==='cancelling' || (cloudExporting && !exportJob)} />
+          {problem && <p className="error" role="alert">{problem}</p>}
+        </Dialog.Content>
+      </Dialog.Portal>}
+    </Dialog.Root>
+    <Dialog.Root open={!onRequestGeneration && captionSetupOpen} onOpenChange={open=>{if(!transcribing) setCaptionSetupOpen(open);}}>
+      <Dialog.Portal container={typeof document==='undefined'?undefined:document.fullscreenElement as HTMLElement|null}>
+        <Dialog.Overlay className={transcribing?'overlay media-progress-overlay':'overlay'} />
+        <Dialog.Content id="caption-generation-options" className={transcribing?'panel modal caption-generation-modal media-progress-modal':'panel modal caption-generation-modal'} aria-describedby="caption-generation-description"
+          onEscapeKeyDown={event=>{if(transcribing) event.preventDefault();}}
+          onPointerDownOutside={event=>{if(transcribing) event.preventDefault();}}>
           <header className="caption-generation-heading">
-            <div><Dialog.Title>Generate subtitles</Dialog.Title>
-              <Dialog.Description id="caption-generation-description">Choose the spoken language and how you want subtitles written.</Dialog.Description></div>
-            <Dialog.Close asChild><button type="button" aria-label="Close generation settings"><X size={17}/></button></Dialog.Close>
+            <div><Dialog.Title>{transcribing?'Generating subtitles':'Generate subtitles'}</Dialog.Title>
+              <Dialog.Description id="caption-generation-description">{transcribing?'Turning speech into timed captions.':'Choose the spoken language and how you want subtitles written.'}</Dialog.Description></div>
+            {!transcribing && <Dialog.Close asChild><button type="button" aria-label="Close generation settings"><X size={17}/></button></Dialog.Close>}
           </header>
-          <div className="caption-generation-fields">
+          {transcribing?<GenerationProgressCard onCancel={()=>transcriptionController.current?.abort()}/>:<div className="caption-generation-fields">
             <CaptionLanguagePicker label="Spoken language" value={spoken} onChange={setSpoken} primary={[
               {code:'auto',label:'Auto detect'}, {code:'Hindi',label:'Hindi'}, {code:'English',label:'English'},
               {code:'mixed Hindi-English',label:'Hinglish (Hindi + English)'},
@@ -2620,22 +2682,17 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             {previewTranscriber && !browserBeta && <GenerationUsage usage={usage}/>}
             {clipError && <p role="status">{clipError}</p>}
             {problem && <p className="error" role="alert">{problem}</p>}
-            {transcribing && <p className="hint" role="status">Preparing audio and generating captions…</p>}
-            {transcribing && generationSeconds!==undefined && <p className="hint">Elapsed <span role="timer" aria-label="Generation time">
-              {Math.floor(generationSeconds/60)}:{String(generationSeconds%60).padStart(2,'0')}
-            </span></p>}
             <div className="row caption-generation-actions">
-              {transcribing ? <button type="button" onClick={()=>transcriptionController.current?.abort()}>Cancel generation</button>
-                : <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>}
-              <button type="button" className="accent" disabled={busy || mediaProcessing || transcribing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(job=>job.kind==='transcription') ||
+              <Dialog.Close asChild><button type="button">Cancel</button></Dialog.Close>
+              <button type="button" className="accent" data-editor-ai disabled={busy || mediaProcessing || transcribing || !duration || Boolean(clipError) || (!preview && !project.audio) || activeJobs.some(job=>job.kind==='transcription') ||
                 Boolean(previewTranscriber && usage && (!usage.configured || usage.remaining===0 || usage.retryAfterSeconds>0))}
                 onClick={()=>{
                   const generate=()=>void action(generateSubtitles,!preview);
                   if(editor.captions.length){setCaptionSetupOpen(false);showEditorDialog({title:'Regenerate subtitles',description:'If generation succeeds, the new transcript will replace your current captions.',submit:'Regenerate',confirm:generate});}
                   else generate();
-                }}><Sparkles size={15}/>{transcribing?'Generating subtitles…':editor.captions.length?'Regenerate subtitles':'Generate subtitles'}</button>
+                }}><WandSparkles size={16}/>{editor.captions.length?'Regenerate subtitles':'Generate subtitles'}</button>
             </div>
-          </div>
+          </div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

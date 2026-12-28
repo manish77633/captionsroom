@@ -21,6 +21,7 @@ const transcriptSchema=z.object({
   segments:z.array(segmentSchema).max(2000),
 });
 const providerSchema=z.toJSONSchema(transcriptSchema,{
+  io:'input',
   override:({jsonSchema})=>{
     // Apply value bounds locally to keep Gemini's constrained grammar small.
     for (const key of ['minimum','exclusiveMinimum','maxItems','minLength','maxLength','pattern']) delete jsonSchema[key];

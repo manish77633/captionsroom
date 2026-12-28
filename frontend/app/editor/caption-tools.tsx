@@ -166,7 +166,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
   const glass=s.appearance==='liquidGlass'?s.glass:undefined;
   const glassFill=(factor:number)=>(glass?.color??'#ffffff')+Math.round(Math.min(1,(glass?.opacity??0)*factor)*255).toString(16).padStart(2,'0');
   const gradient=risingGradientSlots(s,data.lines,data.fontSize,data.lineHeight);
-  const playback=captionPlayback(shown,editing?{...s,appearance:'phrase'}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
+  const playback=captionPlayback(shown,editing?{...s,appearance:'phrase',transitionIn:'none',transitionHold:'none',transitionOut:'none',templateId:null}:s,data.lines,words,timecode,height,Boolean(reduced)||liveMotion);
   const opacity=s.opacity*(glass?(editing || paused?1:glassOpacity(shown,glass,timecode)):playback.opacity);
   const pillWord=s.appearance==='wordPill';
   const lineBox=s.backgroundOpacity>0 && !pillWord && !glass;
@@ -187,7 +187,7 @@ function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width
       '--live-base-opacity':s.opacity*playback.opacity,
       fontFamily:s.font+', Noto Sans Devanagari, sans-serif',fontSize:data.fontSize,color:s.color,opacity:liveMotion&&s.templateId?'calc(var(--live-base-opacity) * var(--live-opacity,1))':opacity,
       fontWeight:rising&&s.bold&&!s.fontWeight?700:captionFontWeight(s),fontStyle:s.italic?'italic':'normal',textAlign:s.alignment,
-      lineHeight:data.lineHeight+'px',letterSpacing:data.letterSpacing,
+      lineHeight:data.lineHeight+'px',letterSpacing:data.letterSpacing,wordSpacing:data.wordSpacing,
       filter:!editing && playback.blur>.05?`blur(${playback.blur.toFixed(2)}px)`:undefined,
       backgroundColor:glass&&!glass.sheen?glassFill(1):visible&&lineBox?s.background+Math.round(s.backgroundOpacity*255).toString(16).padStart(2,'0'):undefined,
       backgroundImage:glass?.sheen?`linear-gradient(${glassFill(1.45)},${glassFill(.8)})`:undefined,

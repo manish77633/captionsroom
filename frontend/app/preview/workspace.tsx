@@ -21,6 +21,10 @@ import {BrowserCaptionExportError,compatibleBrowserCaptions} from './browser-exp
 
 const sampleSource=demoMedia.video;
 const landingDemoMedia={...demoMedia,id:'captionroom-landing-demo',name:'Sample reel'};
+const embeddedDemoEditor={
+  ...landingDemoEditor,
+  style:{...landingDemoEditor.style,background:'#111729',backgroundOpacity:1},
+};
 const localPreview=process.env.NODE_ENV==='development';
 const browserModeEnabled=localPreview && process.env.NEXT_PUBLIC_BROWSER_MP4_PROTOTYPE==='1';
 const browserBetaLimits:MediaLimits={tier:'free',clipSeconds:exportPolicies.free.clipSeconds};
@@ -269,10 +273,13 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
       let release:(()=>void)|undefined;
       if(browserOnly){
         if(!selectedFile) throw new Error('Import a local video before exporting.');
-        const {browserExport,browserExportIssue}=await import('./browser-export/client');
-        const current=clipperClipId?clipperMediaLimits:!scope && browserBeta
-          ? (await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits,()=>undefined)) ?? browserBetaLimits
-          : (await accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal})).mediaLimits;
+        const [{browserExport,browserExportIssue},current]=await Promise.all([
+          import('./browser-export/client'),
+          clipperClipId?clipperMediaLimits:!scope && browserBeta
+            ? accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits??browserBetaLimits,()=>browserBetaLimits)
+            : accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits),
+        ]);
+        signal.throwIfAborted();
         if(!current) throw new Error('Could not verify your export plan.');
         const exportEditor=settings.simpleCaptions?compatibleBrowserCaptions(editor):editor;
         const issue=browserExportIssue(exportEditor,settings,current,replacementAudio,settings.simpleCaptions?undefined:extras);
@@ -484,7 +491,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
       else setProblem(message(error));
     });
   }
-  return <div className={embedded ? "preview-workspace workspace-light landing-studio" : "preview-workspace"} aria-busy={loading || restoring} inert={Boolean(pendingPreview)}
+  return <div className={embedded ? 'preview-workspace landing-studio' : 'preview-workspace'} aria-busy={loading || restoring} inert={Boolean(pendingPreview)}
     onDragOver={event=>{if(storageScope && !event.defaultPrevented && event.dataTransfer.types.includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='copy';}}}
     onDrop={event=>{
       if(!storageScope || event.defaultPrevented || !event.dataTransfer.files.length) return;
@@ -498,7 +505,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
       <StudioPreview key={pendingPreview?.id || selection?.media.id || (showSample?'sample':'empty')} media={pendingPreview??selection?.media??(embedded?landingDemoMedia:undefined)} embedded={embedded} mediaLimits={limits} empty={!pendingPreview && !selection && !showSample} exportProjectId={scope} onExport={!pendingPreview && (browserBeta || (scope && localPreview))?exportVideo:undefined}
         browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={!pendingPreview && browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
-        rendererLink={browserModeEnabled && scope?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
+        rendererLink={browserModeEnabled && scope && !browserBeta?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
           label:browserOnly?'Open separate FFmpeg editor':'Open browser editor'}:undefined}
         onTranscribe={!pendingPreview && (scope || clipperClipId) && (localPreview || browserBeta)?transcribeVideo:undefined} onRequestGeneration={storageScope?undefined:openStudio}
         onAlign={!pendingPreview && localPreview && !browserBeta?alignVideo:undefined}
@@ -510,7 +517,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
         onLoadDemo={!scope && !showSample?()=>void removeVideo():undefined}
         mediaBusy={mediaBusy} mediaProblem={problem}
         loadWaveform={!pendingPreview && (localPreview || browserBeta)?loadWaveform:undefined}
-        initialEditor={pendingPreview?undefined:selection?.editor??(embedded?landingDemoEditor:undefined)} saveRef={!pendingPreview && selection?saveCurrent:undefined}
+        initialEditor={pendingPreview?undefined:selection?.editor??(embedded?embeddedDemoEditor:undefined)} saveRef={!pendingPreview && selection?saveCurrent:undefined}
         onReturnToClipper={clipperClipId ? async () => { await saveCurrent.current?.(); router.push('/clipper'); } : undefined}
         onApplyClipperTemplate={clipperClipId && selection ? source=>applyClipperTemplateToAll(clipperClipId,source) : undefined}
         onSave={!pendingPreview && selection?.key ? async editor=>{

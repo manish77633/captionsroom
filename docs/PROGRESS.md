@@ -1,5 +1,97 @@
 # Progress
 
+## Browser-only Studio media rollout
+
+- Studio defaults to browser media in Express and uses the existing browser-project path on Hostinger MySQL. The browser mode rejects cloud source uploads, cloud transcription jobs, and server MP4 checkout and rendering requests. Transcription accepts browser-extracted Opus audio.
+- Older Express project records keep their captions and revision. Open the draft and choose its original local file to continue. Existing cloud assets remain available to the existing account and project cleanup paths.
+- The Hostinger Webpack build generated all 24 pages after moving the Lenis HTML rule to the global stylesheet. TypeScript, ESLint and 186 Vitest cases passed, with four configured skips. The Edge editor test verified live word color, generation feedback and a browser-generated H.264/AAC MP4 with the selected color in the encoded frame.
+
+## Captioner live word color and processing dialogs
+
+- Word color updates on picker input. Selecting a word seeks into its spoken interval and pauses caption motion so its color stays visible while editing. Browser export uses the saved word style.
+- Subtitle generation replaces the options in the open dialog with an animated waveform and a cancel action. Export opens a viewport-wide overlay and reports the renderer's current stage and progress. Both use the landing palette and respect reduced-motion preferences.
+- Browser export loads the worker client alongside plan verification, loads required fonts together without duplicate fallback loads, and skips custom frame composition when the source needs no overlays, grading, crop or transform.
+- Edge verified the picker updating the paused video and persisted draft, the generation animation and reduced-motion state with a test speech response, and the export overlay, MP4 codecs and rendered word color. The three-second test clip started downloading in 3.3 seconds. TypeScript, scoped ESLint and 30 shared caption tests passed. The separate caption-emphasis browser test timed out at the Grouping and emphasis controls. Live provider latency and long-clip export speed were outside this run.
+
+## Animated use-case showcase
+
+- Replaced demo-only caption styling with the editor's real CaptionOverlay and five built-in templates. Tab rotation now runs every 5.3 seconds, and demo word intervals are 190 ms.
+- Added viewport-gated tab rotation, a pause control, five animated caption treatments and textured benefit rows with SVG icons. Keyboard and manual selection stop rotation. Reduced motion keeps the previews static.
+
+## Clipper timeline motion
+
+- Rebuilt the landing Clipper demo with a source-audio SVG waveform, three numbered color-matched selections, and portrait previews captured from the actual source ranges. Each card grows from its selection with a scrubbed highlight and sheen. Its poster remains in place while the video buffers.
+- Edge confirmed all three animation origins align within 2 px of their waveform selections. Forward and reverse scrub, playback handoff, mobile layout and reduced motion passed. TypeScript and scoped ESLint passed.
+
+## Animated Captioner bento
+
+- Replaced the export circuit's moving dashes with luminous dots traveling inward on eight SVG paths. The central 4K label now has a clear face and a pulsing rim. Edge verified inward motion at 390 and 1440 px, visible pulses, and a static chip in reduced motion.
+- Redesigned the Captioner cards with a generated studio still, SVG feature icons and a circuit illustration. The timing card uses an SVG waveform sampled from the actual demo line, with a silent autoplay playhead and working drag handles. Template, emphasis, emoji and export motion runs in view and respects reduced motion.
+- The export card names Creator and Studio 4K availability and links MP4 to the existing editor. Edge verified autoplay and pause, template selection, image loading, SRT download, reduced motion and horizontal bounds at 390 and 1440 px. TypeScript and scoped ESLint passed.
+
+## Landing editor layout restoration
+
+- Fixed the embedded desktop caption divider so dragging it back down restores the timeline to its natural height. The resize limit now uses the rendered toolbar and tracks instead of an estimated timeline height. Edge verified the up-and-down pointer drag and Home/End resizing at 1280 and 1440 px. The restored gap is about 9 px of panel padding.
+- Removed the hero editor's scroll tilt and entry movement. Restored the pre-screenshot desktop pane proportions, responsive inspector and timeline toolbar sizing, and placed the transport 4 px beneath the preview frame.
+- Edge verified a flat, interactive editor, the frame-to-transport gap, playback, caption visibility, keyboard seeking and horizontal bounds at 360, 768, 1280 and 1440 px. Scoped ESLint passed.
+
+## Live hero editor and final contrast QA
+
+- Restored the interactive sample Studio in the landing hero in place of the screenshot. The live editor loads in a reserved frame, starts paused, and retains the scroll tilt. Studio pane measurements run before the embedded editor's first paint.
+- Sampled rendered text backgrounds for the hero, all five reels and use cases, the live editor's default caption, and the closing CTA at 360 and 1440 px in both themes. Added a solid background to the embedded default caption and hero description, and softened the hero waveform behind the heading. The measured text passed 4.5:1 after the fixes.
+- Edge checked live playback, both themes and layout bounds at 360, 768, 1280 and 1440 px. The live-hero production build passed. A repeat throttled 360 px lab run measured 1.50 s LCP. The highest desktop CLS measured after restoring and stabilizing the live editor was 0.076.
+
+## Landing redesign Phase 6
+
+- Connected desktop Lenis scrolling to ScrollTrigger through the GSAP ticker. Touch and reduced-motion users keep native scrolling, and route changes release the ticker, Lenis instance and scroll triggers.
+- Contained the initial 3D tilt inside the hero viewport, reserved the navbar sign-in slot, added contrast backplates for captions and CTA copy, and made the initial navbar colors follow the system theme before hydration. Added 640 px and 960 px hero images and deferred the Three.js module until after page load.
+- Production Edge QA found no horizontal overflow at 360, 768, 1280 or 1440 px, including the initial tilt and lower sections. Verified wheel scrolling, FAQ anchor offset, reduced-motion changes and cleanup on navigation. Axe reported zero automatically detected text-contrast violations in both themes. Gradient and image backgrounds require separate review.
+- Local production cold-load lab runs at 360 px, with 4× CPU slowdown, 150 ms latency and 1.6 Mbps download, measured median LCP of 1.36 s across three runs, down from 3.34 s. Largest measured CLS was 0.019, with residual font-swap movement. Production field metrics are pending.
+
+## Landing redesign Phase 5
+
+- Added a two-column FAQ with a keyboard-accessible 300 ms accordion, a closing CTA with a pointer-reactive canvas waveform and magnetic movement capped at 6 px, and a four-column footer above the outline wordmark. The Legal column links to the video/privacy FAQ and account page.
+- Edge verified keyboard toggling, accordion duration, canvas response, magnetic travel, the footer privacy link, reduced motion and horizontal bounds at 360, 768, 1280 and 1440 px. TypeScript and scoped ESLint passed.
+
+## Landing redesign Phase 4
+
+- Added five keyboard-accessible use-case tabs with GSAP Flip, distinct generated WebP illustrations, live caption samples and three benefits per use case. Added an Upload, Caption, Style and Export rail driven by ScrollTrigger, with a static reduced-motion layout.
+- Edge verified all five images and captions, arrow-key and End navigation, activation of all four workflow steps, reduced motion and horizontal bounds at 360, 768, 1280 and 1440 px. TypeScript and scoped ESLint passed.
+
+## Landing redesign Phase 3
+
+- Added the Captioner bento with draggable word timing and audio playback, viewport-gated template cycling, emphasis and emoji controls, and sample SRT, WebVTT and ASS downloads. The MP4 action opens the existing sample editor to export.
+- Added a scroll-pinned Clipper story that scrubs a real waveform, highlights three source ranges and lifts them into playable portrait previews. Narrow, short and reduced-motion viewports use the static layout.
+- Edge verified keyboard and pointer timing controls, audio playback, template/emphasis/emoji selection, subtitle downloads, the three clip reveals and range playback, and horizontal bounds from 360 to 1440 px. TypeScript and scoped ESLint passed.
+
+## Landing redesign Phase 2
+
+- Centered the reel heading and track inside a dedicated inner wrapper while ScrollTrigger pins the full-width section. Edge verified alignment before, during and after pinning at 768, 1440 and 1920 px, plus the centered mobile carousel at 390 px.
+- Replaced the landing template grid with five distinct bundled videos and caption treatments. The desktop section pins for 180% of the viewport and fans out the cards with scroll. On mobile and with reduced motion, the reels use a swipeable snap carousel. Only the visible active reel loads video. It autoplays muted when motion is enabled and can be paused.
+- The finance reel uses its timed transcript. The other four reels show timed sample copy to demonstrate their caption styles. Edge verified desktop pinning, muted playback, selection, pause, the mobile carousel and reduced motion. TypeScript and scoped ESLint passed.
+
+## Landing redesign Phase 1
+
+- Replaced the homepage's embedded hero editor with a fresh screenshot from the running sample Studio at `/preview`. Added the floating navigation, 32 px grid, Three.js particle waveform, timed hero intro, and GSAP scroll tilt from 14° to flat. The live editor is available from **Try sample editor**.
+- TypeScript and scoped ESLint passed. Edge verified the screenshot and waveform load, nav compaction, scroll tilt, the FAQ anchor, reduced-motion behavior and horizontal bounds at 360, 768, 1280 and 1440 px. Production LCP remains unmeasured.
+
+## Landing redesign foundation
+
+- Added the Phase 0 design review at `/landing-tokens`, with the Pro Studio palette, Bricolage Grotesque, Inter, Noto Sans Devanagari and reusable Button, Card and SectionHeading components. GSAP and Lenis were already installed.
+- Scoped ESLint passed. Edge verified all eight swatches, keyboard focus and horizontal bounds at 360, 768, 1280 and 1440 px. The navbar and hero are the next phase after the design review.
+
+## Sign-in reference layout
+
+- Updated the access page for the cinematic purple reference with a generated WebP background, live feature copy and sign-in form, and a square-corner 16:9 player. The demo autoplays muted and respects reduced motion. Edge checked autoplay, player geometry, background loading, password visibility and viewport bounds from 320 to 1774 px. Google availability was mocked for the UI check.
+- Removed the blurred side panels so the 9:16 reel fills the player edge to edge. Edge verified the video ratio and checked for playback toolbar and page overflow at 320, 390, 1440 and 1536 px.
+- Compared dark and light Edge screenshots at 1536 × 513 with the supplied reference, then adjusted the two-column alignment, panel proportions, form spacing and film-ribbon treatment. The live demo uses the bundled portrait reel in a 9:16 frame within the wider player.
+- Edge verified both themes, 9:16 preview geometry and horizontal bounds from 320 to 1536 px, plus password visibility and navigation to registration and password recovery. The browser check mocked Google availability to verify its button. TypeScript and scoped ESLint checks passed.
+
+## Desktop editor panel layout
+
+- Reordered the standalone Captioner and Clipper editor workspace into a vertical tool rail, tool settings, captions, and a full-height preview on the right. Timeline and frames span the left below the panels. The existing dividers resize the main panels and timeline. The mobile, embedded, and expanded timeline layouts keep their existing structure.
+- Edge checked desktop geometry at 1440 and 1061 px, mobile at 390 px, Edit-to-Templates navigation and keyboard resizing of the inspector.
+
 ## Hosted Studio project creation regression
 
 - The admin create path introduced an empty active owner on unarchived projects, violating the existing browser project slot constraint. Restored owner assignment and slot reporting across roles. Hostinger logs showed error 4025, which MariaDB uses for constraint failures. The patch is local and still needs a hosted upload check after deployment.
@@ -1038,3 +1130,11 @@ New editable presets available in the Advanced library:
 - Added a ratio picker beside Safe View for browser export editors. Edge verified 1:1 at 320 px and 16:9 at 390 px in Clipper, with the controls in one row. FFprobe confirmed a 1080 x 608 MP4 for the 16:9 export.
 
 - Exposed the ratio picker in Captioner preview and added matching crop dimensions to FFmpeg exports. Edge verified square preview at 320 px, and all four existing FFmpeg media tests passed.
+
+- Applied the editor palette from the design brief, with electric blue for primary controls, violet for AI and caption selection, and warm orange for timing markers. Added Inter, Outfit and JetBrains Mono to the editor UI and updated the caption and editing icons.
+
+## Local editor ratio and product styling check
+
+- Checked the Captioner and Clipper preview controls in Edge on localhost. The sampled toolbar, dashboard, and editor controls had no remaining green computed colors after removing the legacy pressed-state styles.
+- Captioner browser export used a local Studio plan fixture. The 16:9 preview measured 512 × 288 and FFprobe reported a 360 × 202 H.264 MP4, with even-pixel rounding. Clipper's 1:1 preview measured 492 × 492 and its downloaded H.264 MP4 measured 720 × 720.
+- The Captioner and Clipper landing routes and Clipper dashboard returned HTTP 200. The signed-in Captioner dashboard and production deployment were not verified.

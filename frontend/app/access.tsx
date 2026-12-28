@@ -4,10 +4,13 @@ import Script from 'next/script';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
-import { motion } from 'motion/react';
-import { Eye, EyeOff } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Moon, Sun } from 'lucide-react';
 import { useEffect,useRef,useState } from 'react';
 import { Brand } from './brand';
+import { useTheme } from './theme';
+import { AccessPreview } from './access-preview';
+import './access-design.css';
 import { tabApiUrl } from './tab-session';
 import { ApiError,api,message } from './api';
 import {safeReturnPath} from '../../shared/auth-destination';
@@ -20,7 +23,7 @@ type Turnstile = {
 const turnstile=()=>(window as Window & {turnstile?:Turnstile}).turnstile;
 
 const forms={
-  login:{title:'Welcome back',button:'Log in',endpoint:'login'},
+  login:{title:'Sign In',button:'Sign In',endpoint:'login'},
   signup:{title:'Create your account',button:'Sign up',endpoint:'signup'},
   'forgot-password':{title:'Reset your password',button:'Send reset link',endpoint:'forgot'},
   'reset-password':{title:'Choose a new password',button:'Save password',endpoint:'reset'},
@@ -67,11 +70,29 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
   },[mode,returnTo]);
   const router=useRouter(), form=forms[mode];
   const queryClient=useQueryClient();
-  return <main className="access"><Brand/><motion.section initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="panel authcard">
-    <h1>{form.title}</h1>
+  const reducedMotion=useReducedMotion();
+  const split=mode==='login' || mode==='signup';
+  return <main className={split?'access auth-experience':'access'}>
+    {split?<div className="auth-experience-brand"><Link href="/" className="brand"><span className="auth-brand-symbol" aria-hidden="true"/>captionroom</Link></div>:<Brand/>}
+    {split && <AccessPreview/>}
+    <motion.section initial={split || reducedMotion?false:{opacity:0,y:8}} animate={{opacity:1,y:0}} className="panel authcard">
+    {split && <AccessThemeSwitch/>}
+    <div className={split?'auth-form-heading':undefined}>
+      <h1>{form.title}</h1>
+      {mode==='login' && <p>Access your dashboard and projects.</p>}
+    </div>
     {returnTo==='/studio' && (mode==='login' || mode==='signup') && <p className="quiet">Log in or create an account to use your own video and generate subtitles.</p>}
     {googleError && <p role="alert" className="error">{googleError}</p>}
-    {google && <a className="button" href={google}>Continue with Google</a>}
+    {google && <a className="button" href={google}>
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#4285f4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5h6.6c3.9-3.6 6.1-8.8 6.1-14.9Z"/>
+        <path fill="#34a853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5a12.3 12.3 0 0 1-18.3-6.4H5.8v5.2A20 20 0 0 0 24 44Z"/>
+        <path fill="#fbbc05" d="M12.6 27.7a12 12 0 0 1 0-7.4v-5.2H5.8a20 20 0 0 0 0 17.8l6.8-5.2Z"/>
+        <path fill="#ea4335" d="M24 12c3 0 5.6 1 7.7 3l5.8-5.8A19.3 19.3 0 0 0 24 4a20 20 0 0 0-18.2 11.1l6.8 5.2A12 12 0 0 1 24 12Z"/>
+      </svg>
+      Continue with Google
+    </a>}
+    {google && split && <div className="auth-form-divider">or {mode==='login'?'sign in':'sign up'} with email</div>}
     <form onSubmit={handleSubmit(async (values,event)=>{
       setError('');setStatus('');
       const formElement=event?.target;
@@ -101,16 +122,22 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
       }
     })}>
       {mode==='signup' && <label>Name<input required autoComplete="name" {...register('name')}/></label>}
-      {mode!=='reset-password' && <label>Email<input type="email" required autoComplete="email" {...register('email')}/></label>}
+      {mode!=='reset-password' && <label className={split?'auth-email-field':undefined}>
+        <span className={split?'sr-only':undefined}>Email</span>
+        {split && <Mail size={22} aria-hidden="true"/>}
+        <input type="email" required autoComplete="email" placeholder={split?'Enter your email':undefined} {...register('email')}/>
+      </label>}
       {mode!=='forgot-password' && <div className="auth-password">
-        <label htmlFor="auth-password">Password</label>
+        <label className={split?'sr-only':undefined} htmlFor="auth-password">Password</label>
         <div className="auth-password-field">
-          <input id="auth-password" type={showPassword?'text':'password'} required minLength={mode==='login'?undefined:10} maxLength={72} autoComplete={mode==='login'?'current-password':'new-password'} {...register('password')}/>
+          {split && <LockKeyhole size={22} aria-hidden="true"/>}
+          <input id="auth-password" type={showPassword?'text':'password'} required minLength={mode==='login'?undefined:10} maxLength={72} autoComplete={mode==='login'?'current-password':'new-password'} placeholder={split?'Enter your password':undefined} {...register('password')}/>
           <button type="button" aria-label={showPassword?'Hide password':'Show password'} aria-controls="auth-password" onClick={()=>setShowPassword(value=>!value)}>
             {showPassword?<EyeOff size={19}/>:<Eye size={19}/>}
           </button>
         </div>
       </div>}
+      {mode==='login' && <Link className="auth-recovery" href="/forgot-password">Forgot password?</Link>}
       {error && <p role="alert" className="error">{error}</p>}{status && <p role="status">{status}</p>}
       {sitekey && <>
         <div ref={challengeContainer}/>
@@ -119,10 +146,17 @@ export function AccessForm({mode,token,returnTo}:{mode:keyof typeof forms;token:
             widget.current=turnstile()?.render(challengeContainer.current,{sitekey,action:'signup'});
         }}/>
       </>}
-      <button className="accent" disabled={isSubmitting}>{isSubmitting?'Working…':form.button}</button>
+      <button className="accent" disabled={isSubmitting}>{isSubmitting?'Working…':form.button}{mode==='login' && !isSubmitting && <ArrowRight size={19} aria-hidden="true"/>}</button>
     </form>
-    {mode==='login' && <Link href="/forgot-password">Forgot password?</Link>}
     <Link href={(mode==='login'?'/signup':'/login')+(returnTo?'?returnTo='+encodeURIComponent(returnTo):'')}>{mode==='login'?'Create an account':'Back to log in'}</Link>
   </motion.section></main>;
+}
+
+function AccessThemeSwitch(){
+  const {resolved,setPreference}=useTheme();
+  return <div className="auth-theme-switch" role="group" aria-label="Color theme">
+    <button type="button" aria-label="Light theme" aria-pressed={resolved==='light'} onClick={()=>setPreference('light')}><Sun size={16} aria-hidden="true"/></button>
+    <button type="button" aria-label="Dark theme" aria-pressed={resolved==='dark'} onClick={()=>setPreference('dark')}><Moon size={16} aria-hidden="true"/></button>
+  </div>;
 }
 

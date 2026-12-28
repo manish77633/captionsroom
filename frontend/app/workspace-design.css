@@ -64,6 +64,6 @@
   .dashboard-summary { grid-template-columns:1fr; }
 }
 .workspace-light :is(input,select,textarea,.search) { background:#fff; color:var(--ink); border-color:var(--border); }
-.workspace-light input::placeholder { color:#526459; }
+.workspace-light input::placeholder { color:#535c70; }
 .workspace-light .kicker { color:#266746; }
-.workspace-light button:disabled { opacity:1; color:#526459; background:#edf2ee; border-color:#dbe4de; }
+.workspace-light button:disabled { opacity:1; color:#535c70; background:#edf0f5; border-color:#dce1ea; }

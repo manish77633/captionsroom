@@ -1820,7 +1820,7 @@ export function ClipperWorkspace() {
                       </select>
                     </label>
 
-                    <button type="button" className="clipper-btn" disabled={!source || !clips.length} onClick={() => void regenerateSubtitles()}>
+                    <button type="button" className="clipper-btn clipper-btn-ai" disabled={!source || !clips.length} onClick={() => void regenerateSubtitles()}>
                       Regenerate subtitles
                     </button>
 

@@ -257,6 +257,7 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
       </>}
     </Section>
     <Section title="Spacing">
+      <Measurement label="Word spacing" unit="px" value={style.wordSpacing??0} min={0} max={24} onChange={wordSpacing=>onChange({wordSpacing})} onReset={()=>onChange({wordSpacing:0})}/>
       <Measurement label="Letter spacing" unit="px" value={style.letterSpacing??0} min={-8} max={20} onChange={letterSpacing=>onChange({letterSpacing})} onReset={()=>onChange({letterSpacing:0})}/>
       <Measurement label="Line spacing" unit="×" value={style.lineSpacing??1.08} min={.8} max={2} onChange={lineSpacing=>onChange({lineSpacing})} onReset={()=>onChange({lineSpacing:1.08})}/>
     </Section>

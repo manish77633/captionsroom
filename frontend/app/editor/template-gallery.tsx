@@ -81,7 +81,7 @@ export function TemplateCard({name,style,selected,onSelect}:{name:string;style:S
   </button>;
 }
 
-function TemplateSample({style,active}:{style:Style;active:boolean}){
+export function TemplateSample({style,active}:{style:Style;active:boolean}){
   const sample=useRef<HTMLSpanElement>(null);
   const video=useRef<HTMLVideoElement>(null);
   const [size,setSize]=useState({width:140,height:249});

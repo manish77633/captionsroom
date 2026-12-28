@@ -32,7 +32,7 @@ export function AccentCommand({onApply}:{onApply:(command:string)=>string}){
     try{session.start();setListening(true);setStatus('Listening…');}
     catch{setStatus('Could not start the microphone.');}
   }
-  return <form onSubmit={event=>{event.preventDefault();setStatus(onApply(command));}}>
+  return <form className="accent-command" onSubmit={event=>{event.preventDefault();setStatus(onApply(command));}}>
     <label>Accent command<input value={command} onChange={event=>setCommand(event.target.value)} placeholder="Aman top left 12%" maxLength={240}/></label>
     <div className="row">
       <button type="button" onClick={()=>listening?recognition.current?.abort():listen()}>{listening?'Stop microphone':'Use microphone'}</button>

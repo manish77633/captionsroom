@@ -1800,3 +1800,24 @@
   .cr-landing .cr-nav-actions .cr-cta-primary { padding-inline:.5rem; font-size:.75rem; }
 }
 .cr-landing button.cr-mini-cue { display:grid; justify-items:start; white-space:normal; gap:.14rem; }
+
+/* Solid landing surfaces, with a translucent treatment reserved for the navigation. */
+.cr-landing .cr-nav-shell[data-compact=true] {
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px #10182716;
+}
+.cr-landing .cr-cta-primary,
+.cr-landing .cr-cta-primary:hover {
+  background: #252831;
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 4px 12px #10182725;
+}
+.cr-landing .cr-cta-primary:hover { background: #353a46; }
+.cr-landing .cr-product-grid nav button:is(:hover,[aria-current=step]) {
+  background: #edf0f5;
+  color: #202630;
+  border-color: transparent;
+}
+
+html.lenis { scroll-behavior: auto; }
