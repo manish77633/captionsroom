@@ -1,5 +1,11 @@
 # Progress
 
+## Mobile landing previews
+
+- The Clipper timeline shows three color-matched, playable portrait cuts side by side on mobile, with eager posters and an explicit visible layout independent of desktop scroll animation.
+- Mobile use-case tabs keep one row with the active name in full and inactive labels shortened with ellipses. One animated preview plays per selection and the next category takes over automatically. Manual taps select a category and pause remains available.
+- Edge verified the three Clipper cards and second-cut playback at 390 px and the single-line category controls, one visible preview and automatic transition at 320 px. The desktop scroll pin still revealed all three cuts at 1440 px. Production build, TypeScript, scoped lint and five landing media tests passed.
+
 ## Repeat browser MP4 exports
 
 - Keep the latest completed browser render available for two minutes. Matching source, caption/overlay state, assets, fonts, plan and export settings reuse the exact MP4. Keep its temporary file until active downloads release it. Clipper also reuses the latest identical trim.

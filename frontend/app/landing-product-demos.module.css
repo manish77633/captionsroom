@@ -155,6 +155,23 @@
   .emphasis, .emoji { grid-column: span 6; }
   .export { grid-column: span 12; }
 }
+@media (max-width: 767px) {
+  .story { gap: 12px; }
+  .clipRow { gap: 8px; justify-items: stretch; }
+  /* Mobile shows the finished cuts without relying on a pinned scroll position. */
+  .clipRow [data-clip], .clipRow [data-clip-detail] {
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+  }
+  .clip { width: 100%; }
+  .clipFrame { border-radius: 9px; }
+  .clipFrame button { right: 4px; bottom: 4px; width: 34px; min-height: 34px; }
+  .clipIndex { top: 4px; left: 4px; }
+  .clipDetail { padding-inline: 0; }
+  .clip h3 { font-size: .75rem; overflow-wrap: anywhere; }
+  .clip p { font-size: .64rem; }
+}
 @media (max-width: 420px) {
   .heading { grid-template-columns: 1fr; }
   .heading > span { grid-column: auto; }

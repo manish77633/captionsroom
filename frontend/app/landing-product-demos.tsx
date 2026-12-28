@@ -370,7 +370,7 @@ export function ClipperStory() {
       <div className={s.clipRow}>
         {moments.map((moment, index) => <article className={s.clip} key={moment.start} data-clip data-tone={index} data-playing={active===index && playing}>
           <div className={s.clipFrame}>
-            <img src={moment.poster} alt="" loading="lazy"/>
+            <img src={moment.poster} alt="" loading="eager" fetchPriority="low"/>
             {previewSource && opened.includes(index) && <video ref={video => {
                 videos.current[index] = video;
                 if (active === index && video) media.current = video;

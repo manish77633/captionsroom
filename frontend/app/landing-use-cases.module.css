@@ -121,3 +121,20 @@
 
 .templateOverlay { position:absolute; z-index:1; inset:0; pointer-events:none; }
 .templateOverlay :global(.video-caption) { position:absolute; }
+
+@media (max-width: 700px) {
+  .tabBar { gap: 6px; margin-block: 16px 12px; }
+  .tabs { flex: 1; min-width: 0; flex-wrap: nowrap; gap: 3px; margin: 0; }
+  .tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding-inline: 4px;
+    font-size: clamp(.68rem, 2.75vw, .8rem);
+  }
+  .tabs button[aria-selected='true'] { flex: 0 0 auto; padding-inline: 7px; }
+  .tabs button > svg { display: none; }
+  .tabLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs button:not([aria-selected='true']) .tabLabel { max-width: 5ch; }
+  .section .rotation { width: 36px; }
+}

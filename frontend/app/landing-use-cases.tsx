@@ -38,9 +38,12 @@ const cases = [
   },
 ] as const;
 
+const mobileTabsQuery = '(max-width: 700px)';
+const previewMs = 5300;
+
 const useCaseTemplates = ['Speech highlight','Clean Box Sweep','Editorial Word Rise','Liquid Glass','Jade spotlight'] as const;
 
-function TemplateSample({item,index,playing}:{item:(typeof cases)[number];index:number;playing:boolean}){
+function TemplateSample({item,index,playing,single}:{item:(typeof cases)[number];index:number;playing:boolean;single:boolean}){
   const frame=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({width:0,height:0});
   const [time,setTime]=useState(0);
@@ -58,9 +61,16 @@ function TemplateSample({item,index,playing}:{item:(typeof cases)[number];index:
   useEffect(()=>{
     if(!playing)return;
     const start=performance.now();
-    const timer=window.setInterval(()=>setTime(((performance.now()-start)/1000)%(caption.end+.22)),33);
+    const timer=window.setInterval(()=>{
+      const elapsed=performance.now()-start;
+      if(single){
+        const progress=Math.min(elapsed/previewMs,1);
+        setTime(progress*(caption.end-.01));
+        if(progress===1) window.clearInterval(timer);
+      }else setTime((elapsed/1000)%(caption.end+.22));
+    },33);
     return ()=>window.clearInterval(timer);
-  },[caption.end,playing]);
+  },[caption.end,playing,single]);
   return <div className={s.templateOverlay} ref={frame}>
     {size.width>0 && <CaptionOverlay caption={caption} style={templates[useCaseTemplates[index]]}
       timecode={playing?Math.min(time,caption.end-.01):caption.end-.01} width={size.width} height={size.height} paused={!playing}/>}
@@ -78,13 +88,14 @@ export function LandingUseCases() {
   const [held, setHeld] = useState(false);
   const [visible, setVisible] = useState(false);
   const [motionEnabled, setMotionEnabled] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const chosen = cases[active];
   const running = visible && motionEnabled && !paused && !held;
   const benefitIcons = [ScanLine, Type, Download];
 
   const select = useCallback((index: number) => {
     if (index === active || !root.current) return;
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && !window.matchMedia(mobileTabsQuery).matches) {
       gsap.registerPlugin(Flip);
       snapshot.current = Flip.getState(root.current.querySelectorAll('[data-flip-id]'));
     }
@@ -95,22 +106,28 @@ export function LandingUseCases() {
     const section = root.current;
     if (!section) return;
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setMotionEnabled(!preference.matches && !document.hidden);
+    const viewport = window.matchMedia(mobileTabsQuery);
+    const update = () => {
+      setMotionEnabled(!preference.matches && !document.hidden);
+      setMobile(viewport.matches);
+    };
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: .25 });
     observer.observe(section);
     update();
     preference.addEventListener('change', update);
+    viewport.addEventListener('change', update);
     document.addEventListener('visibilitychange', update);
     return () => {
       observer.disconnect();
       preference.removeEventListener('change', update);
+      viewport.removeEventListener('change', update);
       document.removeEventListener('visibilitychange', update);
     };
   }, []);
 
   useEffect(() => {
     if (!running) return;
-    const timer = window.setTimeout(() => select((active + 1) % cases.length), 5300);
+    const timer = window.setTimeout(() => select((active + 1) % cases.length), previewMs);
     return () => window.clearTimeout(timer);
   }, [active, running, select]);
 
@@ -162,17 +179,17 @@ export function LandingUseCases() {
   }
 
   return <section className={s.section} id="use-cases" aria-labelledby="use-cases-title" ref={root} data-running={running} data-preview={visible && motionEnabled}
-    onFocusCapture={event => setHeld(!(event.target as HTMLElement).closest('[data-rotation]'))}
+    onFocusCapture={event => setHeld(!event.target.closest('[data-rotation]') && (!mobile || event.target.matches(':focus-visible')))}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setHeld(false); }}>
     <h2 id="use-cases-title">Captions for what you create.</h2>
     <div className={s.tabBar}>
     <div className={s.tabs} role="tablist" aria-label="Creator use cases">
       {cases.map(({ id, label, Icon }, index) => <button key={id} type="button" role="tab"
         ref={element => { tabs.current[index] = element; }}
-        id={id + '-tab'} aria-controls={id + '-panel'} aria-selected={active === index} tabIndex={active === index ? 0 : -1}
-        onClick={() => { setPaused(true); select(index); }} onKeyDown={event => navigate(event, index)}>
+        id={id + '-tab'} aria-label={label} aria-controls={id + '-panel'} aria-selected={active === index} tabIndex={active === index ? 0 : -1}
+        onClick={() => { if (!window.matchMedia(mobileTabsQuery).matches) setPaused(true); select(index); }} onKeyDown={event => navigate(event, index)}>
         {active === index && <span className={s.indicator} data-flip-id="use-case-indicator" aria-hidden="true"/>}
-        <Icon size={17} aria-hidden="true"/>{label}
+        <Icon size={17} aria-hidden="true"/><span className={s.tabLabel}>{label}</span>
       </button>)}
     </div>
     {motionEnabled && <button className={s.rotation} data-rotation type="button" aria-label={paused?'Resume automatic previews':'Pause automatic previews'} onClick={()=>setPaused(value=>!value)}>
@@ -185,7 +202,7 @@ export function LandingUseCases() {
         <figure className={s.visual} data-case={item.id}>
           <img src={'/use-cases/' + item.id + '.webp'} alt={item.alt} width={500} height={500} loading="lazy"/>
           <span className={s.look}><Captions size={16} aria-hidden="true"/>{useCaseTemplates[active]}</span>
-          <TemplateSample item={item} index={active} playing={visible && motionEnabled}/>
+          <TemplateSample item={item} index={active} playing={visible && motionEnabled && (!mobile || !paused)} single={mobile}/>
           <div className={s.captionProgress} aria-hidden="true"><i/></div>
         </figure>
         <div className={s.details}>
