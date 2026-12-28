@@ -173,6 +173,7 @@ function signedDelta(index: number, active: number, total: number): number {
 export function LandingReels() {
   const section = useRef<HTMLElement>(null);
   const swipeStart = useRef<number | null>(null);
+  const didSwipe = useRef(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [cycle, setCycle] = useState(0);
   const [visible, setVisible] = useState(false);
@@ -242,6 +243,7 @@ export function LandingReels() {
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     swipeStart.current = event.clientX;
+    didSwipe.current = false;
   }
 
   function handlePointerUp(event: PointerEvent<HTMLDivElement>) {
@@ -249,6 +251,7 @@ export function LandingReels() {
     const dx = event.clientX - swipeStart.current;
     swipeStart.current = null;
     if (Math.abs(dx) > 44) {
+      didSwipe.current = true;
       selectIndex(activeIndex + (dx < 0 ? 1 : -1));
     }
   }
@@ -296,7 +299,7 @@ export function LandingReels() {
         >
           {templates.map((tpl, index) => {
             const offset = signedDelta(index, activeIndex, TOTAL);
-            if (!reduced && Math.abs(offset) > VISIBLE_RADIUS) return null;
+            const parked = !reduced && Math.abs(offset) > VISIBLE_RADIUS;
             const isActive = offset === 0;
             const captionKey = isActive ? `${tpl.id}-${cycle}` : `${tpl.id}-idle`;
             return (
@@ -306,11 +309,12 @@ export function LandingReels() {
                 data-offset={offset}
                 data-active={isActive}
                 data-tpl={tpl.id}
+                hidden={parked}
                 role="button"
                 tabIndex={Math.abs(offset) <= 2 || reduced ? 0 : -1}
                 aria-label={`${tpl.name} template — ${tpl.tag}`}
                 aria-current={isActive ? 'true' : undefined}
-                onClick={() => selectIndex(index)}
+                onClick={event => { if (event.detail === 0 || !didSwipe.current) selectIndex(index); }}
                 onKeyDown={event => handleCardKey(event, index)}
               >
                 <div className={s.frame}>
@@ -318,7 +322,8 @@ export function LandingReels() {
                     className={s.media}
                     src={tpl.poster}
                     alt=""
-                    loading={Math.abs(offset) <= 3 || reduced ? 'eager' : 'lazy'}
+                    loading="eager"
+                    fetchPriority={index === 0 ? 'auto' : 'low'}
                     decoding="async"
                     draggable={false}
                     style={{ objectPosition: tpl.objectPosition }}

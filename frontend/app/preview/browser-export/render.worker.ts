@@ -1001,8 +1001,9 @@ async function render(request:BrowserExportRequest){
   const volume=(clip?.volume??100)/100;
   const needsCustomAudio=Boolean(!mute && (audioLayers.length || replacementAudio || settings.cleanAudio || Math.abs(volume-1)>.005 || Math.abs(speed-1)>.005));
   const needsManualPipeline=needsCustomAudio || Math.abs(speed-1)>.005;
-  const needsComposition=transformed || filter!=='none' || drawX!==0 || drawY!==0 ||
-    allCues.length>0 || legacyBrolls.length>0 || visualLayers.length>0;
+  const hasVisualEdits=transformed || filter!=='none' || drawX!==0 || drawY!==0 ||
+    legacyBrolls.length>0 || visualLayers.length>0;
+  const needsComposition=hasVisualEdits || allCues.length>0;
   try {
     if(needsManualPipeline){
       const videoSource=new CanvasSource(canvas,{
@@ -1110,11 +1111,17 @@ async function render(request:BrowserExportRequest){
       send({progress:{stage:'finalizing',percent:99}});
       await output.finalize();
     } else {
+      // Opaque AVC frames with no active captions can go straight to the encoder at source size.
+      const passPlainFrames=!hasVisualEdits && width===sourceWidth && height===sourceHeight &&
+        needsComposition && await picture.getCodec()==='avc';
+      const processFrame=(sample:import('mediabunny').VideoSample)=>
+        passPlainFrames && !allCues.some(({caption})=>sample.timestamp>=caption.start && sample.timestamp<caption.end)
+          ? sample : renderFrame(sample);
       const conversion=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
         video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,
           keyFrameInterval:2,hardwareAcceleration:encoderOptions.hardwareAcceleration,
           allowTransformationMetadata:false,
-          ...(needsComposition?{process:renderFrame}:{}),
+          ...(needsComposition?{process:processFrame}:{}),
         },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
       if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
         throw new Error('This browser cannot encode the requested MP4 resolution, frame rate or audio.');

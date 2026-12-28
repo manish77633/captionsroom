@@ -585,7 +585,16 @@ test('browser editor previews word color and shows generation and export progres
   await expect(word).toHaveCSS('color','rgb(230, 90, 254)');
   await expect.poll(()=>draft().captions[0]?.words?.[1]?.style?.color).toBe('#e65afe');
 
-  const button=await exportControls(page,'720','30','standard');
+  // The browser writes one OPFS destination per new encode.
+  const renderedFiles=()=>page.evaluate(async()=>{
+    const directory=await navigator.storage.getDirectory();
+    const names:string[]=[];
+    for await (const name of (directory as FileSystemDirectoryHandle & {keys:()=>AsyncIterable<string>}).keys()){
+      if(name.startsWith('captionroom-render-')) names.push(name);
+    }
+    return names.sort();
+  });
+  const button=await exportControls(page,'original','30','standard');
   const start=Date.now();
   const pending=page.waitForEvent('download');
   await button.click();
@@ -608,4 +617,37 @@ test('browser editor previews word color and shows generation and export progres
     if(frame[i]>170 && frame[i+1]<145 && frame[i+2]>180) coloredPixels++;
   }
   expect(coloredPixels).toBeGreaterThan(10);
+
+  const files=await renderedFiles();
+  expect(files).toHaveLength(1);
+  const repeatPending=page.waitForEvent('download');
+  const repeatStart=Date.now();
+  await button.click();
+  const repeated=await repeatPending;
+  console.info(`Unchanged MP4 download started in ${Date.now()-repeatStart} ms`);
+  const repeatedFile=testInfo.outputPath('repeated.mp4');
+  await repeated.saveAs(repeatedFile);
+  expect(await renderedFiles()).toEqual(files);
+  expect(readFileSync(repeatedFile).equals(readFileSync(rendered))).toBe(true);
+
+  await page.getByRole('button',{name:'Close export'}).click();
+  await page.getByTitle('Edit word: this',{exact:true}).click();
+  await picker.evaluate((input:HTMLInputElement)=>{
+    input.value='#44ff11';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await expect.poll(()=>draft().captions[0]?.words?.[1]?.style?.color).toBe('#44ff11');
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  const changedPending=page.waitForEvent('download');
+  await button.click();
+  const changedFile=testInfo.outputPath('changed.mp4');
+  await (await changedPending).saveAs(changedFile);
+  expect((await renderedFiles()).some(name=>!files.includes(name))).toBe(true);
+  expect(readFileSync(changedFile).equals(readFileSync(rendered))).toBe(false);
+  const changedFrame=await ff(['-ss','1.20','-i',changedFile,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  let greenPixels=0;
+  for(let i=0;i<changedFrame.length;i+=3){
+    if(changedFrame[i]<125 && changedFrame[i+1]>185 && changedFrame[i+2]<90) greenPixels++;
+  }
+  expect(greenPixels).toBeGreaterThan(10);
 });

@@ -53,16 +53,84 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
   });
 }
 
+type RenderKey={
+  signature:string;
+  assets:(Blob|undefined)[];
+  fonts:BrowserCustomFont[];
+};
+type RecentRender={
+  key:RenderKey;
+  video:Blob;
+  remove:()=>void;
+  users:number;
+  expiry?:ReturnType<typeof setTimeout>;
+};
+const renderReuseMs=120_000;
+let recentRender:RecentRender|undefined;
+
+function renderKey({file,subjectMask,replacementAudio,brollAssets=[],clipperAssets=[],customFonts=[],...options}:ExportRequest):RenderKey{
+  return {
+    signature:JSON.stringify([options,
+      brollAssets.map(({id,kind})=>[id,kind]),
+      clipperAssets.map(({id,kind})=>[id,kind])]),
+    assets:[file,subjectMask,replacementAudio,...brollAssets.map(asset=>asset.blob),...clipperAssets.map(asset=>asset.blob)],
+    fonts:customFonts,
+  };
+}
+
+function matchesRender(a:RenderKey,b:RenderKey){
+  return a.signature===b.signature && a.assets.length===b.assets.length &&
+    a.assets.every((asset,index)=>asset===b.assets[index]) && a.fonts.length===b.fonts.length &&
+    a.fonts.every((font,index)=>{
+      const previous=b.fonts[index];
+      if(font.family!==previous.family || font.bytes.byteLength!==previous.bytes.byteLength) return false;
+      const bytes=new Uint8Array(previous.bytes);
+      return new Uint8Array(font.bytes).every((byte,offset)=>byte===bytes[offset]);
+    });
+}
+
+function dropRecentRender(){
+  const previous=recentRender;
+  recentRender=undefined;
+  if(previous){
+    clearTimeout(previous.expiry);
+    if(!previous.users) previous.remove();
+  }
+}
+
+function useRenderedFile(entry:RecentRender){
+  clearTimeout(entry.expiry);
+  entry.expiry=setTimeout(dropRecentRender,renderReuseMs);
+  entry.users++;
+  let released=false;
+  return {video:entry.video,release:()=>{
+    if(released) return;
+    released=true;
+    if(--entry.users===0 && recentRender!==entry) entry.remove();
+  }};
+}
+
 export async function browserExport(request:ExportRequest,report:(progress:PreviewExportProgress)=>void,signal:AbortSignal){
+  signal.throwIfAborted();
+  const key=renderKey(request);
+  if(recentRender && matchesRender(key,recentRender.key)){
+    report({stage:'downloading',percent:100,detail:'Using the MP4 already rendered on this device.'});
+    return useRenderedFile(recentRender);
+  }
+
   const directory=await navigator.storage.getDirectory();
   signal.throwIfAborted();
   const name='captionroom-render-'+crypto.randomUUID()+'.mp4';
   const destination=await directory.getFileHandle(name,{create:true});
-  const release=()=>{void directory.removeEntry(name).catch(()=>{});};
+  const remove=()=>{void directory.removeEntry(name).catch(()=>{});};
   try {
-    return {video:await runWorker({...request,destination},signal,report),release};
+    const video=await runWorker({...request,destination},signal,report);
+    signal.throwIfAborted();
+    dropRecentRender();
+    recentRender={key,video,remove,users:0};
+    return useRenderedFile(recentRender);
   } catch(error){
-    setTimeout(release,500);
+    setTimeout(remove,500);
     throw error;
   }
 }
@@ -108,6 +176,9 @@ export async function browserMedia(kind:'proxy'|'speech'|'transcription',file:Bl
   return runWorker({kind:'transcription',file:wav},signal);
 }
 
+let recentTrim:{source:Blob;key:string;clip:Blob}|undefined;
+let trimExpiry:ReturnType<typeof setTimeout>|undefined;
+
 export async function browserTrimClip(
   file:Blob,
   start:number,
@@ -116,7 +187,16 @@ export async function browserTrimClip(
   report?:(progress:PreviewExportProgress)=>void,
   framing?:import('../../../../shared/clipper-framing').ClipperFraming,
 ){
-  return runWorker({kind:'trim',file,start,end,framing},signal,report);
+  signal.throwIfAborted();
+  const key=JSON.stringify([start,end,framing]);
+  const clip=recentTrim?.source===file && recentTrim.key===key
+    ? recentTrim.clip
+    : await runWorker({kind:'trim',file,start,end,framing},signal,report);
+  signal.throwIfAborted();
+  recentTrim={source:file,key,clip};
+  clearTimeout(trimExpiry);
+  trimExpiry=setTimeout(()=>{recentTrim=undefined;},renderReuseMs);
+  return clip;
 }
 
 export async function browserAnalyzeAudioEnergy(

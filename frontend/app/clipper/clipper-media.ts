@@ -283,7 +283,7 @@ export async function exportClipMp4InBrowser(params: {
   const result = await browserExport(
     {
       kind: 'export',
-      file: trimmedFile,
+      file: trimmedBlob,
       editor: exportEditor,
       settings,
       maxSeconds: limits.clipSeconds,

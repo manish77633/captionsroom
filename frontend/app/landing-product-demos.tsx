@@ -12,6 +12,7 @@ import s from './landing-product-demos.module.css';
 const formats = ['MP4', 'SRT', 'VTT', 'ASS'] as const;
 const looks = ['Editorial', 'Spotlight', 'Bold'] as const;
 const emojiChoices = ['💡', '✨', '🎬'] as const;
+const clipperPreview = '/videos/clipper-preview.mp4';
 const moments = [
   { name: 'The dream home', start: 0, end: 7.24, poster: '/videos/clipper-cut-1.webp' },
   { name: 'Planning a home loan', start: 7.24, end: 14.48, poster: '/videos/clipper-cut-2.webp' },
@@ -272,6 +273,10 @@ export function ClipperStory() {
   const section = useRef<HTMLElement>(null);
   const story = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLVideoElement>(null);
+  const videos = useRef<(HTMLVideoElement | null)[]>([]);
+  const [opened, setOpened] = useState<number[]>([]);
+  const [warmPreview, setWarmPreview] = useState(false);
+  const [previewSource, setPreviewSource] = useState<string>();
   const [active, setActive] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
@@ -316,10 +321,32 @@ export function ClipperStory() {
         tl.fromTo(frame,{'--clip-sheen':'-115%'},{'--clip-sheen':'115%',duration:.18,ease:'power1.inOut'},reveal+.11);
       });
     }, panel);
-    const observer = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) media.current?.pause(); }, { threshold: .25 });
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setWarmPreview(true);
+      else media.current?.pause();
+    }, { threshold: .25 });
     observer.observe(panel);
     return () => { motion.revert(); observer.disconnect(); };
   }, [duration]);
+
+  useEffect(() => {
+    if (!warmPreview) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void fetch(clipperPreview, { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error('Preview unavailable');
+      const file = await response.blob();
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(file);
+      setPreviewSource(url);
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreviewSource(clipperPreview);
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [warmPreview]);
 
   return <section className={s.clipperPin} aria-labelledby="clipper-story-title" id="workflow" ref={section}>
     <div className={s.clipperInner}>
@@ -344,16 +371,32 @@ export function ClipperStory() {
         {moments.map((moment, index) => <article className={s.clip} key={moment.start} data-clip data-tone={index} data-playing={active===index && playing}>
           <div className={s.clipFrame}>
             <img src={moment.poster} alt="" loading="lazy"/>
-            {active === index && <video ref={media} src={demoMedia.video + '#t=' + moment.start + ',' + moment.end} muted autoPlay playsInline data-ready={videoReady}
+            {previewSource && opened.includes(index) && <video ref={video => {
+                videos.current[index] = video;
+                if (active === index && video) media.current = video;
+              }} src={previewSource + '#t=' + moment.start + ',' + moment.end} muted autoPlay={active === index}
+                playsInline data-ready={active === index && videoReady}
                 onTimeUpdate={event => { if (event.currentTarget.currentTime >= moment.end) event.currentTarget.pause(); }}
-                onPlaying={() => setVideoReady(true)}
-                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}/>}
+                onPlaying={event => { if (media.current === event.currentTarget) setVideoReady(true); }}
+                onWaiting={event => { if (media.current === event.currentTarget) setVideoReady(false); }}
+                onPlay={event => { if (media.current === event.currentTarget) setPlaying(true); }}
+                onPause={event => { if (media.current === event.currentTarget) setPlaying(false); }}/>}
             <span data-clip-detail className={s.clipIndex}>{String(index+1).padStart(2,'0')}</span>
             <button type="button" data-clip-detail aria-label={(active === index && playing ? 'Pause ' : 'Play ') + moment.name} onClick={() => {
               if (active !== index) {
+                media.current?.pause();
+                const video = videos.current[index];
+                media.current = video ?? null;
                 setPlaying(false);
                 setVideoReady(false);
                 setActive(index);
+                setWarmPreview(true);
+                if (video) {
+                  video.currentTime = moment.start;
+                  void video.play().catch(() => {});
+                } else {
+                  setOpened(previous => [...previous, index]);
+                }
               } else if (media.current) {
                 const video = media.current;
                 if (!video.paused) video.pause();

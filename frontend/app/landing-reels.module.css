@@ -71,6 +71,8 @@
   outline: none;
 }
 
+.card[hidden] { display: none; }
+
 .card[data-offset='0'] {
   z-index: 4;
   opacity: 1;
