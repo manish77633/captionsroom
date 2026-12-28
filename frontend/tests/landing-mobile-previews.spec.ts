@@ -38,8 +38,10 @@ test('mobile categories fit in one row and advance one preview at a time',async(
   expect(layout.find(item=>item.selected)?.fits).toBe(true);
   expect(layout.filter(item=>!item.selected).every(item=>!item.fits)).toBe(true);
 
+  await expect(section.getByRole('button',{name:'Pause automatic previews'})).toBeVisible();
   await section.getByRole('tab',{name:'Real estate'}).tap();
   await expect(section.getByRole('tabpanel',{name:'Real estate'})).toBeVisible();
+  await expect(section).toHaveAttribute('data-running','true');
   await expect(section.getByRole('tabpanel')).toHaveCount(1);
   await expect(section.locator('figure img')).toHaveCount(1);
   await expect(section.getByRole('tabpanel',{name:'Coaching'})).toBeVisible({timeout:10_000});

@@ -187,7 +187,11 @@ export function LandingUseCases() {
       {cases.map(({ id, label, Icon }, index) => <button key={id} type="button" role="tab"
         ref={element => { tabs.current[index] = element; }}
         id={id + '-tab'} aria-label={label} aria-controls={id + '-panel'} aria-selected={active === index} tabIndex={active === index ? 0 : -1}
-        onClick={() => { if (!window.matchMedia(mobileTabsQuery).matches) setPaused(true); select(index); }} onKeyDown={event => navigate(event, index)}>
+        onClick={event => {
+          if (!window.matchMedia(mobileTabsQuery).matches) setPaused(true);
+          else if (event.detail > 0) setHeld(false);
+          select(index);
+        }} onKeyDown={event => navigate(event, index)}>
         {active === index && <span className={s.indicator} data-flip-id="use-case-indicator" aria-hidden="true"/>}
         <Icon size={17} aria-hidden="true"/><span className={s.tabLabel}>{label}</span>
       </button>)}

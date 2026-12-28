@@ -4,7 +4,7 @@ import Link from 'next/link';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, AudioLines, Captions, FileText, Film, Focus, Pause, Play, ScanLine, Scissors, Smile, Sparkles, Type } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { subtitleFile } from '../../shared/subtitles';
 import { demoMedia, landingDemoEditor } from './preview/demo';
 import s from './landing-product-demos.module.css';
@@ -13,6 +13,7 @@ const formats = ['MP4', 'SRT', 'VTT', 'ASS'] as const;
 const looks = ['Editorial', 'Spotlight', 'Bold'] as const;
 const emojiChoices = ['💡', '✨', '🎬'] as const;
 const clipperPreview = '/videos/clipper-preview.mp4';
+const subscribeToHydration = () => () => {};
 const moments = [
   { name: 'The dream home', start: 0, end: 7.24, poster: '/videos/clipper-cut-1.webp' },
   { name: 'Planning a home loan', start: 7.24, end: 14.48, poster: '/videos/clipper-cut-2.webp' },
@@ -270,6 +271,7 @@ function layoutOffset(element: HTMLElement, root: HTMLElement, axis: 'x'|'y') {
 }
 
 export function ClipperStory() {
+  const interactive = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const section = useRef<HTMLElement>(null);
   const story = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLVideoElement>(null);
@@ -382,7 +384,7 @@ export function ClipperStory() {
                 onPlay={event => { if (media.current === event.currentTarget) setPlaying(true); }}
                 onPause={event => { if (media.current === event.currentTarget) setPlaying(false); }}/>}
             <span data-clip-detail className={s.clipIndex}>{String(index+1).padStart(2,'0')}</span>
-            <button type="button" data-clip-detail aria-label={(active === index && playing ? 'Pause ' : 'Play ') + moment.name} onClick={() => {
+            <button type="button" data-clip-detail disabled={!interactive} aria-label={(active === index && playing ? 'Pause ' : 'Play ') + moment.name} onClick={() => {
               if (active !== index) {
                 media.current?.pause();
                 const video = videos.current[index];
