@@ -4,13 +4,14 @@
 
 - Keep the latest completed browser render available for two minutes. Matching source, caption/overlay state, assets, fonts, plan and export settings reuse the exact MP4. Keep its temporary file until active downloads release it. Clipper also reuses the latest identical trim.
 - Source-size AVC frames with no active captions or other visual edits bypass canvas composition. Frames with changes still use the caption renderer.
-- Edge exported a three-second clip, downloaded it again byte-for-byte, and confirmed a changed caption color produced a distinct MP4 with the new color in the encoded frame. Download started in 4.8 seconds for the first render and 0.5 seconds for the unchanged repeat on the local test machine.
+- Edge exported a three-second clip, downloaded it again byte-for-byte, and confirmed a changed caption color produced a distinct MP4 with the new color in the encoded frame. Download started in 4.8 seconds for the first render and 0.5 seconds for the unchanged repeat on the local test machine. The same hosted fixture measured 5.6 seconds and 0.11 seconds respectively.
 
 ## Landing media reuse
 
 - The caption style carousel loads all 14 posters at startup with background priority for the inactive posters and keeps the original image elements mounted through swipes. The click following a drag no longer reselects the swipe's starting card.
 - Clipper shares one 1.33 MB silent preview across its three cut players. It fetches the preview when the section comes into view and retains opened players when switching cuts. Poster images remain visible while a player buffers.
-- Bundled public media advertises a one-hour browser cache and one-day shared cache. Edge verified ten rapid forward/back swipes with zero repeat poster requests, one MP4 request across three cut selections, and cache headers on image and partial video responses.
+- The embedded landing editor uses a 2.95 MB fast-start preview with an immediate poster. Its underlying full-resolution editor sample is 19.1 MB.
+- Bundled public media and caption fonts advertise a one-hour browser cache and one-day shared cache. Edge verified ten rapid forward/back swipes with zero repeat poster requests, one MP4 request across three cut selections, and cache headers on image and partial video responses.
 
 ## Browser-only Studio media rollout
 

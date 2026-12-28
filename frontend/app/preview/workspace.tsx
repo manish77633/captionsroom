@@ -20,7 +20,7 @@ import {readSpeechWav} from '../../../shared/browser-speech';
 import {BrowserCaptionExportError,compatibleBrowserCaptions} from './browser-export/compatible-captions';
 
 const sampleSource=demoMedia.video;
-const landingDemoMedia={...demoMedia,id:'captionroom-landing-demo',name:'Sample reel'};
+const landingDemoMedia={...demoMedia,id:'captionroom-landing-demo',name:'Sample reel',video:'/videos/captioner-preview.mp4'};
 const embeddedDemoEditor={
   ...landingDemoEditor,
   style:{...landingDemoEditor.style,background:'#111729',backgroundOpacity:1},

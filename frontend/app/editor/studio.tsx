@@ -2073,7 +2073,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {project.video ? <div className="frame" ref={stage} data-reframed={Boolean(selectedRatio) || undefined} style={{aspectRatio:videoWidth+'/'+videoHeight,
           width:'min(100%, calc(var(--frame-height-limit, 450px) * '+(videoWidth/videoHeight)+'))'}}>
           <div className="video-picture" style={pictureStyle}>
-          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback} loop={repeatPlayback}
+          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} poster={embedded?'/videos/finance-0.webp':undefined} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback} loop={repeatPlayback}
             onClick={togglePlayback} style={{cursor:'pointer'}}
             onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
             onLoadedMetadata={event=>{

@@ -2,7 +2,9 @@ import {expect,test} from '@playwright/test';
 
 test('rapid forward and back swipes retain every decoded reel poster',async({page})=>{
   await page.setViewportSize({width:390,height:844});
-  await page.goto('/');
+  await page.goto('/',{waitUntil:'domcontentloaded'});
+  await expect(page.locator('.landing-studio video')).toHaveAttribute('src','/videos/captioner-preview.mp4',{timeout:20_000});
+  await expect(page.locator('.landing-studio video')).toHaveAttribute('poster','/videos/finance-0.webp');
   const carousel=page.getByRole('region',{name:'Subtitle template showcase'});
   const posters=carousel.locator('article img');
   await expect(posters).toHaveCount(14);
@@ -45,7 +47,7 @@ test('Clipper retains a preview video when returning to a previously played cut'
     if (new URL(request.url()).pathname==='/videos/clipper-preview.mp4') videoRequests.push(request.url());
   });
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.goto('/');
+  await page.goto('/',{waitUntil:'domcontentloaded'});
   const clips=page.locator('#workflow [data-clip]');
   const first=clips.nth(0);
   await first.getByRole('button',{name:/^Play/}).click();

@@ -14,7 +14,7 @@ export default {
       {key:'Permissions-Policy',value:'camera=(), microphone=(self), geolocation=(), payment=(self "https://checkout.razorpay.com")'},
       ...(process.env.NODE_ENV==='production'?[{key:'Strict-Transport-Security',value:'max-age=31536000; includeSubDomains'}]:[]),
     ]},
-    {source:'/:directory(videos|use-cases|auth|clipper-stock)/:file*',headers:publicMediaCache},
+    {source:'/:directory(videos|use-cases|auth|clipper-stock|caption-fonts)/:file*',headers:publicMediaCache},
     {source:'/:file(munnar-creator\\.jpg|mr-finance-demo\\.mp4|caption-example\\.mp4)',headers:publicMediaCache},
     ];
   },
