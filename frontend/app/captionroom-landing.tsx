@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, AudioLines, Scissors } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { ArrowRight, ArrowUp, AudioLines, Scissors } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
@@ -26,14 +26,25 @@ const EmbeddedPreview = dynamic(() => import('./preview/workspace').then(module 
 export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
   const header = useRef<HTMLElement>(null);
   const hero = useRef<HTMLElement>(null);
+  const [pastHero, setPastHero] = useState(false);
   const account = useQuery({queryKey:['landing-account'],queryFn:()=>api<{role:string}>('/account'),retry:false});
-  const studio = account.data ? account.data.role === 'admin' ? '/admin' : '/dashboard' : '/signup';
+  const studio = account.data ? '/studio' : '/signup';
 
   useEffect(() => {
     const update = () => { if (header.current) header.current.dataset.compact = String(window.scrollY > 80); };
     update();
     window.addEventListener('scroll', update, { passive: true });
     return () => window.removeEventListener('scroll', update);
+  }, []);
+
+  useEffect(() => {
+    const section = hero.current;
+    if (!section) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setPastHero(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+    });
+    observer.observe(section);
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -74,7 +85,7 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
 
   return <div className={s.page}>
     <header ref={header} className={s.header}>
-      <Link href="/" className={s.brand}><AudioLines size={21} aria-hidden="true"/>Captionroom</Link>
+      <a href="#top" className={s.brand}><AudioLines size={21} aria-hidden="true"/>Captionroom</a>
       <nav className={s.navLinks} aria-label="Main navigation">
         <Link href="/" aria-current="page">Captioner</Link>
         <Link href="/clip"><Scissors size={12} aria-hidden="true"/>Clipper</Link>
@@ -83,7 +94,9 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
       </nav>
       <div className={s.navActions}>
         <ThemeToggle />
-        <span className={s.signInSlot}>{!account.data && <Link href="/login">Sign in</Link>}</span>
+        <span className={s.signInSlot}>
+          {account.data ? <Link href="/dashboard">Dashboard</Link> : <Link href="/login">Sign in</Link>}
+        </span>
         <Link className={s.primary} href={studio}>Open Studio</Link>
       </div>
     </header>
@@ -117,5 +130,8 @@ export function CaptionroomLanding({browserBeta}:{browserBeta:boolean}) {
       <LandingFinalCta />
     </main>
     <LandingFooter studioHref={studio} />
+    {pastHero && <a href="#top" className={s.backToTop} aria-label="Back to top">
+      <ArrowUp size={20} aria-hidden="true"/>
+    </a>}
   </div>;
 }

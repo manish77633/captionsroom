@@ -1,3 +1,14 @@
+:global(html[data-theme]) .panel {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+:global(html[data-theme]) .section :is(.tabs button, .rotation, .details li) {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+:global(html[data-theme]) .tabs button { background: var(--surface); }
+:global(html[data-theme]) .indicator { border-color: transparent; }
+
 .section {
   width: min(100% - 32px, 1200px);
   margin: clamp(48px, 8vw, 108px) auto;

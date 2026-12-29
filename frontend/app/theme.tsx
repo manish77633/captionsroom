@@ -1,8 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import { Check, Monitor, Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import styles from './theme.module.css';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -86,31 +85,14 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
-const themes = [
-  { id: 'light', label: 'Light', Icon: Sun },
-  { id: 'dark', label: 'Dark', Icon: Moon },
-  { id: 'system', label: 'System', Icon: Monitor },
-] as const;
-
 export function ThemeToggle() {
-  const { preference, setPreference } = useTheme();
-  const CurrentIcon = themes.find(theme => theme.id === preference)?.Icon ?? Monitor;
-  return <Dialog.Root>
-    <span className={`cr-theme-toggle ${styles.toggle}`}>
-      <Dialog.Trigger type="button" className={styles.trigger} aria-label="Change theme" title="Change theme">
-        <CurrentIcon size={16} aria-hidden="true" />
-      </Dialog.Trigger>
-    </span>
-    <Dialog.Portal>
-      <Dialog.Overlay className={styles.overlay} />
-      <Dialog.Content className={styles.menu} aria-describedby={undefined}>
-        <Dialog.Title>Color theme</Dialog.Title>
-        {themes.map(({ id, label, Icon }) => <Dialog.Close key={id} type="button"
-          aria-pressed={preference === id} onClick={() => setPreference(id)}>
-          <Icon size={15} aria-hidden="true" /> <span>{label}</span>
-          {preference === id && <Check size={15} aria-hidden="true" />}
-        </Dialog.Close>)}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  const { resolved, setPreference } = useTheme();
+  const next = resolved === 'dark' ? 'light' : 'dark';
+  const Icon = next === 'light' ? Sun : Moon;
+  const label = 'Switch to ' + next + ' theme';
+  return <span className={`cr-theme-toggle ${styles.toggle}`}>
+    <button type="button" className={styles.trigger} aria-label={label} title={label} onClick={() => setPreference(next)}>
+      <Icon size={16} aria-hidden="true" />
+    </button>
+  </span>;
 }

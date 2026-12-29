@@ -6,7 +6,7 @@
   padding: 3px;
   border: 1px solid var(--cl-border, var(--desk-border, #292d30));
   border-radius: 999px;
-  background: var(--cl-well, #1c2022);
+  background: var(--cl-well, var(--desk-well, #1c2022));
 }
 
 .switch a {
@@ -29,8 +29,8 @@
 .switch a[aria-current='page'],
 .switch a:not([aria-current]):is(:hover,:focus-visible),
 .switch a[aria-current='page']:is(:hover,:focus-visible) {
-  background: var(--cl-mint, #282c36);
-  color: var(--cl-mint-ink, #dee5f3);
+  background: var(--cl-mint, var(--desk-control, #282c36));
+  color: var(--cl-mint-ink, var(--desk-accent, #dee5f3));
 }
 
 .switch a:focus-visible {

@@ -1,4 +1,5 @@
 .page {
+  composes: elevation from '../landing-elevation.module.css';
   --base: #f3f6ff;
   --surface: #ffffff;
   --inset: #eef3ff;
@@ -157,6 +158,42 @@
   border-color: var(--sky);
   color: var(--sky);
   background: color-mix(in srgb, var(--blue) 8%, var(--surface));
+}
+
+:global(html[data-theme]) .page :is(.header, .console, .flowStage, .footerCta) {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+
+:global(html[data-theme]) .page :is(
+  .consolePreviewPane, .previewViewport, .flowButton, .rankCard, .exportCard,
+  .featureCard, .useCaseCard, .faqCard, .faqItem
+) {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+
+:global(html[data-theme]) .page :is(
+  .primary, .outline, .sidebarCta, .clipRow, .aspectSwitch,
+  .aspectSwitch button[aria-pressed='true']
+),
+:global(html[data-theme]) .page .header .navActions :global(.cr-theme-toggle) button {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+
+:global(html[data-theme]) .page :is(.clipRow[data-active='true'], .flowItem[data-state='active'] .flowButton) {
+  border-color: transparent;
+  background: var(--cr-theme-active-bg);
+  box-shadow: var(--landing-card-shadow);
+}
+
+:global(html[data-theme]) .page :is(
+  .eyebrow, .consoleFile time, .clipRowNum, .fileChip, .reframeChips span,
+  .featureIcon, .faqCardIcon, .faqItemIcon, .faqItem[data-open='true'] .faqItemIcon,
+  .footerBrandIcon, .navLinks, .consoleChrome, .flowSection, .stageTopbar, .faqSection, .footer
+) {
+  border-color: transparent;
 }
 
 /* Hero */

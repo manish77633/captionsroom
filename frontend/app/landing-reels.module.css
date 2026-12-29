@@ -1,3 +1,16 @@
+:global(html[data-theme]) .card .frame {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+:global(html[data-theme]) .card[data-active='true'] .frame {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+:global(html[data-theme]) .activeBadge {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+
 .section {
   position: relative;
   width: 100%;

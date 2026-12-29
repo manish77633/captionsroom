@@ -838,3 +838,87 @@ html[data-theme="light"] .studio .timeline-caption-lane button:not(.selected, .m
   color: #263448;
   border-color: transparent;
 }
+
+/* Raised editor chrome. Timeline clips, drag handles, and text hit targets stay in their own layers. */
+.studio[data-editor-workspace] .editgrid .panel {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+.studio[data-editor-workspace] :is(.appnav, .mobile-editor-tools) {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+.studio[data-editor-workspace] :is(
+  button:not(:where(.timeline-strip button, .masked-text-hit-target, .safe-view-split button, .preview-popover button)),
+  .timeline-track-size summary, .safe-view-split, .account-dropdown summary
+) {
+  border-style: none;
+  box-shadow: var(--landing-control-shadow);
+}
+.studio[data-editor-workspace] :is(.safe-view-split button, .preview-popover button) {
+  border-color: transparent;
+}
+.studio[data-editor-workspace] .safe-view-split { background: var(--editor-tile); }
+.studio[data-editor-workspace] :is(
+  .timeline-toolbar, .preview-toolbar, .editor-nav-actions, .pane-title,
+  .inspector-modes, .inspector-tabs, .mobile-editor-tools
+) button:not(:where(.accent, [data-editor-ai], [aria-pressed="true"], .safe-view-split button, .preview-popover button, .cr-theme-toggle button)):not(:disabled, :hover) {
+  background: var(--editor-tile);
+  color: var(--ink);
+}
+.studio[data-editor-workspace] :is(.preview-popover, .clipper-gallery-list li) {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+.studio[data-editor-workspace] .monitor > .preview-toolbar { flex-wrap: wrap; }
+.studio[data-editor-workspace] .pane-title { flex-wrap: wrap; row-gap: .25rem; }
+.studio[data-editor-workspace] .preview-toolbar .preview-ratio { display: inline-flex; }
+.studio[data-editor-workspace] :is(.timeline-view, .timeline-zoom-tools, .timeline-media-tools) {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.studio[data-editor-workspace] .editor-nav-brand { flex: 1; min-width: 0; }
+.studio[data-editor-workspace] .editor-nav-actions { flex: none; min-width: 0; }
+
+html[data-theme="light"] .studio[data-editor-workspace] .text-inspector .text-segment {
+  background: transparent;
+  gap: .25rem;
+}
+html[data-theme="light"] .studio[data-editor-workspace] .text-inspector :is(.text-segment button, .editor-select, .text-reset) {
+  background: var(--editor-tile);
+  color: var(--ink);
+}
+html[data-theme="light"] .studio[data-editor-workspace] .text-inspector :is(.text-segment button, .editor-select, .text-reset):not(:disabled):hover {
+  background: var(--editor-control-hover);
+}
+html[data-theme="light"] .studio[data-editor-workspace] .text-inspector :is(.text-segment button[aria-pressed="true"], .editor-select[aria-expanded="true"]) {
+  background: var(--studio-selected);
+  color: var(--studio-selected-ink);
+}
+
+body:has(.studio[data-editor-workspace]) :is(.modal, .editor-select-menu) {
+  border-color: transparent;
+}
+body:has(.studio[data-editor-workspace]) .modal button {
+  border-color: transparent;
+  box-shadow: 0 2px 5px #0002, 0 5px 12px -4px #0005;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .studio[data-editor-workspace] :is(
+    .appnav, .pane-title, .inspector-modes, .inspector-tabs, .timeline-toolbar,
+    .preview-toolbar, .clipper-editor-rail-tabs, .export-side-body
+  ) button:where(:hover:not(:active, :disabled, .safe-view-split button, .preview-popover button)) {
+    translate: 0 -1px;
+  }
+}
+@media (max-width: 360px) {
+  .studio[data-editor-standalone] .appnav .brand { font-size: 0; gap: 0; }
+  .studio[data-editor-standalone] .appnav .brand-dot { display: none; }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .studio[data-editor-workspace] .appnav > .row { flex-wrap: nowrap; }
+  .studio[data-editor-workspace] .editor-nav-home { display: none; }
+  .studio[data-editor-workspace] .editor-back-clipper { flex: none; }
+  .studio[data-editor-workspace] .editor-back-clipper span { display: none; }
+}

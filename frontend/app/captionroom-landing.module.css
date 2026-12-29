@@ -1,4 +1,6 @@
 .page {
+  composes: elevation from './landing-elevation.module.css';
+  --landing-current-word: #ffe6bc;
   --base: #f3f6ff;
   --surface: #fff;
   --inset: #f7f9ff;
@@ -33,6 +35,7 @@
   }
 }
 :global(html[data-theme='dark']) .page {
+  --landing-current-word: #3b2c20;
   --base: #0b0e15;
   --surface: #141926;
   --inset: #10141f;
@@ -82,6 +85,32 @@
 .signInSlot { min-inline-size: 6ch; white-space: nowrap; }
 .navLinks a { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }
 .page a:focus-visible { outline: 2px solid var(--sky); outline-offset: 3px; }
+.backToTop {
+  position: fixed;
+  z-index: 19;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--sky);
+  box-shadow: 0 4px 16px #080d1a26;
+}
+.backToTop:hover { border-color: var(--sky); }
+:global(html[data-theme]) .page :is(.header, .workspace) {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+:global(html[data-theme]) .page :is(.primary, .outline, .backToTop),
+:global(html[data-theme]) .page .header .navActions :global(.cr-theme-toggle) button {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+:global(html[data-theme]) .navLinks { border-color: transparent; }
 .navLinks a:hover, .navActions a:not(.primary):hover { color: var(--sky); }
 .page .primary, .page .outline {
   display: inline-flex;

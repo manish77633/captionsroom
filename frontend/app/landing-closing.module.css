@@ -1,3 +1,21 @@
+:global(html[data-theme]) :is(.sampleCard, .question, .question[data-open='true']) {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+:global(html[data-theme]) :is(.cta, .footerCta) {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+:global(html[data-theme]) :is(.sampleLink, .ctaButton, .footerCtaBtn) {
+  box-shadow: var(--landing-control-shadow);
+}
+:global(html[data-theme]) :is(.footer, .footerBrandIcon, .sampleIcon, .questionIcon) {
+  border-color: transparent;
+}
+:global(html[data-theme]) .question[data-open='true'] .questionIcon {
+  border-color: transparent;
+}
+
 .cta, .footerInner { width: min(100% - 32px, 1200px); margin-inline: auto; }
 .cta { margin-block: clamp(56px, 8vw, 112px); }
 .faq {

@@ -168,50 +168,33 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
-  test('4. Edit one clip in Captioner -> Back to Clipper -> refresh persists edits; standalone /preview draft stays separate', async ({
+  test('4. Upload a video, open a trimmed clip in Captioner, and persist edits back in Clipper', async ({
     page,
   }) => {
     test.setTimeout(150_000);
 
-    // First create a standalone /preview draft with the full 44s sample video
-    await page.goto('/preview');
-    await page.getByLabel('Choose local video').setInputFiles(sampleVideoPath);
-    const previewVid = page.locator('video').first();
-    await expect(previewVid).toBeVisible({ timeout: 25_000 });
-    const standaloneDur = await previewVid.evaluate(
-      (el: HTMLVideoElement) =>
-        new Promise<number>(res => {
-          if (Number.isFinite(el.duration) && el.duration > 35) res(el.duration);
-          else el.addEventListener('loadedmetadata', () => res(el.duration), { once: true });
-        }),
-    );
-    expect(standaloneDur).toBeGreaterThan(40);
-
-    // The standalone editor has no product switch; navigate to Clipper for the Handoff test.
-    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
     await page.goto('/clipper');
-    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
-    await page.waitForURL('**/clipper');
-    await page.getByRole('button', { name: 'Load sample reel' }).click();
+    await page.getByLabel('Choose video for Clipper').setInputFiles(sampleVideoPath);
     const items = page.locator('.clipper-item');
     await expect(items.first()).toBeVisible({ timeout: 30_000 });
 
     await items.nth(0).locator('.clipper-item-select-btn').click();
     await page.getByLabel('Start (s)').fill('10');
     await page.getByLabel('End (s)').fill('17');
-    await page.getByRole('button', { name: 'Open in editor', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit clip in Captioner', exact: true }).click();
     await page.waitForURL(/\/clipper\/editor\//, { timeout: 60_000 });
 
     await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: /Dashboard mode|Workspace mode/ })).toHaveCount(0);
-    // Edit the template in Captioner and click Back to Clipper
-    const templatesTab = page.getByRole('tab', { name: 'Templates' });
-    if (await templatesTab.isVisible()) await templatesTab.click();
-    const liquidGlass = page.getByRole('button', { name: /Liquid Glass/i }).first();
-    if (await liquidGlass.isVisible()) await liquidGlass.click();
+    const editorVideo = page.locator('.monitor .frame video');
+    await expect.poll(() => editorVideo.evaluate((video: HTMLVideoElement) => video.duration)).toBeGreaterThan(6.5);
+    expect(await editorVideo.evaluate((video: HTMLVideoElement) => video.duration)).toBeLessThan(7.5);
 
+    await page.getByRole('button', { name: 'Add caption at playhead', exact: true }).click();
+    await page.locator('.compact-caption').first().getByRole('button', { name: 'Edit line or word style' }).click();
+    const captionText = 'Clipper handoff check';
+    await page.getByRole('textbox', { name: 'Caption text' }).fill(captionText);
     await page.getByRole('button', { name: 'Save draft' }).click();
-    await page.getByRole('button', { name: /Back to Clipper/i }).click();
+    await page.getByRole('button', { name: 'Back to Clipper', exact: true }).click();
     await page.waitForURL('**/clipper', { timeout: 20_000 });
 
     // Verify Clip #1 shows "Edited in Captioner" and survives a full page refresh
@@ -222,19 +205,15 @@ test.describe('Captionroom Clipper complete acceptance suite', () => {
     await expect(page.locator('.clipper-item').first()).toContainText('Edited in Captioner', {
       timeout: 15_000,
     });
+    await page.getByRole('button', { name: 'Edit clip in Captioner', exact: true }).click();
+    await page.waitForURL(/\/clipper\/editor\//);
+    await expect(page.locator('.compact-caption').first()).toHaveAttribute('data-caption-text', captionText);
 
-    // Confirm standalone /preview draft was NOT overwritten (still full 44s!)
+    // The public sample remains separate from the trimmed editor video.
     await page.goto('/preview');
     const preservedVid = page.locator('video').first();
     await expect(preservedVid).toBeVisible({ timeout: 25_000 });
-    const preservedDur = await preservedVid.evaluate(
-      (el: HTMLVideoElement) =>
-        new Promise<number>(res => {
-          if (Number.isFinite(el.duration) && el.duration > 0) res(el.duration);
-          else el.addEventListener('loadedmetadata', () => res(el.duration), { once: true });
-        }),
-    );
-    expect(preservedDur).toBeGreaterThan(40);
+    await expect.poll(() => preservedVid.evaluate((video: HTMLVideoElement) => video.duration)).toBeGreaterThan(40);
   });
 
   test('5. Render one middle clip and batch MP4 download with real media inspection', async ({

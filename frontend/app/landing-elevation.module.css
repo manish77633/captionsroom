@@ -1,0 +1,11 @@
+.elevation {
+  --landing-control-shadow: 0 2px 4px #263e7414, 0 5px 12px -3px #263e742b;
+  --landing-card-shadow: 0 3px 7px #263e740d, 0 14px 30px -12px #263e7440;
+  --landing-panel-shadow: 0 6px 14px #263e7410, 0 24px 54px -18px #263e744a;
+}
+
+:global(html[data-theme='dark']) .elevation {
+  --landing-control-shadow: 0 2px 4px #0005, 0 6px 14px -4px #0009;
+  --landing-card-shadow: 0 4px 9px #0005, 0 16px 30px -11px #000a;
+  --landing-panel-shadow: 0 8px 16px #0006, 0 26px 56px -16px #000b;
+}

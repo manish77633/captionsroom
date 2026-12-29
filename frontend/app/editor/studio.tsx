@@ -9,6 +9,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, WandSparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { ThemeToggle } from '../theme';
+import surfaces from '../landing-elevation.module.css';
 import { CaptionLanguagePicker } from './caption-language-picker';
 import {openRazorpay} from '../razorpay-checkout';
 import { useRouter } from 'next/navigation';
@@ -1844,7 +1845,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
 
   const StudioRoot=embedded ? 'div' : 'main';
-  return <StudioRoot className="studio" data-editor-workspace data-clipper-editor={clipperEditor || undefined}>
+  return <StudioRoot className={`studio ${surfaces.elevation}`} data-editor-workspace
+    data-editor-standalone={!embedded || undefined} data-clipper-editor={clipperEditor || undefined}>
     <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" aria-label="Back to Clipper" title="Back to Clipper" onClick={()=>void onReturnToClipper()}><ArrowLeft size={15}/><span>Back to Clipper</span></button>}<span className="project-name">{project.name}</span></div>
       <div className="row editor-nav-actions">{!embedded && <ThemeToggle />}<span className="quiet save" role="status">{saveStatus.startsWith('Saved') && <Check size={15}/>} {saveStatus}</span>
         {(!preview || onSave) && <button type="button" className="editor-nav-save" aria-label={preview?'Save draft':'Save'}

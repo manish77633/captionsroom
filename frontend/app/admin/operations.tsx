@@ -53,11 +53,29 @@ export function Overview({report}:{report:Report}) {
   const [days,setDays]=useState('30');
   const windowReport=useQuery({queryKey:['admin','window',days],queryFn:()=>api<Report>('/admin?days='+days),enabled:days!=='30',retry:false});
   const range=days==='30'?report:windowReport.data;
+  const completed=report.generation?.completed??0, failed=report.generation?.failed??0;
+  const total=completed+failed;
   return <>
     {report.accountPreview&&<p className="owner-note">Local account preview. Cloud processing and billing use separate services.</p>}
     <Stats values={[[ 'Total users',report.users],['Signed in within 30 days',report.activeUsers],['Paid accounts',report.paidAccounts],
-      ['Projects',report.projects],['Successful generations this month',report.generation?.completed],['Failed generations this month',report.generation?.failed],
-      ['Generation time used this month',minutes(report.generation?.seconds)],['Uploaded videos',report.videos]]}/>
+      ['Projects',report.projects]]}/>
+    <div className="owner-overview-grid">
+      <section className="owner-panel">
+        <h2>Generations this month</h2>
+        {report.generation&&total>0&&<div className="owner-outcome-bar" aria-hidden="true">
+          <span style={{width:(completed/total*100)+'%'}}/><span style={{width:(failed/total*100)+'%'}}/>
+        </div>}
+        <Stats values={[[ 'Successful',report.generation?.completed],['Failed',report.generation?.failed],['Generation time',minutes(report.generation?.seconds)]]}/>
+      </section>
+      <section className="owner-panel">
+        <h2>Queue health</h2>
+        <Stats values={[[ 'Metadata workers',report.worker],['Uploaded videos',report.videos]]}/>
+        {report.cloud?.length ? <ul className="owner-queue-summary">{report.cloud.map(queue=><li key={queue.kind}>
+          <strong>{humanJob(queue.kind)}</strong>
+          <span>{queue.unavailable ? 'Unavailable' : `${queue.waiting??'—'} waiting · ${queue.active??'—'} running · ${queue.failed??'—'} failed`}</span>
+        </li>)}</ul> : <p>Cloud queue data unavailable.</p>}
+      </section>
+    </div>
     <section className="owner-panel"><div className="owner-heading"><h2>Recent activity</h2><label>Period<select value={days} onChange={event=>setDays(event.target.value)}><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label></div>
       {range?<Stats values={[[ 'New signups',range.signups],['Completed MP4 exports',range.exports]]}/>:<Load error={windowReport.error} label="activity"/>}
       <JobTable jobs={report.recentJobs??[]}/>
@@ -65,9 +83,18 @@ export function Overview({report}:{report:Report}) {
   </>;
 }
 export function Storage({report}:{report:Report}) {
+  const breakdown=[report.sourceBytes,report.previewBytes,report.exportBytes,report.pendingBytes];
+  const knownBytes=breakdown.reduce((total,value)=>total+(value??0),0);
   return <>
     <Stats values={[[ 'Total stored',size(report.storage)],['Originals',size(report.sourceBytes)],['Previews',size(report.previewBytes)],
       ['Exports',size(report.exportBytes)],['Pending uploads',size(report.pendingBytes)]]}/>
+    {knownBytes>0&&<section className="owner-panel">
+      <h2>Storage breakdown</h2>
+      <div className="owner-outcome-bar owner-storage-bar" aria-hidden="true">
+        {breakdown.map((value,index)=><span key={index} style={{width:((value??0)/knownBytes*100)+'%'}}/>)}
+      </div>
+      <ul className="owner-storage-legend">{['Originals','Previews','Exports','Pending uploads'].map(label=><li key={label}>{label}</li>)}</ul>
+    </section>}
     <section className="owner-panel"><h2>Largest accounts by project media</h2>
       <Table columns={['Account','Originals and previews']} rows={(report.largestAccounts??[]).map(row=>({id:row._id,cells:[row.email??'Account unavailable',size(row.bytes)]}))}/>
     </section>
@@ -227,7 +254,8 @@ function JobTable({jobs,retry}:{jobs:Job[];retry?:(job:Job)=>void}) {
   return <Table columns={['Account / project','Job','Status','Progress','Submitted','Details']} rows={jobs.map(job=>({id:job._id,cells:[
     <div key="owner">{job.owner?.email??'—'}{job.project?.name&&<small>{job.project.name}</small>}</div>,humanJob(job.kind),
     <Status key="status" value={job.status}/>,(job.progress??0)+'%',date(job.createdAt),
-    <div key="details">{job.error??'—'}{retry&&job.status==='failed'&&['render','metadata'].includes(job.kind)&&<small><button type="button" onClick={()=>retry(job)}>Retry job</button></small>}</div>,
+    <div key="details">{job.error?<details className="owner-job-error"><summary>Error details</summary><p>{job.error}</p></details>:'—'}
+      {retry&&job.status==='failed'&&['render','metadata'].includes(job.kind)&&<small><button type="button" onClick={()=>retry(job)}>Retry job</button></small>}</div>,
   ]}))}/>;
 }
 export function Jobs() {

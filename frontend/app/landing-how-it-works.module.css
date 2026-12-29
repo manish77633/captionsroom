@@ -1,3 +1,15 @@
+:global(html[data-theme]) .section .stepItem .stepButton {
+  border-color: transparent;
+  box-shadow: var(--landing-card-shadow);
+}
+:global(html[data-theme]) .section .stepItem[data-state='active'] .stepButton {
+  box-shadow: var(--landing-panel-shadow);
+}
+:global(html[data-theme]) .stage {
+  border-color: transparent;
+  box-shadow: var(--landing-panel-shadow);
+}
+
 .section {
   --hiw-base: var(--base, #0b0e15);
   --hiw-card: var(--surface, #141926);

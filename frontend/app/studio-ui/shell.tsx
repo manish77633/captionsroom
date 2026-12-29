@@ -10,6 +10,7 @@ import gsap from 'gsap';
 import type { StudioAccount } from './account-studio';
 import { AccountMenu } from './account-menu';
 import { ThemeToggle } from '../theme';
+import surfaces from '../landing-elevation.module.css';
 import { DashboardSwitch } from './dashboard-switch';
 export { Avatar } from './account-menu';
 import './studio.css';
@@ -92,7 +93,7 @@ export function StudioShell({ children, account, onLogout, workspace, signingOut
   ];
   const mobileTabs = workspace?.mobileTabs ?? defaultMobileTabs;
 
-  return <div className="desk">
+  return <div className={`desk ${surfaces.elevation}`}>
     {drawerOpen && <div className="desk-drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
     <aside className="desk-rail" data-open={drawerOpen || undefined} onClick={event => {
       if ((event.target as HTMLElement).closest('a,button')) setDrawerOpen(false);

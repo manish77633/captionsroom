@@ -1,5 +1,58 @@
 # Progress
 
+## Light workspace and landing editor polish
+
+- Fixed light-mode project drop, search, billing tabs, plan gradients and feature text, plus nearby workspace form and card surfaces. The landing editor now uses the shared raised editor styling. The Text inspector uses readable label colors and distinct backgrounds for normal and selected controls.
+- Edge checked light workspace surfaces at 390 and 1440 px. TypeScript and scoped ESLint passed. Five browser regressions passed, covering dashboard and admin bounds, mobile landing previews, and real Clipper upload through edit and reopen.
+- Added padded, rounded card footers to the template gallery and Studio project, export, and sample video cards. Edge checked project options, sample playback dialog, template selection and SRT download at 390 and 1440 px.
+- Investigated the editor's service error. The frontend log recorded connection resets and refusals when proxying editor saves to the local API. The next authenticated check returned HTTP 200 for account, templates, projects and billing, and Studio opened normally.
+- Performance review found that browser import waits for file fingerprinting and IndexedDB persistence, preview proxies already exist, generation already uploads compressed speech, and browser export already has hardware encoder probes and a composition bypass. Remaining benchmarks should separate tab readiness, import-to-first-frame, audio preparation, provider response and export wall time for 150-second native 4K60 and 15-minute media.
+
+## Clipper handoff and signed-in homepage
+
+- Updated the Clipper acceptance test to upload a real MP4 through its workspace. The previous test waited for a file input unavailable on the public sample editor. Edge opened a trimmed seven-second clip in Captioner, saved a manual caption, returned to Clipper, reloaded, and reopened the clip with the saved caption. The public sample remained separate.
+- Captioner's landing header shows Dashboard for signed-in accounts and Open Studio leads to the studio workspace. Verified signed-in user, administrator, and signed-out header states at 320, 390 and 1440 px with account fixtures.
+
+## Editor control elevation
+
+- Applied borderless raised controls and panels to standalone Captioner and Clipper editors in both themes. Kept the edit overlays and timeline affordances intact. Fixed tablet header overflow that clipped Clipper's Redo button at 768 px.
+- Edge checked the main toolbar button bounds, overlap, and hit targets at 320, 390, 768, 1024 and 1440 px in both themes, plus mobile pane switching, Safe View, aspect ratio and export settings. Clipper checks used a seeded saved clip and exercised the audio and B-roll gallery controls. TypeScript, scoped ESLint and the playback/timeline handles test passed.
+- Broader editor tests still have selector and layout expectation mismatches. The full Clipper handoff test stopped at the standalone upload selector before reaching handoff.
+
+## Dashboard and Admin redesign
+
+- Added one-click theme switching to the shared theme control. Captioner and Admin use theme-aware workspace surfaces and reusable elevation. Captioner now places activity beside usage on desktop, Clipper shows the local draft and favourites, and Admin adds KPI cards, generation and storage breakdowns, queue health, and expandable job errors. Desktop columns reflow for mobile.
+- TypeScript, scoped ESLint and both existing mobile bounds tests passed. Edge verified theme switching on both dashboards, Admin and Clipper landing at 390 px and 1440 px, all eight Admin sections in both themes at 1440 px, and theme persistence on reload. Fixture-backed checks covered a saved Clipper draft and favourite, a finite Clipper allowance, and the Captioner usage meter.
+
+## Dashboard visual audit
+
+- Reviewed fixture-backed Captioner, Clipper and Admin screenshots at 1440 px and 390 px. Captioner light-mode panels inherit pale text on white surfaces. Clipper repeats workspace actions and uses sample imagery even when the dashboard has room for a draft-led layout. Admin metrics and job details compete for attention at the same visual weight.
+- Both existing mobile bounds tests passed at 320 px and 390 px. Remaining design work is theme contrast, action hierarchy, readable mobile layouts and visualizations backed by existing data. Daily trend charts would require time-series data.
+- Desktop review at 1440 px identified three layout changes. Give Captioner activity a wide column and usage a compact rail. Center Clipper around a draft or first-use action with credits alongside. Group Admin KPIs into a consistent row, place queue health beside generation outcomes, and preserve the full-width jobs table.
+
+## Clipper landing elevation
+
+- Applied the shared Captioner shadow levels to Clipper landing controls, cards, and panels in both themes. Selected demo controls keep a tinted fill.
+- Edge verified 12 representative surfaces, FAQ interaction, and page bounds in each theme at 1440 px and 390 px. Captioner still resolves the shared elevation styles.
+
+## Landing dark theme elevation
+
+- Extended the borderless raised treatment to dark mode with darker shadows and theme-aware selected fills. Edge verified 15 representative surfaces in both themes at 1440 px and 390 px.
+
+## Landing light theme elevation
+
+- Replaced visible surface borders with three levels of shadow for landing controls, cards, and larger panels in light mode. Selected controls use tinted fills, and keyboard focus keeps its outline.
+- Edge verified 15 representative surfaces and theme switching at 1440 px and 390 px with no horizontal overflow. Reviewed the mobile card and button styling in a browser screenshot.
+
+## Landing navigation and theme
+
+- The header and footer logos return to the hero. A floating Back to top link appears after the hero scrolls out of view. The landing theme button switches between light and dark in one click and saves the selection.
+- Edge verified both logos, keyboard activation and visibility of Back to top, and theme switching across reload at 1440 px and 390 px. TypeScript and scoped ESLint passed.
+
+## Local development startup
+
+- Verified HTTP 200 from the frontend and sample editor on port 3000, the Express health endpoint on port 5000, and the renderer health endpoint on port 5001. Local MongoDB was already listening on port 27017. Started Memurai on loopback port 6379, verified `PONG`, and restarted the worker to confirm Redis-backed readiness.
+
 ## Mobile landing previews
 
 - The Clipper timeline shows three color-matched, playable portrait cuts side by side on mobile, with eager posters and an explicit visible layout independent of desktop scroll animation.

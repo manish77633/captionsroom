@@ -223,10 +223,10 @@ export function LandingFooter({ studioHref }: { studioHref: string }) {
 
       <div className={s.footerMiddle}>
         <div className={s.footerBrand}>
-          <Link href="/" className={s.footerBrandLink}>
+          <a href="#top" className={s.footerBrandLink}>
             <span className={s.footerBrandIcon} aria-hidden="true"><AudioLines size={19} /></span>
             <span>Captionroom</span>
-          </Link>
+          </a>
           <p>Generate, refine, and export crisp subtitles for Hindi, Hinglish, and English reels.</p>
         </div>
         <nav className={s.footerLinks} aria-label="Footer navigation">

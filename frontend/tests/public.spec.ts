@@ -66,6 +66,21 @@ test('the landing page fits a mobile viewport',async({page})=>{
 
 });
 
+test('the signed-in Captioner homepage shows Dashboard and Open Studio on mobile',async({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  await page.route('**/api/account',route=>route.fulfill({json:{role:'user'}}));
+  await page.goto('/');
+  const header=page.getByRole('banner');
+  const dashboard=header.getByRole('link',{name:'Dashboard',exact:true});
+  await expect(dashboard).toHaveAttribute('href','/dashboard');
+  await expect(dashboard).toBeInViewport({ratio:1});
+  const studio=header.getByRole('link',{name:'Open Studio',exact:true});
+  await expect(studio).toHaveAttribute('href','/studio');
+  await expect(studio).toBeInViewport({ratio:1});
+  await expect(header.getByRole('link',{name:'Sign in',exact:true})).toHaveCount(0);
+  expect(await header.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+});
+
 test('the public editor edits, styles, saves and exports sample captions',async({page})=>{
   await page.goto('/');
   await page.getByRole('link',{name:'Try sample editor',exact:true}).first().click();

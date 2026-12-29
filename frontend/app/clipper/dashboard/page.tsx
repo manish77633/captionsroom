@@ -2,10 +2,11 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Film, Plus, Scissors } from 'lucide-react';
+import { Film, Heart, Plus, Scissors } from 'lucide-react';
 import { ApiError } from '../../api';
 import { ClipperChrome, useClipperAccount } from '../clipper-chrome';
 import { loadClipperSession, type PersistedClipperSession } from '../../preview/saved-captions';
+import surfaces from '../../landing-elevation.module.css';
 import '../clipper.css';
 
 export default function ClipperDashboard() {
@@ -17,20 +18,23 @@ export default function ClipperDashboard() {
     return () => { mounted = false; };
   }, []);
   const signedOut = account.error instanceof ApiError && account.error.status === 401;
+  const favourites = draft?.clips.filter(clip => clip.favorite) ?? [];
+  const preview = draft?.sourceThumbnail ?? (draft ? undefined : '/videos/finance-0.webp');
 
-  return <div className="clipper-page clipper-shell clipper-dashboard-shell">
+  return <div className={`clipper-page clipper-shell clipper-dashboard-shell ${surfaces.elevation}`}>
     <ClipperChrome />
     <main className="clipper-container clipper-dashboard">
       <div className="clipper-dashboard-heading">
         <div><h1>My Clipper dashboard</h1><p>{account.data ? `${account.data.name} · Media stays on this device` : 'Find and export clips from your video.'}</p></div>
-        <Link className="clipper-btn clipper-btn-primary" href="/clipper">Open workspace <ArrowUpRight size={15} /></Link>
       </div>
-      <section className="clipper-dashboard-hero clipper-card">
-        <div><span className="clipper-review-kicker">Your video workspace</span><h2>Find the next great moment.</h2><p>Upload a long video, review suggested clips, then render or open any clip in the caption editor.</p>
-          <Link href="/clipper" className="clipper-btn clipper-btn-primary"><Plus size={16}/> {draft ? 'Continue workspace' : 'Start clipping'}</Link></div>
-        <div className="clipper-dashboard-visual"><img src="/videos/finance-0.webp" alt="Sample clip preview"/><span><Scissors size={18}/> Clip discovery</span></div>
-      </section>
       <div className="clipper-dashboard-grid">
+      <section className="clipper-dashboard-hero clipper-card">
+        <div><h2>{draft ? draft.projectName || draft.localName || 'Saved draft' : 'Find the next great moment.'}</h2>
+          <p>{draft ? `${draft.clips.length} clips · Saved in this browser` : 'Upload a video to discover clips and open them in the caption editor.'}</p>
+          <Link href="/clipper" className="clipper-btn clipper-btn-primary"><Plus size={16}/> {draft ? 'Resume draft' : 'Start clipping'}</Link></div>
+        <div className="clipper-dashboard-visual">{preview ? <img src={preview} alt={draft ? 'Draft preview' : 'Sample clip preview'}/> : <Film size={42} aria-hidden="true"/>}
+          <span><Scissors size={16} aria-hidden="true"/> {draft ? 'Local workspace' : 'Sample clip'}</span></div>
+      </section>
       {signedOut ? <div className="clipper-card clipper-dashboard-card">
         <h2>Clipper credits</h2><p>Sign in with your Captionroom account to see your Clipper balance.</p>
         <Link className="clipper-btn" href="/login?returnTo=%2Fclipper%2Fdashboard">Sign in</Link>
@@ -47,16 +51,15 @@ export default function ClipperDashboard() {
           {!usage.data.transcriptionAvailable && <p>Cloud transcription is unavailable on this deployment.</p>}
         </>) : <p role="status">{account.isError || usage.isError ? 'Credit balance unavailable.' : 'Loading credit balance…'}</p>}
       </section>}
-      <section className="clipper-card clipper-dashboard-card">
-        <h2><Film size={17} /> Local workspace</h2>
-        {draft ? <><strong>{draft.projectName || draft.localName || 'Saved draft'}</strong>
-          <p>{draft.clips.length} clips · Saved in this browser</p></> : <p>Choose a video to start a draft on this device.</p>}
-        <Link className="clipper-btn" href="/clipper">{draft ? 'Resume draft' : 'Find clips'}</Link>
-      </section>
-      <section className="clipper-card clipper-dashboard-card">
-        <h2>Saved favourites</h2><strong>{draft?.clips.filter(clip => clip.favorite).length ?? 0}</strong>
-        <p>Mark the clips you want to revisit in the workspace.</p>
-        <Link className="clipper-btn" href="/clipper?favorites=1">View favourites</Link>
+      <section className="clipper-card clipper-dashboard-card clipper-dashboard-favourites">
+        <h2><Heart size={17} aria-hidden="true"/> Saved favourites{favourites.length>0&&` · ${favourites.length}`}</h2>
+        {favourites.length>0 ? <>
+          <ul>{favourites.slice(0,6).map(clip=><li key={clip.id}>
+            {clip.thumbnailDataUrl ? <img src={clip.thumbnailDataUrl} alt=""/> : <Film size={19} aria-hidden="true"/>}
+            <span>{clip.title}</span>
+          </li>)}</ul>
+          <Link className="clipper-btn" href="/clipper?favorites=1">View favourites</Link>
+        </> : <p>Favourite clips in the workspace to see them here.</p>}
       </section>
       </div>
     </main>

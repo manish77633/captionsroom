@@ -335,7 +335,7 @@
 }
 
 .desk-video-grid {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,225px),1fr)); gap:22px; max-width:1100px;}
-.desk-video-card {min-width:0; max-width:356px;}
+.desk-video-card {min-width:0; max-width:356px; border-radius:14px; background:var(--desk-panel); box-shadow:var(--landing-card-shadow);}
 .desk-video-frame {
   display:grid; place-items:center; position:relative; isolation:isolate; overflow:hidden;
   aspect-ratio:1; border:1px solid #303236; border-radius:10px; background:#191b1e; color:#a8adb2;
@@ -346,7 +346,7 @@
 .desk-video-play {display:grid; place-items:center; width:62px; height:62px; color:white; background:#1315198c; border:1px solid #ffffff7a; border-radius:50%; backdrop-filter:blur(9px); transition:opacity .18s ease,scale .18s ease;}
 .desk-video-frame:hover .desk-video-play {opacity:.22; scale:.9;}
 .desk-video-duration {position:absolute; bottom:9px; right:9px; padding:2px 7px; background:#101011d9; border-radius:5px; color:#ecedef; font-size:12px; font-variant-numeric:tabular-nums;}
-.desk-video-info {display:flex; justify-content:space-between; align-items:start; gap:8px; padding:11px 2px 0;}
+.desk-video-info {display:flex; justify-content:space-between; align-items:start; gap:8px; padding:12px 14px 14px;}
 .desk-video-info h3 {overflow-wrap:anywhere;}
 .desk-video-info p {font-size:13px;}
 .desk-video-options {position:relative; flex:none;}
@@ -364,6 +364,8 @@
 @media(prefers-reduced-motion:reduce) {.desk-video-play {transition:none;}}
 
 .desk button.desk-video-frame {display:grid; width:100%; padding:0; border-radius:10px; background:#191b1e;}
+.desk .desk-video-card > .desk-video-frame {border:0; border-radius:14px 14px 0 0; box-shadow:none;}
+.desk .desk-video-card > .desk-video-frame:focus-visible {outline-offset:-3px;}
 .desk-library .desk-video-grid {margin-top:16px;}
 .desk-recent .desk-video-grid {margin-top:12px;}
 .desk-export-download {display:grid; place-items:center; width:34px; height:34px; flex:none; border-radius:7px;}
@@ -498,7 +500,7 @@
   .desk-video-card {max-width:none;}
   .desk-video-frame {aspect-ratio:4/3;}
   .desk-video-play {width:42px;height:42px;}
-  .desk-video-info {padding-top:7px;gap:4px;}
+  .desk-video-info {padding:8px 9px 10px;gap:4px;}
   .desk-video-info h3 {font-size:12.5px;line-height:1.25;}
   .desk-video-info p {font-size:11px;}
   .desk-library {margin-top:22px;padding-top:16px;}
@@ -557,3 +559,111 @@
 .desk .desk-rail nav :is(a,button)[aria-current] .desk-nav-icon {
   background: #343a46;
 }
+
+/* Shared workspace surfaces and theme contrast. */
+.desk {
+  --desk-well: #202633;
+  --desk-control: #202633;
+  --desk-canvas: #0d111a;
+  --desk-panel: #171e2b;
+  --desk-border: #2d3749;
+  --desk-muted: #aab7cd;
+  --cr-theme-well: var(--desk-control);
+  --cr-theme-border: transparent;
+  --cr-theme-muted: currentColor;
+  background: var(--desk-canvas);
+  color-scheme: dark;
+}
+html[data-theme="light"] .desk {
+  --desk-well: #edf2fc;
+  --desk-control: #e9effb;
+  --desk-canvas: #f3f6ff;
+  --desk-panel: #fff;
+  --desk-border: #cfd9ec;
+  --desk-muted: #475674;
+  --desk-accent: #315fc8;
+  color: #172037;
+  color-scheme: light;
+}
+.desk .desk-rail { background: var(--desk-panel); border-color: transparent; box-shadow: var(--landing-card-shadow); }
+.desk :is(.desk-button, .desk-main button:not(.desk-drop), .desk-toolbar button:not(.cr-theme-toggle button), .desk-main select) {
+  border-color: transparent;
+}
+.desk :is(.desk-button, .desk-main button:not(.desk-drop), .desk-main select):not(.desk-primary) {
+  background-color: var(--desk-control);
+  color: inherit;
+}
+.desk :is(.desk-button, .desk-main select, .cr-theme-toggle button) { box-shadow: var(--landing-control-shadow); }
+.desk :is(.desk-rail, .desk-bottom-nav) :is(a, button)[aria-current],
+.desk .desk-main button[aria-pressed="true"] {
+  background-color: color-mix(in srgb, var(--desk-accent) 16%, var(--desk-panel));
+  color: var(--desk-accent);
+}
+html[data-theme="light"] .desk :is(a,button).desk-primary { color: #fff; }
+html[data-theme="light"] .desk :is(a,button).desk-primary:hover { background: #2851b8; color: #fff; }
+@media (max-width: 900px) {
+  .desk .desk-rail { background: var(--desk-panel) !important; }
+  .desk :is(.desk-toolbar, .desk-bottom-nav) {
+    background: var(--desk-panel) !important;
+    border-color: transparent !important;
+  }
+}
+.desk .desk-toolbar-end .desk-toolbar-desktop-action button,
+.desk a.desk-help {
+  background: var(--desk-control);
+  border-color: transparent;
+  color: var(--desk-accent);
+  box-shadow: var(--landing-control-shadow);
+}
+.desk .desk-toolbar-center a:not([aria-current]) { color: var(--desk-muted); }
+.desk .desk-toolbar-center a:not([aria-current]):hover { color: var(--desk-accent); }
+.desk .my-dashboard .history-controls label { color: var(--desk-muted); }
+.desk .my-dashboard .history-controls :is(button,select) { color: inherit; }
+.desk .my-dashboard .history-controls button[aria-pressed="true"] {
+  background: color-mix(in srgb,var(--desk-accent) 18%,var(--desk-panel));
+  color: var(--desk-accent);
+}
+
+/* Light workspace surfaces follow the same palette as the shell and dashboard. */
+html[data-theme="light"] .desk :is(.desk-tabs, .desk-search, .desk-video-menu) {
+  background: var(--desk-panel);
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+html[data-theme="light"] .desk :is(.desk-rail nav, .desk-tabs) :is(a,button):is(:hover, [aria-current]) {
+  background: var(--desk-well);
+  color: var(--desk-accent);
+}
+html[data-theme="light"] .desk .desk-search input { color: inherit; }
+html[data-theme="light"] .desk .desk-search input::placeholder { color: var(--desk-muted); }
+html[data-theme="light"] .desk :is(.desk-field input, .desk-field select, .desk-price-status) {
+  background: var(--desk-well);
+  border-color: transparent;
+}
+html[data-theme="light"] .desk button.desk-drop-button {
+  background: radial-gradient(ellipse at 50% 110%, var(--desk-well), var(--desk-panel) 75%);
+  border-color: transparent;
+  color: inherit;
+  box-shadow: var(--landing-card-shadow);
+}
+html[data-theme="light"] .desk button.desk-drop-button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--desk-well);
+  border-color: transparent;
+}
+html[data-theme="light"] .desk :is(.desk-plan, .desk-price-card, .desk-project, .desk-video-card, .desk-lesson) {
+  box-shadow: var(--landing-card-shadow);
+}
+html[data-theme="light"] .desk .desk-price-card[data-featured] {
+  background: linear-gradient(155deg, var(--desk-well), var(--desk-panel) 64%);
+}
+html[data-theme="light"] .desk .desk-price-card:is(:hover, :focus-within) {
+  box-shadow: var(--landing-panel-shadow);
+}
+html[data-theme="light"] .desk :is(.desk-icon, .desk-chip, .desk-plan-mark > span, .desk-video-options summary:hover, .desk-video-options[open] summary) {
+  background: var(--desk-well);
+  border-color: transparent;
+}
+html[data-theme="light"] .desk .desk-price-features > strong,
+html[data-theme="light"] .desk .desk-price-features li b { color: #172037; }
+html[data-theme="light"] .desk .desk-lesson { background: var(--desk-panel); }
+html[data-theme="light"] .desk .desk-notice { color: #753d10; background: #fff0dc; }

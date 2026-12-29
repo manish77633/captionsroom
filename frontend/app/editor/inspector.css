@@ -59,7 +59,7 @@
   justify-content: space-between;
   align-items: center;
   padding: .66rem .08rem;
-  color: #dce6de;
+  color: var(--ink);
   font-size: .8rem;
   font-weight: 650;
   cursor: pointer;
@@ -76,7 +76,7 @@
   align-items: center;
   min-width: 0;
   font-size: .75rem;
-  color: #c3cec6;
+  color: var(--muted);
 }
 .text-control label { font-size: inherit; }
 .text-with-reset, .text-value {

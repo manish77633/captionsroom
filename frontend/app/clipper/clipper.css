@@ -1512,3 +1512,73 @@ html[data-theme="dark"] .clipper-page {
   --cl-mint: #262b34;
   --cl-mint-ink: #d8e1f0;
 }
+
+.clipper-dashboard-shell .clipper-dashboard-grid {
+  grid-template-columns: minmax(0,1fr) minmax(210px,.34fr);
+  align-items: stretch;
+  gap: clamp(14px,2vw,24px);
+}
+.clipper-dashboard-shell :is(.clipper-dashboard-hero,.clipper-dashboard-card) {
+  border: 0;
+  border-radius: 16px;
+  min-width: 0;
+  box-shadow: var(--landing-card-shadow);
+}
+.clipper-dashboard-shell .clipper-dashboard-hero {
+  grid-template-columns: minmax(0,1fr) minmax(0,.85fr);
+  background: radial-gradient(ellipse at 85% 100%, color-mix(in srgb,var(--cl-green) 17%,transparent),transparent 72%),var(--cl-surface);
+}
+.clipper-dashboard-hero h2 { overflow-wrap: anywhere; }
+.clipper-dashboard-hero .clipper-btn { margin-top: 14px; }
+.clipper-dashboard-shell .clipper-dashboard-visual {
+  display: grid;
+  place-items: center;
+  color: var(--cl-green);
+}
+.clipper-dashboard-shell .clipper-dashboard-visual::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: repeating-linear-gradient(90deg,var(--cl-green) 0 4px,var(--cl-well) 4px 9px);
+  pointer-events: none;
+}
+.clipper-dashboard-shell .clipper-dashboard-card { align-content: start; padding: clamp(16px,2vw,24px); }
+.clipper-dashboard-card strong { font-size: clamp(22px,2.5vw,34px); line-height: 1.12; }
+.clipper-dashboard-shell :is(.clipper-btn,.cr-theme-toggle button) {
+  border-color: transparent;
+  box-shadow: var(--landing-control-shadow);
+}
+.clipper-dashboard-favourites { grid-column: 1 / -1; }
+.clipper-dashboard-favourites ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr));
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.clipper-dashboard-favourites li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--cl-well);
+  overflow-wrap: anywhere;
+}
+.clipper-dashboard-favourites img { width: 52px; height: 60px; border-radius: 6px; object-fit: cover; }
+@media (max-width: 860px) {
+  .clipper-dashboard-shell .clipper-dashboard-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 600px) {
+  .clipper-dashboard-shell .clipper-dashboard-hero { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clipper-dashboard-shell :is(.clipper-dashboard-hero,.clipper-dashboard-card) { animation: clipper-dashboard-enter 230ms ease-out both; }
+}
+@keyframes clipper-dashboard-enter {
+  from { opacity: .5; transform: translateY(5px); }
+}
