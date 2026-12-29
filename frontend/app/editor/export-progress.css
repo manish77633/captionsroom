@@ -62,7 +62,10 @@
 .generation-caption-lines i + i {width:65%; animation-delay:-.4s;}
 @keyframes generation-wave {from {transform:scaleY(.44); opacity:.65;} to {transform:scaleY(1); opacity:1;}}
 .export-complete {display:grid; grid-template-columns:auto 1fr; align-items:center; gap:.35rem .6rem; padding:.75rem; border:1px solid #6ac6a260; background:#6ac6a215; border-radius:.65rem; animation:export-enter .25s both;}
-.export-complete :is(span,button) {grid-column:2;}
+.export-complete :is(span,button,p) {grid-column:2;}
+.export-quality-notice {font-size:.78rem; color:var(--text); opacity:.92; padding-top:.15rem;}
+.export-error-actions {display:flex; flex-wrap:wrap; gap:.45rem;}
+.export-copy-details {display:inline-flex; align-items:center; gap:.35rem; font-size:.78rem; padding:.4rem .65rem;}
 @keyframes export-enter {from {opacity:0; transform:translateY(6px);} to {opacity:1; transform:translateY(0);}}
 @keyframes export-orbit {to {transform:rotate(1turn);}}
 @keyframes export-meter {to {background-position:-200% 0;}}

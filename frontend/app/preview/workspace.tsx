@@ -257,6 +257,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedde
       anchor.click();
       anchor.remove();
       setTimeout(()=>{URL.revokeObjectURL(url);result.release();},30000);
+      return result.notice?{notice:result.notice}:undefined;
     } finally {setRendering(false);}
   };
 

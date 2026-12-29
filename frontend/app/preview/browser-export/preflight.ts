@@ -300,11 +300,12 @@ export async function probeVideoEncoderSupport(
     fps: number;
     quality: ExportQuality;
     bitrateOverride?: number;
+    forcedHardwareAcceleration?: HardwareAcceleration;
   },
   encoderApi?: Pick<typeof VideoEncoder, 'isConfigSupported'>,
 ): Promise<VideoEncoderProbeResult> {
   const api = encoderApi ?? (typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined);
-  const { width, height, fps, quality, bitrateOverride } = params;
+  const { width, height, fps, quality, bitrateOverride, forcedHardwareAcceleration } = params;
   if (!api || typeof api.isConfigSupported !== 'function') {
     return {
       supported: false,
@@ -347,6 +348,19 @@ export async function probeVideoEncoderSupport(
     return undefined;
   };
 
+  if (forcedHardwareAcceleration) {
+    const strict = await probe(forcedHardwareAcceleration, true);
+    if (strict) return strict;
+    if (highFps) {
+      const flexible = await probe(forcedHardwareAcceleration, false);
+      if (flexible) return flexible;
+    }
+    return {
+      supported: false,
+      message: `This browser cannot encode H.264 MP4 video at ${width}×${height} ${Math.round(safeFps)} fps (${forcedHardwareAcceleration}).`,
+    };
+  }
+
   // 1. Hardware with explicit framerate
   const hwStrict = await probe('prefer-hardware', true);
   if (hwStrict) return hwStrict;
@@ -385,6 +399,7 @@ export type VideoDecoderProbeResult =
 export async function probeVideoDecoderSupport(
   config: VideoDecoderConfig | null,
   decoderApi?: Pick<typeof VideoDecoder, 'isConfigSupported'>,
+  forcedHardwareAcceleration?: HardwareAcceleration,
 ): Promise<VideoDecoderProbeResult> {
   const api = decoderApi ?? (typeof VideoDecoder !== 'undefined' ? VideoDecoder : undefined);
   if (!api || typeof api.isConfigSupported !== 'function') {
@@ -399,7 +414,10 @@ export async function probeVideoDecoderSupport(
       message: 'Could not read this video track codec configuration. Try converting the file to a standard H.264 MP4.',
     };
   }
-  for (const hardwareAcceleration of ['prefer-hardware', 'no-preference', 'prefer-software'] as const) {
+  const modes: readonly HardwareAcceleration[] = forcedHardwareAcceleration
+    ? [forcedHardwareAcceleration]
+    : ['prefer-hardware', 'no-preference', 'prefer-software'];
+  for (const hardwareAcceleration of modes) {
     try {
       const res = await api.isConfigSupported({ ...config, hardwareAcceleration });
       if (res.supported) return { supported: true, hardwareAcceleration };
@@ -409,7 +427,9 @@ export async function probeVideoDecoderSupport(
   }
   return {
     supported: false,
-    message: `This browser cannot decode this video codec (${config.codec}). Convert the clip to standard H.264 MP4 or use the latest Chrome or Edge.`,
+    message: forcedHardwareAcceleration
+      ? `This browser cannot decode ${config.codec} (${forcedHardwareAcceleration}).`
+      : `This browser cannot decode this video codec (${config.codec}). Convert the clip to standard H.264 MP4 or use the latest Chrome or Edge.`,
   };
 }
 

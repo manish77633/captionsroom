@@ -66,6 +66,7 @@ import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,export
 import {readVideoMetadata} from '../preview/video-metadata';
 import {BrowserCaptionExportError} from '../preview/browser-export/compatible-captions';
 import {checkMainThreadExportPreflight} from '../preview/browser-export/preflight';
+import {BrowserExportError,formatExportErrorDetails} from '../preview/browser-export/fallback-ladder';
 import {
   AUTO_QUALITY_PRESETS,
   estimatePresetSeconds,
@@ -85,7 +86,7 @@ export type PreviewMedia={id:string;name:string;video:string;duration:number;wid
 export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;simpleCaptions?:boolean};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
-export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
+export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<{notice?:string}|void>;
 export type PreviewBenchmarker=(editor:Editor,signal:AbortSignal)=>Promise<BrowserBenchmarkResult|undefined>;
 export type PreviewMaskGenerator=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewTranscriber=(preferences:{spoken:string;script:string;target?:string},signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
@@ -457,6 +458,9 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(suspendPreview) video.current?.load();
   },[suspendPreview]);
   const [localExported,setLocalExported]=useState(false);
+  const [exportNotice,setExportNotice]=useState('');
+  const [exportErrorDetails,setExportErrorDetails]=useState('');
+  const [copiedErrorDetails,setCopiedErrorDetails]=useState(false);
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
   const generationOutput=target==='Hindi'?(script==='Roman Hindi'?(spoken==='mixed Hindi-English'?'hinglish':'roman-hindi'):'hindi-devanagari')
@@ -1801,6 +1805,9 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     const controller=new AbortController();
     exportController.current=controller;
     setOfferSimpleExport(false);
+    setExportNotice('');
+    setExportErrorDetails('');
+    setCopiedErrorDetails(false);
     const player=video.current;
     if(player && player.readyState>=1) restorePlayhead.current=player.currentTime;
     keepPreviewPaused.current=true;
@@ -1869,14 +1876,28 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           }
           setLocalExportProgress({stage:'preparing'});
         }
-        await previewExporter(exportEditor,preview,
+        const exportOutcome=await previewExporter(exportEditor,preview,
           {resolution:targetResolution,quality:targetQuality,fps:targetFps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,simpleCaptions},
           setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
         setPerfState(prev=>({...prev,version:prev.version+1}));
+        setExportNotice(exportOutcome?.notice ?? '');
         setLocalExported(true);
       } catch(error) {
         if(error instanceof BrowserCaptionExportError) setOfferSimpleExport(true);
-        if(!controller.signal.aborted) throw error;
+        if(!controller.signal.aborted){
+          setExportErrorDetails(
+            error instanceof BrowserExportError
+              ? error.details
+              : formatExportErrorDetails({
+                code:'unknown',
+                stage:'rendering',
+                errorName:error instanceof Error?error.name:'Error',
+                message:message(error),
+                attempts:[],
+              }),
+          );
+          throw error;
+        }
       } finally {
         exportController.current=undefined;setLocalExportProgress(undefined);
       }
@@ -2698,10 +2719,10 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           </>}
         </div>
         </> : <section className="export-side-panel" aria-labelledby="export-heading">
-          <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(exportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
+          <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(exportProgress)} onClick={()=>{setExportOpen(false);setProblem('');setExportNotice('');setExportErrorDetails('');setCopiedErrorDetails(false);}}><X size={17}/></button></header>
           <div className="pane-body export-side-body">
             {!exportProgress && <>
-            {localExported && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong><span>Your download started.</span></div>}
+            {localExported && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong><span>Your download started.</span>{exportNotice && <p className="export-quality-notice">{exportNotice}</p>}</div>}
             {!previewExporter ? (preview ? <Link href="/signup" className="button accent">Create an account</Link>
               : <p className="hint">Open a local video in Studio to export a captioned MP4.</p>) : <>
             {browserOnly && autoSourceParams ? <div className="export-presets-wrap">
@@ -2757,6 +2778,31 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             </>}
             <div className="row wrap-row">{(['srt','vtt','ass','json'] as const).map(format=><button key={format} disabled={busy} onClick={()=>void action(()=>downloadSubtitles(format),false)}>{format.toUpperCase()}</button>)}</div>
             {problem && <p className="error" role="alert">{problem}</p>}
+            {problem && exportErrorDetails && <div className="export-error-actions">
+              <button type="button" className="export-copy-details" onClick={()=>{
+                const fallbackCopy=()=>{
+                  const area=document.createElement('textarea');
+                  area.value=exportErrorDetails;
+                  area.setAttribute('readonly','');
+                  area.style.position='fixed';
+                  area.style.opacity='0';
+                  document.body.append(area);
+                  area.select();
+                  try {document.execCommand('copy');} catch {}
+                  area.remove();
+                };
+                const markCopied=()=>{
+                  setCopiedErrorDetails(true);
+                  window.setTimeout(()=>setCopiedErrorDetails(false),2400);
+                };
+                if(navigator.clipboard?.writeText){
+                  void navigator.clipboard.writeText(exportErrorDetails).then(markCopied,()=>{fallbackCopy();markCopied();});
+                } else {
+                  fallbackCopy();
+                  markCopied();
+                }
+              }}>{copiedErrorDetails?<Check size={14}/>:<Copy size={14}/>} {copiedErrorDetails?'Copied error details':'Copy error details'}</button>
+            </div>}
             {problem && offerSimpleExport && <div className="stack">
               <p className="hint">Download this MP4 with basic caption styling. The export keeps your text and timing, and skips advanced caption effects, custom fonts, B-roll and subject masks.</p>
               <button type="button" disabled={busy||mediaProcessing} onClick={()=>void renderPreview(true)}>Download MP4 with basic captions</button>

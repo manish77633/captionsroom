@@ -74,7 +74,7 @@ import {
   type PersistedClipperClip,
   type PersistedClipperSession,
 } from '../preview/saved-captions';
-import { browserAnalyzeAudioEnergy, browserTrimClip, checkMainThreadExportPreflight } from '../preview/browser-export/client';
+import { BrowserExportError, browserAnalyzeAudioEnergy, browserTrimClip, checkMainThreadExportPreflight, formatExportErrorDetails } from '../preview/browser-export/client';
 import type { PreviewExportProgress } from '../editor/studio';
 import {
   captureVideoThumbnail,
@@ -101,6 +101,8 @@ type ExportJobState = {
   status: 'queued' | 'exporting' | 'done' | 'error';
   percent?: number;
   error?: string;
+  errorDetails?: string;
+  notice?: string;
   filename?: string;
   url?: string;
   release?: () => void;
@@ -952,18 +954,32 @@ export function ClipperWorkspace() {
                 status: 'done',
                 percent: 100,
                 filename: exported.filename,
+                notice: exported.notice,
                 url: blobUrl,
                 release: exported.release,
               },
             }));
+            if (exported.notice) setNotice(exported.notice);
             triggerDownloadUrl(blobUrl, exported.filename);
           } catch (err) {
             if (controller.signal.aborted) break;
+            const errMessage = err instanceof Error ? err.message : 'MP4 export failed.';
+            const errorDetails =
+              err instanceof BrowserExportError
+                ? err.details
+                : formatExportErrorDetails({
+                    code: 'unknown',
+                    stage: 'rendering',
+                    errorName: err instanceof Error ? err.name : 'Error',
+                    message: errMessage,
+                    attempts: [],
+                  });
             setExportStates(prev => ({
               ...prev,
               [id]: {
                 status: 'error',
-                error: err instanceof Error ? err.message : 'MP4 export failed.',
+                error: errMessage,
+                errorDetails,
               },
             }));
           }
@@ -1772,14 +1788,31 @@ export function ClipperWorkspace() {
                           </button>
 
                           {job?.status === 'error' && (
-                            <button
-                              type="button"
-                              className="clipper-btn clipper-btn-sm"
-                              disabled={exportQueueRunning}
-                              onClick={() => requestExportClips([clip.id])}
-                            >
-                              Retry MP4
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="clipper-btn clipper-btn-sm"
+                                disabled={exportQueueRunning}
+                                onClick={() => requestExportClips([clip.id])}
+                              >
+                                Retry MP4
+                              </button>
+                              {job.errorDetails && (
+                                <button
+                                  type="button"
+                                  className="clipper-btn clipper-btn-sm"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(job.errorDetails!).then(
+                                      () => setNotice('Error details copied.'),
+                                      () => setError('Could not copy error details.'),
+                                    );
+                                  }}
+                                >
+                                  <Copy size={12} />
+                                  <span>Copy error details</span>
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </article>

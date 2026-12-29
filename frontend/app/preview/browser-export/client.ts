@@ -20,18 +20,41 @@ import {
   type ExportRenderStats,
 } from './auto-quality';
 
+import {
+  BrowserExportError,
+  MAX_EXPORT_ATTEMPTS,
+  buildExportFallbackLadder,
+  formatExportErrorDetails,
+  formatQualityLoweredNotice,
+  isRetryableExportError,
+  type ExportAttemptLog,
+  type ExportErrorCode,
+  type ExportFailureStage,
+  type ExportLadderStep,
+} from './fallback-ladder';
+
 export {
   AUTO_QUALITY_PRESETS,
+  BrowserExportError,
+  MAX_EXPORT_ATTEMPTS,
+  buildExportFallbackLadder,
   checkMainThreadExportPreflight,
   detectBrowserExportFeatures,
   estimatePresetSeconds,
   formatApproxEta,
+  formatExportErrorDetails,
+  formatQualityLoweredNotice,
+  isRetryableExportError,
   matchSettingsToPreset,
   readCachedPresetFps,
   recommendAutoQualityPreset,
   resolveAutoQualityPreset,
   type AutoQualityPreset,
   type BrowserBenchmarkResult,
+  type ExportAttemptLog,
+  type ExportErrorCode,
+  type ExportFailureStage,
+  type ExportLadderStep,
   type ExportRenderStats,
   type PreflightResult,
 };
@@ -57,14 +80,53 @@ export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,
 export type BrowserCustomFont={family:string;bytes:ArrayBuffer};
 export type BrowserBrollAsset={id:string;kind:'image'|'video';blob:Blob};
 export type BrowserClipperAsset={id:string;kind:'audio'|'image'|'video';blob:Blob};
-export type BrowserExportMediaHint={width:number;height:number;duration:number;hasAudio?:boolean};
+export type BrowserExportMediaHint={width:number;height:number;duration:number;hasAudio?:boolean;fps?:number};
+export type WorkerProbedMediaInfo={sourceWidth:number;sourceHeight:number;sourceFps?:number;sourceCodec?:string};
 type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
   customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];clipperAssets?:BrowserClipperAsset[];replacementAudio?:Blob;
-  mediaHint?:BrowserExportMediaHint};
+  mediaHint?:BrowserExportMediaHint;forcedHardwareAcceleration?:HardwareAcceleration;disableVideoPassthrough?:boolean};
 type BenchmarkRequest={kind:'benchmark';file:Blob;editor:Editor;tier:MediaLimits['tier']};
 type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number;framing?:import('../../../../shared/clipper-framing').ClipperFraming}|{kind:'analyze';file:Blob;binSeconds?:number}|BenchmarkRequest;
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
-export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob;stats?:ExportRenderStats} | {error:string};
+export type BrowserExportErrorMessage = {
+  error:string;
+  errorCode?:ExportErrorCode;
+  errorName?:string;
+  stage?:ExportFailureStage;
+  codec?:string;
+  mediaInfo?:WorkerProbedMediaInfo;
+};
+export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob;stats?:ExportRenderStats} | BrowserExportErrorMessage;
+
+class WorkerAttemptError extends Error {
+  readonly errorCode?:ExportErrorCode;
+  readonly errorName?:string;
+  readonly stage?:ExportFailureStage;
+  readonly codec?:string;
+  readonly mediaInfo?:WorkerProbedMediaInfo;
+  constructor(payload:BrowserExportErrorMessage){
+    super(payload.error);
+    this.name=payload.errorName || 'Error';
+    this.errorCode=payload.errorCode;
+    this.errorName=payload.errorName;
+    this.stage=payload.stage;
+    this.codec=payload.codec;
+    this.mediaInfo=payload.mediaInfo;
+  }
+}
+
+async function deleteOpfsFile(directory:FileSystemDirectoryHandle,name:string):Promise<boolean>{
+  for(let attempt=0;attempt<6;attempt++){
+    try {
+      await directory.removeEntry(name);
+      return true;
+    } catch(error){
+      if(error instanceof DOMException && error.name==='NotFoundError') return true;
+      await new Promise(resolve=>setTimeout(resolve,60*(attempt+1)));
+    }
+  }
+  return false;
+}
 
 function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(progress:PreviewExportProgress)=>void):Promise<{video:Blob;stats?:ExportRenderStats}>{
   return new Promise((resolve,reject)=>{
@@ -88,12 +150,17 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
       if(signal.aborted){finishAbort();return;}
       cleanup();
       if('video' in data) resolve({video:data.video,stats:data.stats});
-      else reject(new Error(data.error));
+      else reject(new WorkerAttemptError(data));
     };
     const workerFailed=()=>{
       if(signal.aborted){finishAbort();return;}
       cleanup();
-      reject(new Error('The browser media worker stopped.'));
+      reject(new WorkerAttemptError({
+        error:'The browser media worker stopped.',
+        errorCode:'worker-crashed',
+        errorName:'WorkerError',
+        stage:'worker',
+      }));
     };
     worker.onerror=workerFailed;
     worker.onmessageerror=workerFailed;
@@ -109,6 +176,7 @@ type RenderKey={
 type RecentRender={
   key:RenderKey;
   video:Blob;
+  notice?:string;
   remove:()=>void;
   users:number;
   expiry?:ReturnType<typeof setTimeout>;
@@ -116,7 +184,7 @@ type RecentRender={
 const renderReuseMs=120_000;
 let recentRender:RecentRender|undefined;
 
-function renderKey({file,subjectMask,replacementAudio,brollAssets=[],clipperAssets=[],customFonts=[],mediaHint:_mediaHint,...options}:ExportRequest):RenderKey{
+function renderKey({file,subjectMask,replacementAudio,brollAssets=[],clipperAssets=[],customFonts=[],mediaHint:_mediaHint,forcedHardwareAcceleration:_hw,disableVideoPassthrough:_dp,...options}:ExportRequest):RenderKey{
   return {
     signature:JSON.stringify([options,
       brollAssets.map(({id,kind})=>[id,kind]),
@@ -151,7 +219,7 @@ function useRenderedFile(entry:RecentRender){
   entry.expiry=setTimeout(dropRecentRender,renderReuseMs);
   entry.users++;
   let released=false;
-  return {video:entry.video,release:()=>{
+  return {video:entry.video,notice:entry.notice,release:()=>{
     if(released) return;
     released=true;
     if(--entry.users===0 && recentRender!==entry) entry.remove();
@@ -168,10 +236,12 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
 
   // Step 1 pre-export check: verify WebCodecs, OffscreenCanvas, writable OPFS, and free browser storage before allocating temp files.
   const policy=exportPolicies[request.tier];
+  let frameW:number|undefined;
+  let frameH:number|undefined;
   let outWidth:number|undefined;
   let outHeight:number|undefined;
   if(request.mediaHint?.width && request.mediaHint?.height){
-    const [frameW,frameH]=aspectDimensions(request.mediaHint.width,request.mediaHint.height,request.editor.aspectRatio);
+    [frameW,frameH]=aspectDimensions(request.mediaHint.width,request.mediaHint.height,request.editor.aspectRatio);
     [outWidth,outHeight]=outputDimensions(frameW,frameH,request.settings.resolution,policy.maxShortEdge);
   }
   const preflight=await checkMainThreadExportPreflight({
@@ -184,35 +254,189 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
     sourceBytes:request.file.size,
   });
   signal.throwIfAborted();
-  if(!preflight.ok) throw new Error(preflight.message);
+  if(!preflight.ok){
+    const preflightCode:ExportErrorCode=
+      preflight.code==='missing-features' || preflight.code==='opfs-unavailable' || preflight.code==='low-storage'
+        ? preflight.code
+        : 'codec-error';
+    throw new BrowserExportError({
+      message:preflight.message,
+      code:preflightCode,
+      stage:'preflight',
+      errorName:'PreflightError',
+    });
+  }
 
   const directory=await navigator.storage.getDirectory();
   signal.throwIfAborted();
-  const name='captionroom-render-'+crypto.randomUUID()+'.mp4';
-  const destination=await directory.getFileHandle(name,{create:true});
-  const remove=()=>{void directory.removeEntry(name).catch(()=>{});};
-  try {
-    const workerRequest={...request};
-    delete workerRequest.mediaHint;
-    const {video,stats}=await runWorker({...workerRequest,destination},signal,report);
+
+  // Step 3 fallback ladder: prefer-hardware -> no-preference -> prefer-software -> fps 30 -> 1080p -> 720p (max 4 attempts).
+  let stepQueue:ExportLadderStep<PreviewExportSettings>[]=buildExportFallbackLadder({
+    settings:request.settings,
+    sourceWidth:frameW,
+    sourceHeight:frameH,
+    sourceFps:request.mediaHint?.fps,
+    tier:request.tier,
+    maxAttempts:10,
+  });
+  const triedSignatures=new Set<string>();
+  const triedRawSettings=new Set<string>();
+  const attemptLogs:ExportAttemptLog[]=[];
+  const baseWorkerRequest={...request};
+  delete baseWorkerRequest.mediaHint;
+
+  while(stepQueue.length>0 && attemptLogs.length<MAX_EXPORT_ATTEMPTS){
     signal.throwIfAborted();
-    if(stats){
-      const matched=matchSettingsToPreset(request.settings,{
-        sourceWidth:stats.sourceWidth,
-        sourceHeight:stats.sourceHeight,
-        tier:request.tier,
+    const step=stepQueue.shift()!;
+    const rawKey=`${step.hardwareAcceleration}|${step.settings.resolution}|${step.settings.fps}|${step.settings.quality}`;
+    if(triedSignatures.has(step.stepKey) || triedRawSettings.has(rawKey)) continue;
+    triedSignatures.add(step.stepKey);
+    triedRawSettings.add(rawKey);
+
+    const attemptNumber=attemptLogs.length+1;
+    if(attemptNumber>1){
+      const detail=step.qualityLowered && step.loweredLabel
+        ? `Retrying at ${step.loweredLabel} (attempt ${attemptNumber}/${MAX_EXPORT_ATTEMPTS})…`
+        : `Retrying with safer graphics settings (attempt ${attemptNumber}/${MAX_EXPORT_ATTEMPTS})…`;
+      report({stage:'preparing',percent:0,detail});
+    }
+
+    const name='captionroom-render-'+crypto.randomUUID()+'.mp4';
+    const destination=await directory.getFileHandle(name,{create:true});
+    const remove=()=>{void deleteOpfsFile(directory,name);};
+    try {
+      const {video,stats}=await runWorker(
+        {
+          ...baseWorkerRequest,
+          settings:step.settings,
+          forcedHardwareAcceleration:step.hardwareAcceleration,
+          disableVideoPassthrough:attemptNumber>1,
+          destination,
+        },
+        signal,
+        report,
+      );
+      if(signal.aborted){
+        await deleteOpfsFile(directory,name);
+        signal.throwIfAborted();
+      }
+      if(stats){
+        const matched=matchSettingsToPreset(step.settings,{
+          sourceWidth:stats.sourceWidth,
+          sourceHeight:stats.sourceHeight,
+          tier:request.tier,
+        });
+        if(matched){
+          recordActualExportPerformance({preset:matched,stats});
+        }
+      }
+      const notice=step.qualityLowered?formatQualityLoweredNotice(step):undefined;
+      dropRecentRender();
+      recentRender={key,video,notice,remove,users:0};
+      return {...useRenderedFile(recentRender),stats,attempts:attemptNumber,qualityLowered:step.qualityLowered};
+    } catch(error){
+      // runWorker has already terminated the worker; now delete the partial OPFS file before any retry or exit.
+      await deleteOpfsFile(directory,name);
+
+      const isWorkerFailure=error instanceof WorkerAttemptError;
+      const errMsg=error instanceof Error?error.message:'Browser MP4 export failed.';
+      const errName=isWorkerFailure
+        ? (error.errorName || error.name)
+        : (error instanceof Error?error.name:'Error');
+      const errCode:ExportErrorCode=signal.aborted || errName==='AbortError'
+        ? 'cancelled'
+        : isWorkerFailure && error.errorCode
+          ? error.errorCode
+          : errName==='QuotaExceededError'
+            ? 'low-storage'
+            : errName==='NotReadableError'
+              ? 'unreadable-source'
+              : 'unknown';
+      const errStage:ExportFailureStage=isWorkerFailure && error.stage ? error.stage : 'rendering';
+      const errCodec=isWorkerFailure ? error.codec : undefined;
+
+      attemptLogs.push({
+        attempt:attemptNumber,
+        hardwareAcceleration:step.hardwareAcceleration,
+        resolution:step.settings.resolution,
+        fps:step.settings.fps,
+        quality:step.settings.quality,
+        width:step.width,
+        height:step.height,
+        outputFps:step.outputFps,
+        stage:errStage,
+        errorCode:errCode,
+        errorName:errName,
+        codec:errCodec,
+        message:errMsg,
       });
-      if(matched){
-        recordActualExportPerformance({preset:matched,stats});
+
+      if(signal.aborted || errCode==='cancelled'){
+        throw signal.aborted?signal.reason:error;
+      }
+
+      const retryable=isRetryableExportError({
+        code:errCode,
+        name:errName,
+        message:errMsg,
+        aborted:signal.aborted,
+      });
+      if(!retryable){
+        throw new BrowserExportError({
+          message:errMsg,
+          code:errCode,
+          stage:errStage,
+          errorName:errName,
+          codec:errCodec,
+          attempts:attemptLogs,
+        });
+      }
+
+      // Refine remaining ladder steps if the worker probed exact source resolution/FPS before failing.
+      if(isWorkerFailure && error.mediaInfo?.sourceWidth && error.mediaInfo?.sourceHeight){
+        const [probedW,probedH]=aspectDimensions(
+          error.mediaInfo.sourceWidth,
+          error.mediaInfo.sourceHeight,
+          request.editor.aspectRatio,
+        );
+        const rebuilt=buildExportFallbackLadder({
+          settings:request.settings,
+          sourceWidth:probedW,
+          sourceHeight:probedH,
+          sourceFps:error.mediaInfo.sourceFps ?? request.mediaHint?.fps,
+          tier:request.tier,
+          maxAttempts:10,
+        });
+        stepQueue=rebuilt.filter(candidate=>{
+          const candRaw=`${candidate.hardwareAcceleration}|${candidate.settings.resolution}|${candidate.settings.fps}|${candidate.settings.quality}`;
+          return !triedSignatures.has(candidate.stepKey) && !triedRawSettings.has(candRaw);
+        });
+      }
+
+      const hasMoreSteps=stepQueue.some(candidate=>{
+        const candRaw=`${candidate.hardwareAcceleration}|${candidate.settings.resolution}|${candidate.settings.fps}|${candidate.settings.quality}`;
+        return !triedSignatures.has(candidate.stepKey) && !triedRawSettings.has(candRaw);
+      });
+      if(!hasMoreSteps || attemptLogs.length>=MAX_EXPORT_ATTEMPTS){
+        const suffix=/[.!?]$/.test(errMsg)?'':'.';
+        throw new BrowserExportError({
+          message:`MP4 export failed after ${attemptLogs.length} attempt${attemptLogs.length===1?'':'s'}: ${errMsg}${suffix} Your captions and edits are still saved.`,
+          code:errCode,
+          stage:errStage,
+          errorName:errName,
+          codec:errCodec,
+          attempts:attemptLogs,
+        });
       }
     }
-    dropRecentRender();
-    recentRender={key,video,remove,users:0};
-    return {...useRenderedFile(recentRender),stats};
-  } catch(error){
-    setTimeout(remove,500);
-    throw error;
   }
+
+  throw new BrowserExportError({
+    message:'MP4 export could not complete. Your captions and edits are still saved.',
+    code:'codec-error',
+    stage:'rendering',
+    attempts:attemptLogs,
+  });
 }
 
 /**

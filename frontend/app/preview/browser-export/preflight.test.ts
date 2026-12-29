@@ -197,6 +197,44 @@ describe('Step 1 pre-export preflight checks', () => {
     });
   });
 
+  it('honors forcedHardwareAcceleration in encoder and decoder probes for the Step 3 ladder', async () => {
+    const encSeen: HardwareAcceleration[] = [];
+    const hwFail = await probeVideoEncoderSupport(
+      { width: 3840, height: 2160, fps: 60, quality: 'high', forcedHardwareAcceleration: 'prefer-hardware' },
+      {
+        isConfigSupported: async cfg => {
+          encSeen.push(cfg.hardwareAcceleration!);
+          // Hardware fails, software would succeed — forced prefer-hardware MUST NOT silently pick software!
+          return { supported: cfg.hardwareAcceleration === 'prefer-software', config: cfg };
+        },
+      },
+    );
+    expect(hwFail.supported).toBe(false);
+    expect(encSeen.every(mode => mode === 'prefer-hardware')).toBe(true);
+
+    const swOk = await probeVideoEncoderSupport(
+      { width: 1920, height: 1080, fps: 30, quality: 'high', forcedHardwareAcceleration: 'prefer-software' },
+      {
+        isConfigSupported: async cfg => ({ supported: cfg.hardwareAcceleration === 'prefer-software', config: cfg }),
+      },
+    );
+    expect(swOk).toMatchObject({ supported: true, hardwareAcceleration: 'prefer-software' });
+
+    const decSeen: HardwareAcceleration[] = [];
+    const decFail = await probeVideoDecoderSupport(
+      { codec: 'avc1.640028' },
+      {
+        isConfigSupported: async cfg => {
+          decSeen.push(cfg.hardwareAcceleration!);
+          return { supported: cfg.hardwareAcceleration === 'prefer-software', config: cfg };
+        },
+      },
+      'prefer-hardware',
+    );
+    expect(decFail.supported).toBe(false);
+    expect(decSeen).toEqual(['prefer-hardware']);
+  });
+
   it('uses native AudioEncoder when supported and falls back to @mediabunny/aac-encoder when unsupported', async () => {
     const registerSpy = vi.fn();
     const nativeRes = await ensureAacAudioEncoderSupport(

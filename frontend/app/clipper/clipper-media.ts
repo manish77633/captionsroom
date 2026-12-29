@@ -201,7 +201,7 @@ export async function exportClipMp4InBrowser(params: {
   limits: MediaLimits;
   signal: AbortSignal;
   onProgress: (progress: PreviewExportProgress) => void;
-}): Promise<{ blob: Blob; filename: string; release: () => void }> {
+}): Promise<{ blob: Blob; filename: string; release: () => void; notice?: string }> {
   const {
     sourceFile,
     sourceDuration,
@@ -311,5 +311,6 @@ export async function exportClipMp4InBrowser(params: {
     blob: result.video,
     filename: `${safeSlug}-${includeSubtitles ? 'captioned' : 'clip'}.mp4`,
     release: result.release,
+    notice: result.notice,
   };
 }

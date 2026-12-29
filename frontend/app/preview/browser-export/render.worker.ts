@@ -80,12 +80,14 @@ import { speechSampleRate, speechWav, maxBrowserMediaSeconds } from '../../../..
 import type { BrowserExportRequest, BrowserExportResult } from './client';
 import { clipperCrop } from '../../../../shared/clipper-framing';
 import {
+  buildAvcCodecCandidates,
   checkExportStorageSpace,
   ensureAacAudioEncoderSupport,
   estimatedExportBytes,
   probeVideoDecoderSupport,
   probeVideoEncoderSupport,
 } from './preflight';
+import type { ExportErrorCode, ExportFailureStage } from './fallback-ladder';
 import {
   detectBrowserVersion,
   resolveAutoQualityPreset,
@@ -186,12 +188,33 @@ function roundedPath(ctx:OffscreenCanvasRenderingContext2D,x:number,y:number,w:n
   ctx.roundRect(x,y,w,h,r);
 }
 
-async function render(request:BrowserExportRequest,signal:AbortSignal){
+type RenderDiagnostics={
+  stage:ExportFailureStage;
+  codec?:string;
+  mediaInfo?:{sourceWidth:number;sourceHeight:number;sourceFps?:number;sourceCodec?:string};
+};
+
+class WorkerStageError extends Error {
+  readonly code:ExportErrorCode;
+  readonly stage:ExportFailureStage;
+  readonly codec?:string;
+  readonly causeName?:string;
+  constructor(message:string,code:ExportErrorCode,stage:ExportFailureStage,codec?:string,causeName?:string){
+    super(message);
+    this.name=causeName || 'WorkerStageError';
+    this.code=code;
+    this.stage=stage;
+    this.codec=codec;
+    this.causeName=causeName;
+  }
+}
+
+async function render(request:BrowserExportRequest,signal:AbortSignal,diag:RenderDiagnostics){
   using input=new Input({source:new BlobSource(request.file),formats:ALL_FORMATS});
   const [picture,audio]=await Promise.all([input.getPrimaryVideoTrack(),input.getPrimaryAudioTrack()]);
   const duration=await input.computeDuration([picture,audio].filter(track=>track!==null));
   if(!Number.isFinite(duration) || duration<=0){
-    throw new Error('Could not read the selected media duration.');
+    throw new WorkerStageError('Could not read the selected media duration.','unreadable-source','open');
   }
   if(request.kind==='analyze'){
     const binSeconds=Math.max(0.2,Math.min(2,request.binSeconds??0.5));
@@ -302,7 +325,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     return {video:new Blob([target.buffer],{type:'video/mp4'})};
   }
   if(duration>maxBrowserMediaSeconds+.001){
-    throw new Error('Choose media up to 15 minutes long.');
+    throw new WorkerStageError('Choose media up to 15 minutes long.','plan-limit','open');
   }
   if(request.kind==='speech' || request.kind==='transcription'){
     if(!audio || !(await audio.canDecode())) throw new Error('This browser cannot read an audio track from this file.');
@@ -317,8 +340,14 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     if(!target.buffer) throw new Error('The browser produced no compressed speech audio.');
     return {video:new Blob([target.buffer],{type:'audio/ogg'})};
   }
-  if(!picture || !(await picture.canDecode()) || typeof VideoEncoder==='undefined' || typeof OffscreenCanvas==='undefined'){
-    throw new Error('This browser cannot decode or encode the selected video with WebCodecs.');
+  if(typeof VideoEncoder==='undefined' || typeof OffscreenCanvas==='undefined'){
+    throw new WorkerStageError('This browser is missing required WebCodecs or OffscreenCanvas features. Please use the latest Chrome or Edge.','missing-features','preflight');
+  }
+  if(!picture){
+    throw new WorkerStageError('This file does not contain a readable video track.','unreadable-source','open');
+  }
+  if(request.kind!=='export' && !(await picture.canDecode())){
+    throw new WorkerStageError('This browser cannot decode the selected video with WebCodecs.','unreadable-source','open');
   }
   const [sourceWidth,sourceHeight]=await Promise.all([picture.getDisplayWidth(),picture.getDisplayHeight()]);
   if(request.kind==='proxy'){
@@ -491,14 +520,14 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     return {video:new Blob([JSON.stringify(payload)],{type:'application/json'})};
   }
   if(request.kind!=='export') throw new Error('Unknown browser media operation.');
-  const {settings,editor,maxSeconds,tier,destination,customFonts=[],subjectMask,brollAssets=[],clipperAssets=[],replacementAudio}=request;
+  const {settings,editor,maxSeconds,tier,destination,customFonts=[],subjectMask,brollAssets=[],clipperAssets=[],replacementAudio,forcedHardwareAcceleration,disableVideoPassthrough}=request;
   const media=editor.clipperMedia??[];
   const visualLayers=media
     .flatMap(item=>item.kind==='audio'?[]:[{...item,kind:item.kind,mode:item.mode??'cutaway' as const}])
     .sort((a,b)=>(a.lane??0)-(b.lane??0));
   const audioLayers=media.filter(item=>(item.kind==='audio' || (item.kind==='video' && item.muted===false)) && item.start<duration && (item.volume??.6)>0);
   const clipperAssetMap=new Map(clipperAssets.map(asset=>[asset.id,asset.blob]));
-  if(duration>maxSeconds+.001) throw new Error('The source exceeds your plan’s clip length.');
+  if(duration>maxSeconds+.001) throw new WorkerStageError('The source exceeds your plan’s clip length.','plan-limit','open');
   const speed=Math.max(.5,Math.min(2,settings.speed??1));
   const clip=editor.video;
   const transformed=Boolean(clip && hasVideoTransform(clip));
@@ -508,13 +537,21 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
   const drawWidth=width*sourceWidth/frameWidth;
   const drawHeight=height*sourceHeight/frameHeight;
   const drawX=(width-drawWidth)/2,drawY=(height-drawHeight)/2;
-  const sourceFps=settings.fps==='source'?(await picture.computePacketStats(180)).averagePacketRate:0;
+  const [sourceCodecRaw,packetStats]=await Promise.all([
+    picture.getCodec().catch(()=>null),
+    picture.computePacketStats(180).catch(()=>undefined),
+  ]);
+  const sourceCodecName=(sourceCodecRaw || 'unknown').toLowerCase();
+  const measuredSourceFps=packetStats?.averagePacketRate && Number.isFinite(packetStats.averagePacketRate)?packetStats.averagePacketRate:0;
+  diag.codec=sourceCodecName;
+  diag.mediaInfo={sourceWidth,sourceHeight,sourceFps:measuredSourceFps || undefined,sourceCodec:sourceCodecName};
+  const sourceFps=settings.fps==='source'?measuredSourceFps:0;
   const frameRate=renderFrameRate(settings.fps,sourceFps,policy.maxFps,speed);
   const filter=videoFilter(clip?.grade);
   const canvas=new OffscreenCanvas(width,height);
   const context=canvas.getContext('2d',{alpha:false});
-  if(!context) throw new Error('The browser could not create the caption canvas.');
-  if(filter!=='none' && !('filter' in context)) throw new Error('This browser cannot export video filters.');
+  if(!context) throw new WorkerStageError('The browser could not create the caption canvas.','missing-features','preflight');
+  if(filter!=='none' && !('filter' in context)) throw new WorkerStageError('This browser cannot export video filters.','missing-features','preflight');
 
   const targetFps=Math.max(1,frameRate??(sourceFps||30));
   const glassScale=Math.min(width,height)>=1080?.25:.5;
@@ -600,7 +637,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     }
   }
   for(const layer of visualLayers){
-    if(!brollBitmaps.has(layer.id) && !brollVideos.has(layer.id)) throw new Error('Could not decode B-roll “'+layer.name+'”.');
+    if(!brollBitmaps.has(layer.id) && !brollVideos.has(layer.id)) throw new WorkerStageError('Could not decode B-roll “'+layer.name+'”.','unreadable-source','open');
   }
   const legacyBrolls:BrollOverlay[]=editor.captions.flatMap(cue=>cue.broll?[cue.broll]:[]);
 
@@ -1321,8 +1358,6 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     return canvas;
   };
 
-  const target=new StreamTarget(await destination.createWritable(),{chunked:true,chunkSize:4*1024*1024});
-  const output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
   const mute=settings.omitAudio || (clip?.muted && !audioLayers.length);
   const volume=(clip?.volume??100)/100;
   const needsCustomAudio=Boolean(!mute && (audioLayers.length || replacementAudio || settings.cleanAudio || Math.abs(volume-1)>.005 || Math.abs(speed-1)>.005));
@@ -1373,20 +1408,23 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
   };
 
   const exportStartMs=performance.now();
-  const sourceCodecName=((await picture.getCodec().catch(()=>null)) || 'unknown').toLowerCase();
   let encodedVideoFrames=0;
+  let output:Output|undefined;
+  let writable:FileSystemWritableFileStream|undefined;
+  let outputStarted=false;
 
   try {
     signal.throwIfAborted();
+    diag.stage='configure';
     let copyVideoSource:EncodedVideoPacketSource|undefined;
     let copyVideoConfig:VideoDecoderConfig|undefined;
     let copyVideoStart:import('mediabunny').EncodedPacket|null=null;
     let videoSource:VideoSampleSource|undefined;
-    let decoderAcceleration:HardwareAcceleration='no-preference';
-    if(!hasVisualEdits && allCues.length===0 && Math.abs(speed-1)<=0.005 && width===sourceWidth && height===sourceHeight){
+    let decoderAcceleration:HardwareAcceleration=forcedHardwareAcceleration ?? 'no-preference';
+    if(!disableVideoPassthrough && !hasVisualEdits && allCues.length===0 && Math.abs(speed-1)<=0.005 && width===sourceWidth && height===sourceHeight){
       const [vCodec,vRot,vFlip]=await Promise.all([picture.getCodec(),picture.getRotation(),picture.getFlip()]);
       if(vCodec==='avc' && vRot===0 && !vFlip){
-        const measuredFps=sourceFps || (await picture.computePacketStats(180).catch(()=>undefined))?.averagePacketRate || 0;
+        const measuredFps=measuredSourceFps || sourceFps || 0;
         const fpsMatches=frameRate===undefined || (measuredFps>0 && Math.abs(frameRate-measuredFps)<=0.25);
         if(fpsMatches){
           const vDecCfg=await picture.getDecoderConfig();
@@ -1397,13 +1435,14 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
               copyVideoSource=new EncodedVideoPacketSource('avc');
               copyVideoConfig=vDecCfg;
               copyVideoStart=firstKey;
+              diag.codec=vDecCfg.codec || sourceCodecName;
             }
           }
         }
       }
     }
 
-    // Step 1 pre-export verification: check free storage, exact VideoDecoder/VideoEncoder support, and AudioEncoder/AAC fallback before starting.
+    // Step 1 pre-export verification: check free storage, exact VideoDecoder/VideoEncoder support, and AudioEncoder/AAC fallback before opening OPFS writable streams.
     const requiredBytes=estimatedExportBytes({
       width,
       height,
@@ -1415,18 +1454,38 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
       isPassthrough:Boolean(copyVideoSource),
     });
     const spaceCheck=await checkExportStorageSpace(requiredBytes);
-    if(!spaceCheck.ok) throw new Error(spaceCheck.message);
+    if(!spaceCheck.ok) throw new WorkerStageError(spaceCheck.message,'low-storage','configure');
 
-    if(copyVideoSource){
-      output.addVideoTrack(copyVideoSource);
-    } else {
+    if(!copyVideoSource){
+      const decConfig=await picture.getDecoderConfig();
+      if(!decConfig || !decConfig.codec){
+        throw new WorkerStageError('Could not read this video track codec configuration. Try converting the file to a standard H.264 MP4.','unreadable-source','configure',sourceCodecName);
+      }
       const [decCheck,encCheck]=await Promise.all([
-        probeVideoDecoderSupport(await picture.getDecoderConfig()),
-        probeVideoEncoderSupport({width,height,fps:targetFps,quality:settings.quality}),
+        probeVideoDecoderSupport(decConfig,undefined,forcedHardwareAcceleration),
+        probeVideoEncoderSupport({width,height,fps:targetFps,quality:settings.quality,forcedHardwareAcceleration}),
       ]);
-      if(!decCheck.supported) throw new Error(decCheck.message);
-      if(!encCheck.supported) throw new Error(encCheck.message);
+      if(!decCheck.supported){
+        const decUnrecoverable=!forcedHardwareAcceleration || forcedHardwareAcceleration==='prefer-software';
+        throw new WorkerStageError(
+          decCheck.message,
+          decUnrecoverable?'unreadable-source':'codec-error',
+          'configure',
+          decConfig.codec,
+          'NotSupportedError',
+        );
+      }
+      if(!encCheck.supported){
+        throw new WorkerStageError(
+          encCheck.message,
+          'codec-error',
+          'configure',
+          buildAvcCodecCandidates(width,height,targetFps)[0],
+          'NotSupportedError',
+        );
+      }
       decoderAcceleration=decCheck.hardwareAcceleration;
+      diag.codec=encCheck.fullCodecString ?? sourceCodecName;
       videoSource=new VideoSampleSource({
         codec:'avc',
         quality:exportQuality[settings.quality],
@@ -1436,7 +1495,6 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
         ...(encCheck.fullCodecString?{fullCodecString:encCheck.fullCodecString}:{}),
         ...(encCheck.omitEncoderFramerate?{onEncoderConfig(config){delete config.framerate;}}:{}),
       });
-      output.addVideoTrack(videoSource,frameRate?{frameRate}:undefined);
     }
 
     let copyAudioSource:EncodedAudioPacketSource|undefined;
@@ -1448,37 +1506,43 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
         const desiredSr=audioLayers.length?48000:(audio?.sampleRate || 48000);
         const desiredCh=audioLayers.length?2:Math.max(1,Math.min(2,audio?.numberOfChannels || 1));
         const aacSupport=await ensureAacAudioEncoderSupport({sampleRate:desiredSr,numberOfChannels:desiredCh});
-        if(!aacSupport.supported) throw new Error(aacSupport.message);
+        if(!aacSupport.supported) throw new WorkerStageError(aacSupport.message,'audio-unsupported','configure','mp4a.40.2');
         sampleAudioSource=new AudioSampleSource({
           codec:'aac',
           quality:new Quality('high'),
           ...(desiredSr!==aacSupport.sampleRate?{transform:{sampleRate:aacSupport.sampleRate}}:{}),
         });
-        output.addAudioTrack(sampleAudioSource);
       } else if(audio){
         const aCodec=await audio.getCodec();
         const aDecCfg=aCodec==='aac'?await audio.getDecoderConfig():null;
         if(aCodec==='aac' && aDecCfg){
           copyAudioSource=new EncodedAudioPacketSource('aac');
           copyAudioConfig=aDecCfg;
-          output.addAudioTrack(copyAudioSource);
         } else if(await audio.canDecode()){
           const srcSr=audio.sampleRate || 48000;
           const srcCh=Math.max(1,Math.min(2,audio.numberOfChannels || 2));
           const aacSupport=await ensureAacAudioEncoderSupport({sampleRate:srcSr,numberOfChannels:srcCh});
-          if(!aacSupport.supported) throw new Error(aacSupport.message);
+          if(!aacSupport.supported) throw new WorkerStageError(aacSupport.message,'audio-unsupported','configure','mp4a.40.2');
           sampleAudioSource=new AudioSampleSource({
             codec:'aac',
             quality:new Quality('high'),
             ...(srcSr!==aacSupport.sampleRate?{transform:{sampleRate:aacSupport.sampleRate}}:{}),
           });
           passthroughAudioTrack=audio;
-          output.addAudioTrack(sampleAudioSource);
         }
       }
     }
 
+    writable=await destination.createWritable();
+    const target=new StreamTarget(writable,{chunked:true,chunkSize:4*1024*1024});
+    output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
+    if(copyVideoSource) output.addVideoTrack(copyVideoSource);
+    else if(videoSource) output.addVideoTrack(videoSource,frameRate?{frameRate}:undefined);
+    if(copyAudioSource) output.addAudioTrack(copyAudioSource);
+    else if(sampleAudioSource) output.addAudioTrack(sampleAudioSource);
+
     await output.start();
+    outputStarted=true;
     send({progress:{stage:'rendering',percent:0}});
 
     const runAbort=new AbortController();
@@ -1507,6 +1571,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
             if(packet.timestamp<copyVideoStart.timestamp) continue;
             await copyVideoSource.add(packet,sentMeta?undefined:meta);
             sentMeta=true;
+            diag.stage='rendering';
             reportVideoProgress(packet.timestamp);
           }
           copyVideoSource.close();
@@ -1590,6 +1655,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
                 }
               }
               encodedVideoFrames++;
+              diag.stage='rendering';
               reportVideoProgress(outTime);
             }
           }
@@ -1620,6 +1686,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
                 finally {composedSample.close();}
               }
               encodedVideoFrames++;
+              diag.stage='rendering';
               reportVideoProgress(outTime);
             } finally {
               sample.close();
@@ -1703,7 +1770,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
           for(const layer of audioLayers){
             runAbort.signal.throwIfAborted();
             const blob=clipperAssetMap.get(layer.id);
-            if(!blob) throw new Error('Could not find audio “'+layer.name+'”.');
+            if(!blob) throw new WorkerStageError('Could not find audio “'+layer.name+'”.','unreadable-source','open');
             using added=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
             await mixTrack(added,pcm,sr,layer.offset,layer.start,Math.min(layer.end,duration)-layer.start,layer.volume??.6,layer.kind==='audio',layer.fadeIn??0,layer.fadeOut??0);
           }
@@ -1771,13 +1838,19 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
       } else {
         await Promise.all([pumpVideo(),pumpDirectAudio()]);
       }
+      diag.stage='flush';
+      videoSource?.close();
+      copyVideoSource?.close();
+      sampleAudioSource?.close();
+      copyAudioSource?.close();
       send({progress:{stage:'finalizing',percent:99}});
+      diag.stage='finalize';
       await output.finalize();
     } finally {
       signal.removeEventListener('abort',onAbort);
     }
     const file=await destination.getFile();
-    if(!file.size) throw new Error('The browser produced no MP4 data.');
+    if(!file.size) throw new WorkerStageError('The browser produced no MP4 data.','codec-error','finalize',diag.codec,'OperationError');
     const stats:ExportRenderStats={
       sourceCodec:sourceCodecName,
       sourceWidth,
@@ -1788,7 +1861,11 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     };
     return {video:file,stats};
   } catch(error){
-    await output.cancel().catch(()=>{});
+    if(output && outputStarted){
+      await output.cancel().catch(()=>{});
+    } else if(writable){
+      await writable.abort().catch(()=>{});
+    }
     throw error;
   } finally {
     for(const bmp of brollBitmaps.values()) bmp.close();
@@ -1803,6 +1880,41 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
 const controller=new AbortController();
 worker.onmessage=async({data}:MessageEvent<BrowserExportRequest | {kind:'cancel'}>)=>{
   if(data.kind==='cancel'){controller.abort();return;}
-  try {send(await render(data,controller.signal));}
-  catch(error){send({error:error instanceof Error?error.message:'Browser media processing failed.'});}
+  const diag:RenderDiagnostics={stage:'open'};
+  try {
+    send(await render(data,controller.signal,diag));
+  } catch(error){
+    const err=error instanceof Error?error:new Error('Browser media processing failed.');
+    if(error instanceof WorkerStageError){
+      send({
+        error:error.message,
+        errorCode:error.code,
+        errorName:error.causeName || error.name,
+        stage:error.stage,
+        codec:error.codec ?? diag.codec,
+        mediaInfo:diag.mediaInfo,
+      });
+      return;
+    }
+    const isAborted=controller.signal.aborted || err.name==='AbortError';
+    const isQuota=err.name==='QuotaExceededError' || /not enough.*storage|quota.*exceeded|no space left|disk full/i.test(err.message);
+    const isUnreadable=err.name==='NotReadableError' || (diag.stage==='open' && !isAborted && !isQuota);
+    const isFlushError=diag.stage==='finalize' && (/flush/i.test(err.message) || err.name==='EncodingError');
+    const stage:ExportFailureStage=isFlushError?'flush':diag.stage;
+    const errorCode:ExportErrorCode=isAborted
+      ?'cancelled'
+      :isQuota
+        ?'low-storage'
+        :isUnreadable
+          ?'unreadable-source'
+          :'codec-error';
+    send({
+      error:err.message || 'Browser media processing failed.',
+      errorCode,
+      errorName:err.name || 'Error',
+      stage,
+      codec:diag.codec,
+      mediaInfo:diag.mediaInfo,
+    });
+  }
 };
