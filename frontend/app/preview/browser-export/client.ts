@@ -2,7 +2,15 @@ import type { Editor } from '../../../../shared/editor';
 import { exportAllowed, exportPolicies, type MediaLimits } from '../../../../shared/export-policy';
 import { aspectDimensions, outputDimensions, subjectAccentCue } from '../../../../shared/subtitles';
 import type { PreviewExportExtras, PreviewExportProgress, PreviewExportSettings } from '../../editor/studio';
-import { checkMainThreadExportPreflight, detectBrowserExportFeatures, type PreflightResult } from './preflight';
+import { checkMainThreadExportPreflight, detectBrowserExportFeatures, estimatedExportBytes, type PreflightResult } from './preflight';
+import {
+  EXPORT_STALL_TIMEOUT_MS,
+  createExportEtaTracker,
+  createExportWatchdog,
+  finalizeStallTimeoutMs,
+  type ExportHeartbeat,
+} from './watchdog';
+import { acquireExportGuards } from './export-guards';
 import {
   AUTO_QUALITY_PRESETS,
   BENCHMARK_TIMEOUT_MS,
@@ -36,11 +44,15 @@ import {
 export {
   AUTO_QUALITY_PRESETS,
   BrowserExportError,
+  EXPORT_STALL_TIMEOUT_MS,
   MAX_EXPORT_ATTEMPTS,
+  acquireExportGuards,
   buildExportFallbackLadder,
   checkMainThreadExportPreflight,
+  createExportWatchdog,
   detectBrowserExportFeatures,
   estimatePresetSeconds,
+  finalizeStallTimeoutMs,
   formatApproxEta,
   formatExportErrorDetails,
   formatQualityLoweredNotice,
@@ -54,6 +66,7 @@ export {
   type ExportAttemptLog,
   type ExportErrorCode,
   type ExportFailureStage,
+  type ExportHeartbeat,
   type ExportLadderStep,
   type ExportRenderStats,
   type PreflightResult,
@@ -96,7 +109,11 @@ export type BrowserExportErrorMessage = {
   codec?:string;
   mediaInfo?:WorkerProbedMediaInfo;
 };
-export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob;stats?:ExportRenderStats} | BrowserExportErrorMessage;
+export type BrowserExportResult =
+  | {progress:PreviewExportProgress}
+  | {heartbeat:ExportHeartbeat}
+  | {video:Blob;stats?:ExportRenderStats}
+  | BrowserExportErrorMessage;
 
 class WorkerAttemptError extends Error {
   readonly errorCode?:ExportErrorCode;
@@ -115,7 +132,11 @@ class WorkerAttemptError extends Error {
   }
 }
 
+const activeOpfsFiles=new Set<string>();
+let sweptOrphanedOpfs=false;
+
 async function deleteOpfsFile(directory:FileSystemDirectoryHandle,name:string):Promise<boolean>{
+  activeOpfsFiles.delete(name);
   for(let attempt=0;attempt<6;attempt++){
     try {
       await directory.removeEntry(name);
@@ -128,17 +149,67 @@ async function deleteOpfsFile(directory:FileSystemDirectoryHandle,name:string):P
   return false;
 }
 
-function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(progress:PreviewExportProgress)=>void):Promise<{video:Blob;stats?:ExportRenderStats}>{
+async function sweepOrphanedOpfsRenders(directory:FileSystemDirectoryHandle){
+  if(sweptOrphanedOpfs) return;
+  sweptOrphanedOpfs=true;
+  try {
+    const dirWithEntries=directory as FileSystemDirectoryHandle & {entries?:()=>AsyncIterable<[string,FileSystemHandle]>};
+    if(typeof dirWithEntries.entries!=='function') return;
+    const stale:string[]=[];
+    for await(const [entryName] of dirWithEntries.entries()){
+      if(entryName.startsWith('captionroom-render-') && !activeOpfsFiles.has(entryName)){
+        stale.push(entryName);
+      }
+    }
+    for(const entryName of stale){
+      await directory.removeEntry(entryName).catch(()=>{});
+    }
+  } catch {
+    // Ignore OPFS iteration errors on restricted storage implementations.
+  }
+}
+
+function runWorker(
+  request:BrowserExportRequest,
+  signal:AbortSignal,
+  report?:(progress:PreviewExportProgress)=>void,
+  options?:{estimatedBytes?:number},
+):Promise<{video:Blob;stats?:ExportRenderStats}>{
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     const worker=new Worker(new URL('./render.worker.ts',import.meta.url),{type:'module'});
     let cancelTimeout:ReturnType<typeof setTimeout>|undefined;
+    let settled=false;
     const cleanup=()=>{
       clearTimeout(cancelTimeout);
+      watchdog?.stop();
       worker.terminate();
       signal.removeEventListener('abort',abort);
     };
-    const finishAbort=()=>{cleanup();reject(signal.reason);};
+    const watchdog=request.kind==='export'
+      ? createExportWatchdog({
+        estimatedBytes:options?.estimatedBytes,
+        onStall:info=>{
+          if(settled) return;
+          settled=true;
+          cleanup();
+          reject(new WorkerAttemptError({
+            error:`Export stalled during ${info.stage} with no progress for ${Math.round(info.timeoutMs/1000)}s.`,
+            errorCode:'codec-error',
+            errorName:'TimeoutError',
+            stage:info.stage,
+            codec:info.codec,
+          }));
+        },
+      })
+      : undefined;
+    const etaTracker=watchdog?createExportEtaTracker(()=>watchdog.getState().activeMs):undefined;
+    const finishAbort=()=>{
+      if(settled) return;
+      settled=true;
+      cleanup();
+      reject(signal.reason);
+    };
     const abort=()=>{
       if(request.kind!=='export' && request.kind!=='benchmark'){finishAbort();return;}
       worker.postMessage({kind:'cancel'});
@@ -146,14 +217,28 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
     };
     signal.addEventListener('abort',abort,{once:true});
     worker.onmessage=({data}:MessageEvent<BrowserExportResult>)=>{
-      if('progress' in data){if(!signal.aborted) report?.(data.progress);return;}
+      if(settled) return;
+      if('heartbeat' in data){
+        watchdog?.heartbeat(data.heartbeat);
+        return;
+      }
+      if('progress' in data){
+        if(!signal.aborted){
+          const etaSeconds=etaTracker?.update(data.progress.stage,data.progress.percent);
+          report?.(etaSeconds!==undefined?{...data.progress,etaSeconds}:data.progress);
+        }
+        return;
+      }
       if(signal.aborted){finishAbort();return;}
+      settled=true;
       cleanup();
       if('video' in data) resolve({video:data.video,stats:data.stats});
       else reject(new WorkerAttemptError(data));
     };
     const workerFailed=()=>{
+      if(settled) return;
       if(signal.aborted){finishAbort();return;}
+      settled=true;
       cleanup();
       reject(new WorkerAttemptError({
         error:'The browser media worker stopped.',
@@ -164,7 +249,7 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
     };
     worker.onerror=workerFailed;
     worker.onmessageerror=workerFailed;
-    try {worker.postMessage(request);} catch(error){cleanup();reject(error);}
+    try {worker.postMessage(request);} catch(error){settled=true;cleanup();reject(error);}
   });
 }
 
@@ -269,6 +354,8 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
 
   const directory=await navigator.storage.getDirectory();
   signal.throwIfAborted();
+  await sweepOrphanedOpfsRenders(directory);
+  signal.throwIfAborted();
 
   // Step 3 fallback ladder: prefer-hardware -> no-preference -> prefer-software -> fps 30 -> 1080p -> 720p (max 4 attempts).
   let stepQueue:ExportLadderStep<PreviewExportSettings>[]=buildExportFallbackLadder({
@@ -302,8 +389,20 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
     }
 
     const name='captionroom-render-'+crypto.randomUUID()+'.mp4';
+    activeOpfsFiles.add(name);
     const destination=await directory.getFileHandle(name,{create:true});
     const remove=()=>{void deleteOpfsFile(directory,name);};
+    const stepEstimatedBytes=request.mediaHint?.duration
+      ? estimatedExportBytes({
+        width:step.width,
+        height:step.height,
+        duration:request.mediaHint.duration,
+        speed:step.settings.speed,
+        quality:step.settings.quality,
+        hasAudio:!step.settings.omitAudio && request.mediaHint?.hasAudio!==false,
+        sourceBytes:request.file.size,
+      })
+      : request.file.size;
     try {
       const {video,stats}=await runWorker(
         {
@@ -315,6 +414,7 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
         },
         signal,
         report,
+        {estimatedBytes:stepEstimatedBytes},
       );
       if(signal.aborted){
         await deleteOpfsFile(directory,name);

@@ -1,46 +1,52 @@
 /// <reference lib="webworker" />
-import { ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, Conversion, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, VideoSample, VideoSampleSink, VideoSampleSource, WAVE, WavOutputFormat } from 'mediabunny';
+import { ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, Conversion, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, VideoSample, VideoSampleSink, VideoSampleSource, WAVE, WavOutputFormat, type StreamTargetChunk } from 'mediabunny';
 
-async function mixTrack(input:Input,pcm:Float32Array[],sampleRate:number,offset:number,start:number,length:number,gain:number,required=false,fadeIn=0,fadeOut=0){
+async function mixTrack(input:Input,pcm:Float32Array[],sampleRate:number,offset:number,start:number,length:number,gain:number,required=false,fadeIn=0,fadeOut=0,onProgress?:()=>void){
   const track=await input.getPrimaryAudioTrack();
   if(!track || !(await track.canDecode())){
     if(required) throw new Error('An added audio track could not be decoded.');
     return;
   }
   const stop=offset+length;
-  for await(const sample of new AudioSampleSink(track).samples(offset,stop)){
-    try{
-      const begin=Math.max(0,Math.ceil((start+Math.max(offset,sample.timestamp)-offset)*sampleRate));
-      const end=Math.min(pcm[0].length,Math.ceil((start+Math.min(stop,sample.timestamp+sample.numberOfFrames/sample.sampleRate)-offset)*sampleRate));
-      for(let channel=0;channel<pcm.length;channel++){
-        const source=new Float32Array(sample.numberOfFrames);
-        sample.copyTo(source,{planeIndex:Math.min(channel,sample.numberOfChannels-1),format:'f32-planar'});
-        for(let index=begin;index<end;index++){
-          const position=(index/sampleRate-start+offset-sample.timestamp)*sample.sampleRate;
-          const left=Math.max(0,Math.min(source.length-1,Math.floor(position)));
-          const mix=Math.max(0,Math.min(1,position-left));
-          let sampleGain=gain;
-          if(fadeIn>0 || fadeOut>0){
-            const tRel=index/sampleRate-start;
-            let fade=1;
-            if(fadeIn>0) fade=Math.min(fade,Math.max(0,tRel/fadeIn));
-            if(fadeOut>0) fade=Math.min(fade,Math.max(0,(length-tRel)/fadeOut));
-            sampleGain*=fade;
+  const iter=new AudioSampleSink(track).samples(offset,stop);
+  try {
+    for await(const sample of iter){
+      try{
+        const begin=Math.max(0,Math.ceil((start+Math.max(offset,sample.timestamp)-offset)*sampleRate));
+        const end=Math.min(pcm[0].length,Math.ceil((start+Math.min(stop,sample.timestamp+sample.numberOfFrames/sample.sampleRate)-offset)*sampleRate));
+        for(let channel=0;channel<pcm.length;channel++){
+          const source=new Float32Array(sample.numberOfFrames);
+          sample.copyTo(source,{planeIndex:Math.min(channel,sample.numberOfChannels-1),format:'f32-planar'});
+          for(let index=begin;index<end;index++){
+            const position=(index/sampleRate-start+offset-sample.timestamp)*sample.sampleRate;
+            const left=Math.max(0,Math.min(source.length-1,Math.floor(position)));
+            const mix=Math.max(0,Math.min(1,position-left));
+            let sampleGain=gain;
+            if(fadeIn>0 || fadeOut>0){
+              const tRel=index/sampleRate-start;
+              let fade=1;
+              if(fadeIn>0) fade=Math.min(fade,Math.max(0,tRel/fadeIn));
+              if(fadeOut>0) fade=Math.min(fade,Math.max(0,(length-tRel)/fadeOut));
+              sampleGain*=fade;
+            }
+            pcm[channel][index]+=(source[left]*(1-mix)+source[Math.min(left+1,source.length-1)]*mix)*sampleGain;
           }
-          pcm[channel][index]+=(source[left]*(1-mix)+source[Math.min(left+1,source.length-1)]*mix)*sampleGain;
         }
-      }
-    }finally{sample.close();}
+        onProgress?.();
+      }finally{sample.close();}
+    }
+  } finally {
+    await iter.return?.(undefined).catch(()=>{});
   }
 }
 
-async function encodeMixedTrack(output:AudioSampleSource,pcm:Float32Array[],sampleRate:number){
+async function encodeMixedTrack(output:AudioSampleSource,pcm:Float32Array[],sampleRate:number,onProgress?:()=>void){
   for(let start=0;start<pcm[0].length;start+=1024){
     const count=Math.min(1024,pcm[0].length-start);
     const packed=packPlanarF32(pcm,start,count);
     for(let index=0;index<packed.length;index++) packed[index]=Math.max(-1,Math.min(1,packed[index]));
     const sample=new AudioSample({data:packed,format:'f32-planar',sampleRate,numberOfChannels:pcm.length,numberOfFrames:count,timestamp:start/sampleRate});
-    try{await output.add(sample);}finally{sample.close();}
+    try{await output.add(sample);onProgress?.();}finally{sample.close();}
   }
 }
 import { captionFontFaces, captionFontWeight, estimateWordTimings, fontFaces, type BrollOverlay, type Caption } from '../../../../shared/editor';
@@ -223,20 +229,28 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     const counts=new Uint32Array(binCount);
     if(audio && (await audio.canDecode())){
       const aSink=new AudioSampleSink(audio);
-      for await (const aSample of aSink.samples(0,duration)){
-        const frames=aSample.numberOfFrames;
-        const sr=aSample.sampleRate || 48000;
-        const t0=Math.max(0,aSample.timestamp);
-        const ch0=new Float32Array(frames);
-        aSample.copyTo(ch0,{planeIndex:0,format:'f32-planar'});
-        // Stride by 8 samples for ultra-fast envelope scanning with negligible accuracy loss.
-        for(let f=0;f<frames;f+=8){
-          const idx=Math.min(binCount-1,Math.floor((t0+f/sr)/binSeconds));
-          const v=ch0[f];
-          sumSq[idx]+=v*v;
-          counts[idx]+=1;
+      const aIter=aSink.samples(0,duration);
+      try {
+        for await (const aSample of aIter){
+          try {
+            const frames=aSample.numberOfFrames;
+            const sr=aSample.sampleRate || 48000;
+            const t0=Math.max(0,aSample.timestamp);
+            const ch0=new Float32Array(frames);
+            aSample.copyTo(ch0,{planeIndex:0,format:'f32-planar'});
+            // Stride by 8 samples for ultra-fast envelope scanning with negligible accuracy loss.
+            for(let f=0;f<frames;f+=8){
+              const idx=Math.min(binCount-1,Math.floor((t0+f/sr)/binSeconds));
+              const v=ch0[f];
+              sumSq[idx]+=v*v;
+              counts[idx]+=1;
+            }
+          } finally {
+            aSample.close();
+          }
         }
-        aSample.close();
+      } finally {
+        await aIter.return?.(undefined).catch(()=>{});
       }
     }
     const bins=Array.from({length:binCount},(_,i)=>counts[i]>0?Number(Math.sqrt(sumSq[i]/counts[i]).toFixed(5)):0);
@@ -625,10 +639,10 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
             const ratio=maxSrc>maxOut?maxOut/maxSrc:1;
             const tw=Math.max(2,Math.round((sw*ratio)/2)*2);
             const th=Math.max(2,Math.round((sh*ratio)/2)*2);
-            brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width:tw,height:th,fit:'contain',poolSize:3}),lastTime:-1});
+            brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width:tw,height:th,fit:'contain',poolSize:2}),lastTime:-1});
           } else {
             const target=brollSizes.get(asset.id)??{w:width,h:height};
-            brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width:target.w,height:target.h,fit:'cover',poolSize:3}),lastTime:-1});
+            brollVideos.set(asset.id,{input:brInput,sink:new CanvasSink(brTrack,{width:target.w,height:target.h,fit:'cover',poolSize:2}),lastTime:-1});
           }
         } else {
           brInput[Symbol.dispose]?.();
@@ -1409,9 +1423,21 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
 
   const exportStartMs=performance.now();
   let encodedVideoFrames=0;
+  let progressUnits=0;
+  let bytesWritten=0;
+  let lastHeartbeatMs=0;
+  let lastHeartbeatStage:ExportFailureStage|undefined;
+  const emitHeartbeat=(force=false)=>{
+    const now=performance.now();
+    if(!force && lastHeartbeatStage===diag.stage && now-lastHeartbeatMs<350) return;
+    lastHeartbeatMs=now;
+    lastHeartbeatStage=diag.stage;
+    send({heartbeat:{stage:diag.stage,frames:progressUnits,bytesWritten,codec:diag.codec}});
+  };
   let output:Output|undefined;
-  let writable:FileSystemWritableFileStream|undefined;
+  let rawWriter:WritableStreamDefaultWriter<StreamTargetChunk>|undefined;
   let outputStarted=false;
+  let closingForFinalize=false;
 
   try {
     signal.throwIfAborted();
@@ -1533,8 +1559,26 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
       }
     }
 
-    writable=await destination.createWritable();
-    const target=new StreamTarget(writable,{chunked:true,chunkSize:4*1024*1024});
+    const rawWritable=await destination.createWritable();
+    rawWriter=rawWritable.getWriter();
+    const meteredWritable=new WritableStream<StreamTargetChunk>({
+      async write(chunk){
+        await rawWriter!.write(chunk);
+        bytesWritten=Math.max(bytesWritten,chunk.position+chunk.data.byteLength);
+        emitHeartbeat();
+      },
+      async close(){
+        if(closingForFinalize){
+          diag.stage='finalize';
+          emitHeartbeat(true);
+        }
+        await rawWriter!.close();
+      },
+      async abort(reason){
+        await rawWriter!.abort(reason).catch(()=>{});
+      },
+    });
+    const target=new StreamTarget(meteredWritable,{chunked:true,chunkSize:4*1024*1024});
     output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
     if(copyVideoSource) output.addVideoTrack(copyVideoSource);
     else if(videoSource) output.addVideoTrack(videoSource,frameRate?{frameRate}:undefined);
@@ -1543,6 +1587,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
 
     await output.start();
     outputStarted=true;
+    emitHeartbeat(true);
     send({progress:{stage:'rendering',percent:0}});
 
     const runAbort=new AbortController();
@@ -1554,154 +1599,197 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     const safeFps=Math.max(1,frameRate??(sourceFps||30));
     const maxVideoPct=needsCustomAudio?88:98;
     let lastPercent=-1;
+    let latestVideoOutTime=0;
+    let videoDone=false;
+    const audioWaiters:Array<()=>void>=[];
+    const wakeAudio=()=>{
+      if(!audioWaiters.length) return;
+      const list=audioWaiters.splice(0);
+      for(const fn of list) fn();
+    };
+    const waitForVideoLead=async(audioTs:number)=>{
+      while(!videoDone && !runAbort.signal.aborted && audioTs>latestVideoOutTime+2.0){
+        await new Promise<void>(resolve=>{
+          const onAbortWait=()=>{
+            const idx=audioWaiters.indexOf(done);
+            if(idx>=0) audioWaiters.splice(idx,1);
+            resolve();
+          };
+          const done=()=>{
+            runAbort.signal.removeEventListener('abort',onAbortWait);
+            resolve();
+          };
+          audioWaiters.push(done);
+          runAbort.signal.addEventListener('abort',onAbortWait,{once:true});
+        });
+      }
+      runAbort.signal.throwIfAborted();
+    };
     const reportVideoProgress=(outTime:number)=>{
+      if(outTime>latestVideoOutTime){
+        latestVideoOutTime=outTime;
+        wakeAudio();
+      }
       const pct=Math.min(maxVideoPct,Math.max(0,Math.floor((outTime/Math.max(0.001,outDuration))*maxVideoPct)));
       if(pct>lastPercent){lastPercent=pct;send({progress:{stage:'rendering',percent:pct}});}
     };
 
     const pumpVideo=async()=>{
-      if(copyVideoSource && copyVideoConfig && copyVideoStart){
-        const sink=new EncodedPacketSink(picture);
-        const meta:EncodedVideoChunkMetadata={decoderConfig:copyVideoConfig};
-        let sentMeta=false;
-        const iter=sink.packets(copyVideoStart);
-        try {
-          for await(const packet of iter){
-            runAbort.signal.throwIfAborted();
-            if(packet.timestamp<copyVideoStart.timestamp) continue;
-            await copyVideoSource.add(packet,sentMeta?undefined:meta);
-            sentMeta=true;
-            diag.stage='rendering';
-            reportVideoProgress(packet.timestamp);
+      try {
+        if(copyVideoSource && copyVideoConfig && copyVideoStart){
+          const sink=new EncodedPacketSink(picture);
+          const meta:EncodedVideoChunkMetadata={decoderConfig:copyVideoConfig};
+          let sentMeta=false;
+          const iter=sink.packets(copyVideoStart);
+          try {
+            for await(const packet of iter){
+              runAbort.signal.throwIfAborted();
+              if(packet.timestamp<copyVideoStart.timestamp) continue;
+              await copyVideoSource.add(packet,sentMeta?undefined:meta);
+              sentMeta=true;
+              progressUnits++;
+              diag.stage='rendering';
+              emitHeartbeat();
+              reportVideoProgress(packet.timestamp);
+            }
+            copyVideoSource.close();
+          } catch(error){
+            runAbort.abort();
+            throw error;
+          } finally {
+            await iter.return?.(undefined).catch(()=>{});
           }
-          copyVideoSource.close();
+          return;
+        }
+        if(!videoSource) return;
+        const sampleSink=new VideoSampleSink(picture,{hardwareAcceleration:decoderAcceleration});
+        const iter=sampleSink.samples(0,duration);
+        let current:VideoSample|null=null;
+        let next:VideoSample|null=null;
+        let cachedComposed:VideoSample|null=null;
+        let cachedSrcTime=-1;
+        let exhausted=false;
+        const pull=async():Promise<VideoSample|null>=>{
+          if(exhausted) return null;
+          const step=await iter.next();
+          if(step.done){exhausted=true;return null;}
+          progressUnits++;
+          emitHeartbeat();
+          return step.value;
+        };
+        try {
+          if(frameRate!==undefined){
+            // Streaming 1-frame lookahead resampler: decodes every source frame at most once,
+            // passes plain frames straight to WebCodecs, and reuses composed GPU frames across repeated ticks.
+            current=await pull();
+            while(current && current.timestamp+current.duration<=0){
+              const candidate=await pull();
+              if(!candidate) break;
+              current.close();
+              current=candidate;
+            }
+            if(current){
+              const step=1/frameRate;
+              const totalTicks=Math.max(1,Math.ceil(outDuration*frameRate-1e-6));
+              for(let k=0;k<totalTicks;k++){
+                runAbort.signal.throwIfAborted();
+                const outTime=k/frameRate;
+                if(k>0 && outTime>=outDuration-1e-6) break;
+                const srcTime=outTime*speed;
+                const outDur=Math.min(step,Math.max(1e-4,outDuration-outTime));
+                const nextBucketEnd=(outTime+step)*speed-1e-5;
+                while(true){
+                  if(!next && !exhausted) next=await pull();
+                  if(!next || next.timestamp>=nextBucketEnd) break;
+                  current.close();
+                  cachedComposed?.close();
+                  cachedComposed=null;
+                  current=next;
+                  next=null;
+                }
+                if(canPassPlainSample(current) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
+                  cachedComposed?.close();
+                  cachedComposed=null;
+                  current.setTimestamp(outTime);
+                  current.setDuration(outDur);
+                  await videoSource.add(current);
+                } else if(cachedComposed && canReuseComposed(cachedSrcTime,srcTime)){
+                  cachedComposed.setTimestamp(outTime);
+                  cachedComposed.setDuration(outDur);
+                  await videoSource.add(cachedComposed);
+                } else {
+                  await renderFrame(current,srcTime);
+                  cachedComposed?.close();
+                  const followingBucketEnd=(outTime+2*step)*speed-1e-5;
+                  const keepForReuse=!hasMask && !legacyBrolls.length && !visualLayers.length &&
+                    (k+1<totalTicks) && (!next || next.timestamp>=followingBucketEnd);
+                  const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
+                  if(keepForReuse){
+                    cachedComposed=composedSample;
+                    cachedSrcTime=srcTime;
+                    await videoSource.add(cachedComposed);
+                  } else {
+                    cachedComposed=null;
+                    try {await videoSource.add(composedSample);}
+                    finally {composedSample.close();}
+                  }
+                }
+                encodedVideoFrames++;
+                progressUnits++;
+                diag.stage='rendering';
+                emitHeartbeat();
+                reportVideoProgress(outTime);
+              }
+            }
+          } else {
+            // Source FPS streaming path: zero resampling overhead, GPU passthrough on plain frames.
+            let lastEmittedOutTime=-Infinity;
+            while(true){
+              runAbort.signal.throwIfAborted();
+              const sample=await pull();
+              if(!sample) break;
+              try {
+                const rawEnd=sample.timestamp+(sample.duration>0?sample.duration:1/safeFps);
+                if(rawEnd<=0) continue;
+                const srcTime=Math.max(0,sample.timestamp);
+                let outTime=srcTime/speed;
+                if(outTime<=lastEmittedOutTime) outTime=lastEmittedOutTime+1e-4;
+                lastEmittedOutTime=outTime;
+                const rawDur=sample.timestamp<0?rawEnd:(sample.duration>0?sample.duration:1/safeFps);
+                const outDur=Math.max(1e-4,rawDur/speed);
+                if(canPassPlainSample(sample) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
+                  sample.setTimestamp(outTime);
+                  sample.setDuration(outDur);
+                  await videoSource.add(sample);
+                } else {
+                  await renderFrame(sample,srcTime);
+                  const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
+                  try {await videoSource.add(composedSample);}
+                  finally {composedSample.close();}
+                }
+                encodedVideoFrames++;
+                progressUnits++;
+                diag.stage='rendering';
+                emitHeartbeat();
+                reportVideoProgress(outTime);
+              } finally {
+                sample.close();
+              }
+            }
+          }
+          videoSource.close();
         } catch(error){
           runAbort.abort();
           throw error;
         } finally {
+          cachedComposed?.close();
+          current?.close();
+          next?.close();
           await iter.return?.(undefined).catch(()=>{});
         }
-        return;
-      }
-      if(!videoSource) return;
-      const sampleSink=new VideoSampleSink(picture,{hardwareAcceleration:decoderAcceleration});
-      const iter=sampleSink.samples(0,duration);
-      let current:VideoSample|null=null;
-      let next:VideoSample|null=null;
-      let cachedComposed:VideoSample|null=null;
-      let cachedSrcTime=-1;
-      let exhausted=false;
-      const pull=async():Promise<VideoSample|null>=>{
-        if(exhausted) return null;
-        const step=await iter.next();
-        if(step.done){exhausted=true;return null;}
-        return step.value;
-      };
-      try {
-        if(frameRate!==undefined){
-          // Streaming 1-frame lookahead resampler: decodes every source frame at most once,
-          // passes plain frames straight to WebCodecs, and reuses composed GPU frames across repeated ticks.
-          current=await pull();
-          while(current && current.timestamp+current.duration<=0){
-            const candidate=await pull();
-            if(!candidate) break;
-            current.close();
-            current=candidate;
-          }
-          if(current){
-            const step=1/frameRate;
-            const totalTicks=Math.max(1,Math.ceil(outDuration*frameRate-1e-6));
-            for(let k=0;k<totalTicks;k++){
-              runAbort.signal.throwIfAborted();
-              const outTime=k/frameRate;
-              if(k>0 && outTime>=outDuration-1e-6) break;
-              const srcTime=outTime*speed;
-              const outDur=Math.min(step,Math.max(1e-4,outDuration-outTime));
-              const nextBucketEnd=(outTime+step)*speed-1e-5;
-              while(true){
-                if(!next && !exhausted) next=await pull();
-                if(!next || next.timestamp>=nextBucketEnd) break;
-                current.close();
-                cachedComposed?.close();
-                cachedComposed=null;
-                current=next;
-                next=null;
-              }
-              if(canPassPlainSample(current) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
-                cachedComposed?.close();
-                cachedComposed=null;
-                current.setTimestamp(outTime);
-                current.setDuration(outDur);
-                await videoSource.add(current);
-              } else if(cachedComposed && canReuseComposed(cachedSrcTime,srcTime)){
-                cachedComposed.setTimestamp(outTime);
-                cachedComposed.setDuration(outDur);
-                await videoSource.add(cachedComposed);
-              } else {
-                await renderFrame(current,srcTime);
-                cachedComposed?.close();
-                const followingBucketEnd=(outTime+2*step)*speed-1e-5;
-                const keepForReuse=!hasMask && !legacyBrolls.length && !visualLayers.length &&
-                  (k+1<totalTicks) && (!next || next.timestamp>=followingBucketEnd);
-                const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
-                if(keepForReuse){
-                  cachedComposed=composedSample;
-                  cachedSrcTime=srcTime;
-                  await videoSource.add(cachedComposed);
-                } else {
-                  cachedComposed=null;
-                  try {await videoSource.add(composedSample);}
-                  finally {composedSample.close();}
-                }
-              }
-              encodedVideoFrames++;
-              diag.stage='rendering';
-              reportVideoProgress(outTime);
-            }
-          }
-        } else {
-          // Source FPS streaming path: zero resampling overhead, GPU passthrough on plain frames.
-          let lastEmittedOutTime=-Infinity;
-          while(true){
-            runAbort.signal.throwIfAborted();
-            const sample=await pull();
-            if(!sample) break;
-            try {
-              const rawEnd=sample.timestamp+(sample.duration>0?sample.duration:1/safeFps);
-              if(rawEnd<=0) continue;
-              const srcTime=Math.max(0,sample.timestamp);
-              let outTime=srcTime/speed;
-              if(outTime<=lastEmittedOutTime) outTime=lastEmittedOutTime+1e-4;
-              lastEmittedOutTime=outTime;
-              const rawDur=sample.timestamp<0?rawEnd:(sample.duration>0?sample.duration:1/safeFps);
-              const outDur=Math.max(1e-4,rawDur/speed);
-              if(canPassPlainSample(sample) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
-                sample.setTimestamp(outTime);
-                sample.setDuration(outDur);
-                await videoSource.add(sample);
-              } else {
-                await renderFrame(sample,srcTime);
-                const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
-                try {await videoSource.add(composedSample);}
-                finally {composedSample.close();}
-              }
-              encodedVideoFrames++;
-              diag.stage='rendering';
-              reportVideoProgress(outTime);
-            } finally {
-              sample.close();
-            }
-          }
-        }
-        videoSource.close();
-      } catch(error){
-        runAbort.abort();
-        throw error;
       } finally {
-        cachedComposed?.close();
-        current?.close();
-        next?.close();
-        await iter.return?.(undefined).catch(()=>{});
+        videoDone=true;
+        wakeAudio();
       }
     };
 
@@ -1719,6 +1807,8 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
               runAbort.signal.throwIfAborted();
               if(packet.timestamp>=duration) break;
               if(packet.timestamp<lastAudioTs) continue;
+              // Pace audio within 2s of video so Mediabunny's MP4 interleaver never buffers 15 min of AAC in RAM.
+              await waitForVideoLead(packet.timestamp);
               lastAudioTs=packet.timestamp;
               await copyAudioSource.add(packet,sentMeta?undefined:meta);
               sentMeta=true;
@@ -1740,6 +1830,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
               runAbort.signal.throwIfAborted();
               if(aSample.timestamp+aSample.duration<=0) continue;
               if(aSample.timestamp<0) aSample.setTimestamp(0);
+              await waitForVideoLead(aSample.timestamp);
               await sampleAudioSource.add(aSample);
             } finally {
               aSample.close();
@@ -1756,6 +1847,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     };
 
     try {
+      const audioProgress=()=>{progressUnits++;emitHeartbeat();};
       if(needsCustomAudio){
         await pumpVideo();
         runAbort.signal.throwIfAborted();
@@ -1764,7 +1856,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
           let pcm:Float32Array[]=[new Float32Array(Math.ceil(duration*sr)),new Float32Array(Math.ceil(duration*sr))];
           if(!clip?.muted){
             using alternate=replacementAudio?new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS}):undefined;
-            await mixTrack(alternate??input,pcm,sr,0,0,duration,volume);
+            await mixTrack(alternate??input,pcm,sr,0,0,duration,volume,false,0,0,audioProgress);
             if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
           }
           for(const layer of audioLayers){
@@ -1772,10 +1864,10 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
             const blob=clipperAssetMap.get(layer.id);
             if(!blob) throw new WorkerStageError('Could not find audio “'+layer.name+'”.','unreadable-source','open');
             using added=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
-            await mixTrack(added,pcm,sr,layer.offset,layer.start,Math.min(layer.end,duration)-layer.start,layer.volume??.6,layer.kind==='audio',layer.fadeIn??0,layer.fadeOut??0);
+            await mixTrack(added,pcm,sr,layer.offset,layer.start,Math.min(layer.end,duration)-layer.start,layer.volume??.6,layer.kind==='audio',layer.fadeIn??0,layer.fadeOut??0,audioProgress);
           }
           if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
-          await encodeMixedTrack(sampleAudioSource,pcm,sr);
+          await encodeMixedTrack(sampleAudioSource,pcm,sr,audioProgress);
           sampleAudioSource.close();
         } else if(sampleAudioSource){
           let repInput:Input|undefined;
@@ -1786,19 +1878,25 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
               const sr=activeTrack.sampleRate || 48000;
               const numCh=Math.max(1,Math.min(2,activeTrack.numberOfChannels || 1));
               const aSink=new AudioSampleSink(activeTrack);
+              const aIter=aSink.samples(0,duration);
               const chunks:Float32Array[][]=[];
-              for await (const aSample of aSink.samples(0,duration)){
-                try {
-                  runAbort.signal.throwIfAborted();
-                  const frames=aSample.numberOfFrames;
-                  const chCount=Math.min(numCh,aSample.numberOfChannels);
-                  const chBufs=Array.from({length:numCh},()=>new Float32Array(frames));
-                  for(let c=0;c<chCount;c++) aSample.copyTo(chBufs[c],{planeIndex:c,format:'f32-planar'});
-                  if(chCount===1 && numCh===2) chBufs[1].set(chBufs[0]);
-                  chunks.push(chBufs);
-                } finally {
-                  aSample.close();
+              try {
+                for await (const aSample of aIter){
+                  try {
+                    runAbort.signal.throwIfAborted();
+                    const frames=aSample.numberOfFrames;
+                    const chCount=Math.min(numCh,aSample.numberOfChannels);
+                    const chBufs=Array.from({length:numCh},()=>new Float32Array(frames));
+                    for(let c=0;c<chCount;c++) aSample.copyTo(chBufs[c],{planeIndex:c,format:'f32-planar'});
+                    if(chCount===1 && numCh===2) chBufs[1].set(chBufs[0]);
+                    chunks.push(chBufs);
+                    audioProgress();
+                  } finally {
+                    aSample.close();
+                  }
                 }
+              } finally {
+                await aIter.return?.(undefined).catch(()=>{});
               }
               let pcm=concatChannels(chunks,numCh);
               chunks.length=0;
@@ -1826,7 +1924,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
                   sampleRate:sr,
                   timestamp:offset/sr,
                 });
-                try {await sampleAudioSource.add(aOut);}
+                try {await sampleAudioSource.add(aOut);audioProgress();}
                 finally {aOut.close();}
               }
             }
@@ -1839,12 +1937,13 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
         await Promise.all([pumpVideo(),pumpDirectAudio()]);
       }
       diag.stage='flush';
+      emitHeartbeat(true);
       videoSource?.close();
       copyVideoSource?.close();
       sampleAudioSource?.close();
       copyAudioSource?.close();
       send({progress:{stage:'finalizing',percent:99}});
-      diag.stage='finalize';
+      closingForFinalize=true;
       await output.finalize();
     } finally {
       signal.removeEventListener('abort',onAbort);
@@ -1863,11 +1962,19 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   } catch(error){
     if(output && outputStarted){
       await output.cancel().catch(()=>{});
-    } else if(writable){
-      await writable.abort().catch(()=>{});
+    } else if(rawWriter){
+      await rawWriter.abort().catch(()=>{});
     }
     throw error;
   } finally {
+    canvas.width=0;canvas.height=0;
+    if(clipCanvas){clipCanvas.width=0;clipCanvas.height=0;}
+    if(clipMaskCanvas){clipMaskCanvas.width=0;clipMaskCanvas.height=0;}
+    if(glassCanvas){glassCanvas.width=0;glassCanvas.height=0;}
+    if(fgCanvas){fgCanvas.width=0;fgCanvas.height=0;}
+    if(alphaCanvas){alphaCanvas.width=0;alphaCanvas.height=0;}
+    for(const slot of spritePool){slot.canvas.width=0;slot.canvas.height=0;}
+    spritePool.length=0;
     for(const bmp of brollBitmaps.values()) bmp.close();
     for(const entry of brollVideos.values()){
       await entry.frames?.return(undefined).catch(()=>{});
@@ -1908,8 +2015,11 @@ worker.onmessage=async({data}:MessageEvent<BrowserExportRequest | {kind:'cancel'
         :isUnreadable
           ?'unreadable-source'
           :'codec-error';
+    const message=isQuota
+      ? 'Not enough free browser storage to finish this MP4 export (private/incognito windows limit storage). Free up disk space, use a normal browser window, or lower resolution/quality.'
+      : (err.message || 'Browser media processing failed.');
     send({
-      error:err.message || 'Browser media processing failed.',
+      error:message,
       errorCode,
       errorName:err.name || 'Error',
       stage,

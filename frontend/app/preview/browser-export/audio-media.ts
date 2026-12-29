@@ -36,17 +36,25 @@ export async function cleanAudioInBrowser(source: Blob, signal: AbortSignal): Pr
   // Decode audio samples once so the linked-channel compressor runs smoothly across the whole clip.
   const chunks: Float32Array[][] = [];
   const sink = new AudioSampleSink(audioTrack);
-  for await (const sample of sink.samples(0, duration)) {
-    signal.throwIfAborted();
-    const frames = sample.numberOfFrames;
-    const chCount = Math.min(numChannels, sample.numberOfChannels);
-    const chBuffers = Array.from({ length: numChannels }, () => new Float32Array(frames));
-    for (let c = 0; c < chCount; c++) {
-      sample.copyTo(chBuffers[c], { planeIndex: c, format: 'f32-planar' });
+  const sampleIter = sink.samples(0, duration);
+  try {
+    for await (const sample of sampleIter) {
+      try {
+        signal.throwIfAborted();
+        const frames = sample.numberOfFrames;
+        const chCount = Math.min(numChannels, sample.numberOfChannels);
+        const chBuffers = Array.from({ length: numChannels }, () => new Float32Array(frames));
+        for (let c = 0; c < chCount; c++) {
+          sample.copyTo(chBuffers[c], { planeIndex: c, format: 'f32-planar' });
+        }
+        if (chCount === 1 && numChannels === 2) chBuffers[1].set(chBuffers[0]);
+        chunks.push(chBuffers);
+      } finally {
+        sample.close();
+      }
     }
-    if (chCount === 1 && numChannels === 2) chBuffers[1].set(chBuffers[0]);
-    chunks.push(chBuffers);
-    sample.close();
+  } finally {
+    await sampleIter.return?.(undefined).catch(() => {});
   }
   const merged = concatChannels(chunks, numChannels);
   cleanSpeechPcm(merged, sampleRate);
@@ -78,8 +86,11 @@ export async function cleanAudioInBrowser(source: Blob, signal: AbortSignal): Pr
       sampleRate,
       timestamp: offset / sampleRate,
     });
-    await audioSource.add(sample);
-    sample.close();
+    try {
+      await audioSource.add(sample);
+    } finally {
+      sample.close();
+    }
   }
   await output.finalize();
   if (!target.buffer) throw new Error('Browser audio cleanup produced an empty file.');

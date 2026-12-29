@@ -176,17 +176,31 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedde
         editor=await restoreEditor(key,info.duration);
       }
       const saved={file,key,...info};
+      const persistVideoSafely=async()=>{
+        // Skip duplicating 1.5+ GiB files into IndexedDB (exceeds Chromium's IDB blob cap / wastes OPFS export quota);
+        // keep the File handle open in session memory so editing and export work instantaneously while captions still save.
+        if(file.size>=1.5*1024**3) return false;
+        try {
+          await savePreviewVideo(saved,storageScope);
+          return true;
+        } catch(error){
+          if(error instanceof DOMException && (error.name==='QuotaExceededError' || error.name==='UnknownError')){
+            return false;
+          }
+          throw error;
+        }
+      };
       if(replacing && editor){
         const previous=await loadPreviewVideo(scope);
         await saveCaptions(key,editor);
-        await savePreviewVideo(saved,storageScope);
+        const cachedVideo=await persistVideoSafely();
         try {await saveAccountEditor(editor,key,info.duration);}
         catch(error){
-          await savePreviewVideo(previous??null,scope);
+          if(cachedVideo) await savePreviewVideo(previous??null,scope).catch(()=>{});
           throw error;
         }
       } else {
-        await savePreviewVideo(saved,storageScope);
+        await persistVideoSafely();
       }
       if(scope) await saveLocalProjectEdit(scope).catch(()=>{});
       selectVideo(saved,editor,url);
@@ -256,7 +270,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedde
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      setTimeout(()=>{URL.revokeObjectURL(url);result.release();},30000);
+      const releaseDelayMs=Math.min(30_000,Math.max(4_000,Math.ceil(result.video.size/(50*1024*1024))*1_000));
+      setTimeout(()=>{URL.revokeObjectURL(url);result.release();},releaseDelayMs);
       return result.notice?{notice:result.notice}:undefined;
     } finally {setRendering(false);}
   };

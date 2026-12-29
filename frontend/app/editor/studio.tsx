@@ -67,6 +67,7 @@ import {readVideoMetadata} from '../preview/video-metadata';
 import {BrowserCaptionExportError} from '../preview/browser-export/compatible-captions';
 import {checkMainThreadExportPreflight} from '../preview/browser-export/preflight';
 import {BrowserExportError,formatExportErrorDetails} from '../preview/browser-export/fallback-ladder';
+import {acquireExportGuards} from '../preview/browser-export/export-guards';
 import {
   AUTO_QUALITY_PRESETS,
   estimatePresetSeconds,
@@ -84,7 +85,7 @@ type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boole
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
 export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;simpleCaptions?:boolean};
-export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string};
+export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string;etaSeconds?:number};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<{notice?:string}|void>;
 export type PreviewBenchmarker=(editor:Editor,signal:AbortSignal)=>Promise<BrowserBenchmarkResult|undefined>;
@@ -458,6 +459,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(suspendPreview) video.current?.load();
   },[suspendPreview]);
   const [localExported,setLocalExported]=useState(false);
+  const [exportCancelling,setExportCancelling]=useState(false);
   const [exportNotice,setExportNotice]=useState('');
   const [exportErrorDetails,setExportErrorDetails]=useState('');
   const [copiedErrorDetails,setCopiedErrorDetails]=useState(false);
@@ -1805,6 +1807,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     const controller=new AbortController();
     exportController.current=controller;
     setOfferSimpleExport(false);
+    setExportCancelling(false);
     setExportNotice('');
     setExportErrorDetails('');
     setCopiedErrorDetails(false);
@@ -1813,6 +1816,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     keepPreviewPaused.current=true;
     player?.pause();
     setLocalExported(false);setLocalExportProgress({stage:'preparing'});
+    const releaseExportGuards=acquireExportGuards();
     return action(async()=>{
       try {
         await persist();
@@ -1899,7 +1903,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           throw error;
         }
       } finally {
-        exportController.current=undefined;setLocalExportProgress(undefined);
+        releaseExportGuards();
+        exportController.current=undefined;setExportCancelling(false);setLocalExportProgress(undefined);
       }
     },false);
   }
@@ -2819,7 +2824,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           onPointerDownOutside={event=>event.preventDefault()}>
           <Dialog.Title>Exporting video</Dialog.Title>
           <Dialog.Description className="media-progress-description">Rendering on this device.</Dialog.Description>
-          <ExportProgressCard progress={exportProgress} onCancel={()=>exportController.current?.abort()} />
+          <ExportProgressCard progress={exportProgress} cancelling={exportCancelling} onCancel={()=>{setExportCancelling(true);exportController.current?.abort();}} />
           {problem && <p className="error" role="alert">{problem}</p>}
         </Dialog.Content>
       </Dialog.Portal>}

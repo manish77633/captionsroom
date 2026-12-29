@@ -74,7 +74,7 @@ import {
   type PersistedClipperClip,
   type PersistedClipperSession,
 } from '../preview/saved-captions';
-import { BrowserExportError, browserAnalyzeAudioEnergy, browserTrimClip, checkMainThreadExportPreflight, formatExportErrorDetails } from '../preview/browser-export/client';
+import { BrowserExportError, acquireExportGuards, browserAnalyzeAudioEnergy, browserTrimClip, checkMainThreadExportPreflight, formatExportErrorDetails } from '../preview/browser-export/client';
 import type { PreviewExportProgress } from '../editor/studio';
 import {
   captureVideoThumbnail,
@@ -894,6 +894,7 @@ export function ClipperWorkspace() {
       exportAbortRef.current = controller;
       setError('');
       setExportQueueRunning(true);
+      const releaseExportGuards = acquireExportGuards();
 
       // Mark queued
       setExportStates(prev => {
@@ -985,6 +986,7 @@ export function ClipperWorkspace() {
           }
         }
       } finally {
+        releaseExportGuards();
         setExportQueueRunning(false);
         exportAbortRef.current = null;
       }

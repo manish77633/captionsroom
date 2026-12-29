@@ -385,7 +385,9 @@ export function formatApproxEta(seconds: number | undefined): string | undefined
   const mins = Math.floor(rounded / 60);
   const secs = rounded % 60;
   if (mins >= 10 || secs < 5) return `~${mins}m`;
-  return `~${mins}m ${Math.round(secs / 5) * 5}s`;
+  const snappedSecs = Math.round(secs / 5) * 5;
+  if (snappedSecs >= 60) return `~${mins + 1}m`;
+  return `~${mins}m ${snappedSecs}s`;
 }
 
 /** Minimum FPS advantage required for Fast (720p30) to be auto-selected or labelled "Fast" over Balanced (1080p30). */

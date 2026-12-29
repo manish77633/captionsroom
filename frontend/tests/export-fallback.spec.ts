@@ -559,7 +559,7 @@ test('Step 3 does NOT retry low storage (QuotaExceededError)', async ({ page }, 
   faults.armExportFaults();
   await downloadBtn.click();
 
-  await expect(page.locator('.export-side-panel [role="alert"]')).toContainText(/quota/i, { timeout: 30_000 });
+  await expect(page.locator('.export-side-panel [role="alert"]')).toContainText(/storage|quota/i, { timeout: 30_000 });
   const { exportWorkers } = await readWorkerTelemetry(page);
   expect(exportWorkers).toHaveLength(1);
   expect(exportWorkers[0].terminated).toBe(true);
