@@ -1,5 +1,5 @@
 import { AccountEditor } from '../account-editor';
-export default async function Page({params,searchParams}:{params:Promise<{id:string}>;searchParams:Promise<{renderer?:string}>}){
-  const [{id},{renderer}]=await Promise.all([params,searchParams]);
-  return <AccountEditor id={id} legacyRenderer={renderer==='ffmpeg'}/>;
+export default async function Page({params}:{params:Promise<{id:string}>}){
+  const {id}=await params;
+  return <AccountEditor id={id}/>;
 }

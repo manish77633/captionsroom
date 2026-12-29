@@ -8,15 +8,12 @@ import { Redis } from 'ioredis';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import pino from 'pino';
 import { z } from 'zod';
-import { Project, Processing, User } from '../../shared/db.js';
-import {accountStorageUsage,acquireAccountQuota,releaseAccountQuota} from '../../shared/account-storage.js';
+import { Project, Processing } from '../../shared/db.js';
 import { storageEnv,redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
-import { editorSchema, exportSettings, exportedTemplates, language, queues, type QueueName } from '../../shared/editor.js';
-import { aspectDimensions, outputDimensions } from '../../shared/subtitles.js';
-import {clipDurationError,exportPolicies,renderFrameRate,type ExportTier} from '../../shared/export-policy.js';
-import { runMedia, download, upload, videoInputOptions, renderArguments, transcriptionAudio, writeCaptionRenderFiles } from './media.js';
-import { copyCaptionFonts } from './caption-fonts.js';
+import { language, queues, type QueueName } from '../../shared/editor.js';
+import {clipDurationError} from '../../shared/export-policy.js';
+import { runMedia, download, upload, videoInputOptions, transcriptionAudio } from './media.js';
 import { addAutoEmphasis } from '../../shared/caption-emphasis.js';
 import { createTranscriber, transcriptionEnv } from './transcription-provider.js';
 
@@ -40,11 +37,10 @@ const connection={...redisConnection(env.REDIS_URL),maxRetriesPerRequest:null};
 const root=resolve(env.TEMP_STORAGE_PATH);
 await mkdir(root,{recursive:true});
 const startupSignal=AbortSignal.timeout(10000);
-const [filters]=await Promise.all([
-  runMedia(env.FFMPEG_PATH,['-hide_banner','-filters'],root,startupSignal),
+await Promise.all([
+  runMedia(env.FFMPEG_PATH,['-version'],root,startupSignal),
   runMedia(env.FFPROBE_PATH,['-version'],root,startupSignal),
 ]);
-if(!/\bass\s+V->V\b/.test(filters)) throw new Error('FFmpeg must support the libass ass filter');
 await mongoose.connect(env.MONGODB_URI);
 
 type Probe={format:{duration:string;format_name:string};streams:Array<{
@@ -78,6 +74,13 @@ async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttem
   const created:string[]=[];
   let committed=false;
   try {
+    if(kind==='render'){
+      await Processing.updateOne({_id:jobId,status:{$in:['running','cancelling']}},[
+        {$set:{status:{$cond:[{$eq:['$status','cancelling']},'cancelled','failed']},active:false,
+          error:{$cond:[{$eq:['$status','cancelling']},'$$REMOVE','Open the project and export the MP4 in your browser.']}}},
+      ]);
+      return;
+    }
     const project=await Project.findById(record.project);
     if(!project) throw new Error('Missing project');
     if(kind==='cleanup') {
@@ -105,13 +108,13 @@ async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttem
     const cwd=dir;
     const source='source.media';
     const keyBase='users/'+project.owner+'/projects/'+project._id;
-    const ff=(args:string[],observe?:(seconds:number)=>void)=>runMedia(env.FFMPEG_PATH,
-      ['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,...args],cwd,signal,observe);
+    const ff=(args:string[])=>runMedia(env.FFMPEG_PATH,
+      ['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,...args],cwd,signal);
     async function put(file:string,key:string,type:string,disposition?:string) {
       created.push(key);
       return upload(s3,bucket,key,join(cwd,file),type,signal,disposition);
     }
-    await download(s3,bucket,kind==='render' ? String(record.snapshot.source) : project.source,join(cwd,source),signal);
+    await download(s3,bucket,project.source,join(cwd,source),signal);
     await progress(12);
     if(kind==='metadata') {
       const info:Probe=JSON.parse(await runMedia(env.FFPROBE_PATH,
@@ -166,42 +169,6 @@ async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttem
       if(!result.modifiedCount) throw new Error('Project was edited during transcription');
       committed=true;
     }
-    if(kind==='render') {
-      const settings=exportSettings.parse(record.snapshot);
-      const policy=exportPolicies[record.snapshot.tier as ExportTier];
-      const editor=editorSchema.parse(record.snapshot.editor);
-      const [width,height]=outputDimensions(...aspectDimensions(record.snapshot.width,record.snapshot.height,editor.aspectRatio),settings.resolution,policy?.maxShortEdge);
-      const outputFps=renderFrameRate(settings.fps,record.snapshot.fpsSource,policy?.maxFps);
-      const glassBlurLevels=await writeCaptionRenderFiles(cwd,editor,width,height);
-      await copyCaptionFonts(cwd);
-      let last=0;
-      await ff(renderArguments(source,width,height,settings.quality,true,false,false,editor.video,1,glassBlurLevels,undefined,outputFps,false,{reframe:Boolean(editor.aspectRatio)}),seconds=>{
-        const value=Math.min(89,Math.floor(15+seconds/record.snapshot.duration*74));
-        if(value>=last+3) {last=value;void progress(value).catch(()=>{});}
-      });
-      await progress(91);
-      const result=keyBase+'/exports/'+jobId+'.mp4';
-      const bytes=await put('render.mp4',result,'video/mp4','attachment; filename="captionroom.mp4"');
-      signal.throwIfAborted();
-      const used=exportedTemplates(editor);
-      const lease=await acquireAccountQuota(record.owner,30_000);
-      if(!lease) throw new Error('Account storage is being updated. Retry the export.');
-      try {
-        const [storage,user]=await Promise.all([
-          accountStorageUsage(record.owner),User.findById(record.owner).select('storageLimit').lean(),
-        ]);
-        if(!user || storage.bytes+storage.pendingBytes+bytes>user.storageLimit)
-          throw new Error('Storage allowance exceeded');
-        signal.throwIfAborted();
-        const saved=await Processing.updateOne({_id:jobId,status:'running'},{result,bytes,status:'completed',progress:100,active:false,
-          ...(used.length?{exportedTemplates:used}:{})});
-        if(!saved.modifiedCount) throw new Error('Rendering cancelled');
-        committed=true;
-      } finally {
-        await releaseAccountQuota(record.owner,lease).catch(()=>log.warn('Account quota lock could not be released'));
-      }
-      return;
-    }
     await Processing.updateOne({_id:jobId},{status:'completed',progress:100,active:false});
   } catch(error) {
     if(await Processing.exists({_id:jobId,status:'cancelling'})) {
@@ -211,7 +178,7 @@ async function processRecord(jobId:string,kind:QueueName,attempt:number,maxAttem
     const message=error instanceof Error && error.message==='Storage allowance exceeded' ? error.message :
       kind==='metadata' ? 'Unable to process this video. Check its format and duration.' :
       kind==='transcription' ? 'Could not generate subtitles. Try again shortly.' :
-      kind==='render' ? 'Video rendering failed. Retry the export.' : 'Media cleanup failed';
+      'Media cleanup failed';
     const retry=attempt<maxAttempts;
     await Processing.updateOne({_id:jobId},{status:retry?'retrying':'failed',active:retry,error:message});
     log.error({job:jobId,kind,error:error instanceof Error ? error.name : 'Error'},message);

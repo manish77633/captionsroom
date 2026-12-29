@@ -255,7 +255,7 @@ function JobTable({jobs,retry}:{jobs:Job[];retry?:(job:Job)=>void}) {
     <div key="owner">{job.owner?.email??'—'}{job.project?.name&&<small>{job.project.name}</small>}</div>,humanJob(job.kind),
     <Status key="status" value={job.status}/>,(job.progress??0)+'%',date(job.createdAt),
     <div key="details">{job.error?<details className="owner-job-error"><summary>Error details</summary><p>{job.error}</p></details>:'—'}
-      {retry&&job.status==='failed'&&['render','metadata'].includes(job.kind)&&<small><button type="button" onClick={()=>retry(job)}>Retry job</button></small>}</div>,
+      {retry&&job.status==='failed'&&job.kind==='metadata'&&<small><button type="button" onClick={()=>retry(job)}>Retry job</button></small>}</div>,
   ]}))}/>;
 }
 export function Jobs() {

@@ -122,7 +122,7 @@ for(const seconds of [30,60,150] as const){
           start:cue.start+start,end:cue.end+start,words:cue.words?.map(word=>({...word,start:word.start+start,end:word.end+start}))})));
       }
     }
-    await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+    await page.route('**/api/account',route=>route.fulfill({json:account}));
     const snapshot=await openAccountPreview(page,captions);
     await page.getByLabel('Choose local video').setInputFiles(input);
     await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
@@ -219,7 +219,7 @@ test('Liquid Glass and video filters survive browser export',async({page},testIn
   await mkdir(testInfo.outputDir,{recursive:true});
   const input=testInfo.outputPath('red.mp4');
   await ff(['-f','lavfi','-i','color=c=red:s=640x360:r=30:d=2','-c:v','libx264',input]);
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   const captions=[{id:'glass',text:'A new look',start:0,end:1.8}];
   const saved=await openAccountPreview(page,captions,{style:templates['Liquid Glass'],builtInTemplate:'Liquid Glass',captions});
   await page.getByLabel('Choose local video').setInputFiles(input);
@@ -246,7 +246,7 @@ test('advanced templates, ink loop, word pill, per-word styles and emojis export
     ...cue,
     words:cue.words?.map((word,wi)=>wi===0?{...word,style:{color:'#ff4466',emoji:'🔥',scale:1.15}}:word),
   }:cue);
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   await mkdir(testInfo.outputDir,{recursive:true});
   const file=testInfo.outputPath('advanced-captions.mp4');
   await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
@@ -272,14 +272,15 @@ test('clip transforms, audio volume, cleanup, and pitch-safe speed export direct
   test.setTimeout(90_000);
   const captions=demoCaptions.slice(0,1);
   const video={zoomX:115,zoomY:115,x:2,y:-2,rotation:0,flipX:true,flipY:false,left:2,right:2,top:0,bottom:0,softness:1,rounded:4,opacity:95,volume:65,muted:false};
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   await openAccountPreview(page,captions,{style:templates['Shadow plate'],builtInTemplate:'Shadow plate',video,captions});
   await mkdir(testInfo.outputDir,{recursive:true});
   const file=testInfo.outputPath('transform-source.mp4');
   await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
   await page.getByLabel('Choose local video').setInputFiles(file);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
-  await page.getByLabel('Playback speed').selectOption('1.5');
+  await page.getByRole('button',{name:'Playback speed',exact:true}).click();
+  await page.locator('.editor-select-options').getByRole('button',{name:'1.5×',exact:true}).click();
   const exportBtn=await exportControls(page);
   await page.getByLabel(/Export MP4 at 1.5× playback speed/).check();
   const pending=page.waitForEvent('download',{timeout:60_000});
@@ -298,7 +299,7 @@ test('clip transforms, audio volume, cleanup, and pitch-safe speed export direct
 test('basic browser export keeps the original advanced caption draft',async({page},testInfo)=>{
   const captions=demoCaptions.slice(0,1).map(cue=>({...cue,broll:{id:'vid-1',name:'clip.mp4',kind:'video' as const,mode:'cutaway' as const,start:cue.start,end:cue.end}}));
   const saved=await openAccountPreview(page,captions,{style:templates.Afterlight,builtInTemplate:'Afterlight',captions});
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   await mkdir(testInfo.outputDir,{recursive:true});
   const file=testInfo.outputPath('basic-captions.mp4');
   await ff(['-i',source,'-t','3','-vf','scale=360:-2','-c:v','libx264','-preset','ultrafast','-c:a','aac',file]);
@@ -323,7 +324,7 @@ test('unsupported caption effects fail without an FFmpeg request',async({page},t
   const captions=editorSchema.parse({style:templates['Shadow plate'],captions:demoCaptions.slice(0,1)}).captions.map(cue=>({
     ...cue,broll:{id:'vid-2',name:'clip.mp4',kind:'video' as const,mode:'cutaway' as const,start:cue.start,end:cue.end},
   }));
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   await openAccountPreview(page,captions,{style:templates['Shadow plate'],builtInTemplate:'Shadow plate',captions});
   const path=testInfo.outputPath('local.mp4');
   await mkdir(testInfo.outputDir,{recursive:true});
@@ -336,20 +337,12 @@ test('unsupported caption effects fail without an FFmpeg request',async({page},t
   await button.click();
   await expect(page.getByRole('alert').filter({hasText:/Re-attach/i})).toBeVisible();
   expect(ffmpegRequests).toEqual([]);
-  await page.getByRole('button',{name:'Open separate FFmpeg editor'}).click();
-  await expect(page).toHaveURL(/renderer=ffmpeg#export$/);
-  await expect(page.getByRole('button',{name:'Open browser editor'})).toBeVisible();
-  await page.route(`**/api/tab/*/projects/${fixtureProjectId}/local-exports?*`,async route=>{
-    const port=process.env.LOCAL_PREVIEW_PORT??'5001';
-    const token=readFileSync(new URL(`../../storage/local-render-access-${port}`,import.meta.url),'utf8');
-    await route.continue({url:new URL('/api/local-preview/render',route.request().url()).href,
-      headers:{...route.request().headers(),'x-captionroom-render-access':token}});
-  });
-  const legacy=await exportControls(page);
-  const download=page.waitForEvent('download',{timeout:40_000});
-  await legacy.click();
-  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
-  expect(ffmpegRequests).toHaveLength(1);
+  await expect(page.getByRole('button',{name:'Open separate FFmpeg editor'})).toHaveCount(0);
+  await page.goto('/editor/'+fixtureProjectId+'?renderer=ffmpeg');
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
+  await (await exportControls(page)).click();
+  await expect(page.getByRole('alert').filter({hasText:/Re-attach/i})).toBeVisible();
+  expect(ffmpegRequests).toEqual([]);
 });
 
 test('preview proxy, browser speech encoding and 4K 60 fps export',async({page},testInfo)=>{
@@ -358,7 +351,7 @@ test('preview proxy, browser speech encoding and 4K 60 fps export',async({page},
   const input=testInfo.outputPath('source.mp4');
   await ff(['-f','lavfi','-i','testsrc2=size=3840x2160:rate=60','-i',source,'-map','0:v:0','-map','1:a:0',
     '-t','3','-c:v','libx264','-threads','4','-preset','ultrafast','-c:a','aac',input]);
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   const draft=await openAccountPreview(page);
   const verifyUpload=await expectSpeechUpload(page,3);
   await page.getByLabel('Choose local video').setInputFiles(input);
@@ -387,7 +380,7 @@ test('150s Hindi speech uses browser audio for Generate and Sync',async({page},t
   const input=testInfo.outputPath('speech-source.mp4');
   await ff(['-stream_loop','-1','-i',source,'-t','150','-vf','scale=320:568,setsar=1',
     '-c:v','libx264','-preset','ultrafast','-c:a','aac',input]);
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   const draft=await openAccountPreview(page);
   const verifyUpload=await expectSpeechUpload(page,150);
   await page.getByLabel('Choose local video').setInputFiles(input);
@@ -455,7 +448,7 @@ test('native 150s 4K 60 fps browser export preserves timing',async({page},testIn
   const captions=marks.map((start,index)=>({id:`native-${index}`,start,end:start+.8,
     text:'Caption timing',timingSource:'aligned' as const,
     words:[{text:'Caption',start,end:start+.4},{text:'timing',start:start+.4,end:start+.8}]}));
-  await page.route('**/api/tab/*/account',route=>route.fulfill({json:account}));
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
   const draft=await openAccountPreview(page,editorSchema.shape.captions.parse(captions));
   await page.getByLabel('Choose local video').setInputFiles(input);
   // The original is immediately playable. The background proxy must not gate export.

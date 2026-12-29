@@ -28,77 +28,26 @@ const {app,close}=createApp(testEnv);
 afterAll(close);
 
 describe('API boundaries',()=>{
-  it('requires a verified ₹9 order for a Free MP4 and rejects a replayed or foreign purchase',async()=>{
-    const deployment=createApp({...testEnv,NODE_ENV:'development',RAZORPAY_KEY_ID:'rzp_test_example',
-      RAZORPAY_KEY_SECRET:'test-secret',RAZORPAY_WEBHOOK_SECRET:'test-webhook'});
-    const owner='0123456789abcdef01234567',project='0123456789abcdef01234568',job='0123456789abcdef01234569';
+  it('retires legacy export routes in both deployment modes',async()=>{
+    const owner='0123456789abcdef01234567';
     const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
-    const account={_id:owner,role:'user',storageLimit:1000000,emailVerifiedAt:new Date(),adminWebPlan:undefined as string|undefined};
-    let purchase:{_id:string;owner:string;orderId:string;paidAt?:Date}|undefined;
-    let captured=false;
-    let used=false;
-    let amountPaid=900;
-    const razorpay=vi.spyOn(globalThis,'fetch').mockImplementation(async (url,options)=>{
-      if(options?.method==='POST'){
-        const order=JSON.parse(String(options.body));
-        expect(order).toMatchObject({amount:900,currency:'INR',partial_payment:false});
-        return Response.json({id:'order_Example',receipt:order.receipt,amount:900,currency:'INR',amount_paid:0,status:'created'});
-      }
-      expect(String(url)).toMatch(/\/orders\/order_Example$/);
-      return Response.json({id:'order_Example',receipt:purchase?._id,amount:900,currency:'INR',amount_paid:captured?amountPaid:0,
-        status:captured?'paid':'attempted'});
-    });
-    const mocks=[razorpay,
-      vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never),
-      vi.spyOn(User,'findOne').mockResolvedValue(account as never),
-      vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never),
-      vi.spyOn(Project,'findOne').mockResolvedValue({_id:project,source:'example.mp4',duration:45,revision:0,editor:{}} as never),
-      vi.spyOn(Project,'exists').mockResolvedValue({_id:project} as never),
-      vi.spyOn(Project,'aggregate').mockResolvedValue([]),vi.spyOn(Processing,'aggregate').mockResolvedValue([]),
-      vi.spyOn(Processing,'countDocuments').mockResolvedValue(0),
-      vi.spyOn(Processing,'findOne').mockReturnValue({select:async()=>null} as never),
-      vi.spyOn(Processing,'exists').mockImplementation(()=>Promise.resolve(used?{_id:job}:null) as never),
-      vi.spyOn(Processing,'create').mockImplementation(value=>{
-        if((value as {exportPurchase?:string}).exportPurchase) used=true;
-        return Promise.resolve({_id:job}) as never;
-      }),
-      vi.spyOn(Subscription,'find').mockReturnValue({select:()=>({lean:async()=>[]})} as never),
-      vi.spyOn(ExportPurchase,'findOne').mockImplementation(()=>Promise.resolve(purchase) as never),
-      vi.spyOn(ExportPurchase,'create').mockImplementation(value=>{
-        const record=value as unknown as NonNullable<typeof purchase>;
-        purchase={...record,_id:String(record._id)};
-        return Promise.resolve(purchase) as never;
-      }),
-      vi.spyOn(ExportPurchase,'updateOne').mockImplementation(()=>{
-        if(purchase) purchase.paidAt=new Date();
-        return Promise.resolve({modifiedCount:1}) as never;
-      }),
-      vi.spyOn(ExportPurchase,'exists').mockImplementation(filter=>{
-        const query=filter as unknown as {_id:string;owner:string};
-        return Promise.resolve(purchase?.paidAt && purchase._id===query._id && purchase.owner===query.owner?{_id:purchase._id}:null) as never;
-      }),
-    ];
-    const post=(route:string)=>request(deployment.app).post('/api/projects/'+project+route).set('Origin',origin).set('Cookie','cr_access='+access);
-    const render=(purchaseId?:string)=>post('/exports').send({revision:0,resolution:'720',quality:'standard',fps:'30',purchaseId});
+    const session=vi.spyOn(Session,'exists').mockResolvedValue({_id:owner} as never);
+    const user=vi.spyOn(User,'findOne').mockResolvedValue({_id:owner,role:'user',emailVerifiedAt:new Date()} as never);
+    const create=vi.spyOn(Processing,'create');
     try {
-      expect((await render()).status).toBe(402);
-      const order=await post('/export-checkout').send({});
-      expect(order.body).toMatchObject({required:true,paid:false,orderId:'order_Example'});
-      expect((await render(order.body.id)).status).toBe(402);
-      captured=true;amountPaid=899;
-      expect((await post('/export-checkout').send({purchaseId:order.body.id})).body.paid).toBe(false);
-      expect((await render(order.body.id)).status).toBe(402);
-      amountPaid=900;
-      expect((await post('/export-checkout').send({purchaseId:order.body.id})).body).toMatchObject({paid:true,id:order.body.id});
-      expect((await render('0123456789abcdef01234560')).status).toBe(402);
-      expect((await render(order.body.id)).status).toBe(202);
-      expect((await render(order.body.id)).status).toBe(409);
-      account.adminWebPlan='web-creator';
-      expect((await render()).status).toBe(202);
-    } finally {
-      mocks.forEach(mock=>mock.mockRestore());
-      await deployment.close();
-    }
+      for(const accountPreview of [false,true]){
+        const deployment=createApp(testEnv,{accountPreview});
+        try {
+          for(const route of ['export-checkout','exports','local-exports']){
+            const response=await request(deployment.app).post('/api/projects/'+owner+'/'+route)
+              .set('Origin',origin).set('Cookie','cr_access='+access).send({});
+            expect(response.status).toBe(410);
+            expect(response.body.error).toContain('export the MP4 in your browser');
+          }
+        } finally {await deployment.close();}
+      }
+      expect(create).not.toHaveBeenCalled();
+    } finally {create.mockRestore();user.mockRestore();session.mockRestore();}
   });
 
   it('only lets administrators grant or remove a manual web plan',async()=>{
@@ -244,7 +193,7 @@ describe('API boundaries',()=>{
     }
   });
 
-  it('enforces plan-specific export and generation limits at the account API',async()=>{
+  it('enforces plan-specific generation limits at the account API',async()=>{
     const owner='0123456789abcdef01234567',project='0123456789abcdef01234569';
     const access=jwt.sign({sid:owner},testEnv.JWT_ACCESS_SECRET,{subject:owner});
     const deployment=createApp({...testEnv,RAZORPAY_KEY_ID:'rzp_test_key',RAZORPAY_KEY_SECRET:'unit-test-secret',RAZORPAY_WEBHOOK_SECRET:'test-webhook-secret'});
@@ -258,34 +207,15 @@ describe('API boundaries',()=>{
       vi.spyOn(Processing,'aggregate').mockResolvedValue([]),
       vi.spyOn(Subscription,'find').mockReturnValue({select:()=>({lean:async()=>tier==='free'?[]:[{plan:tier}]})} as never)];
     const post=(path:string)=>request(deployment.app).post('/api/projects/'+project+path).set('Origin',origin).set('Cookie','cr_access='+access);
-    const render=(resolution:string,quality:string,fps:string)=>post('/exports').send({resolution,quality,fps,revision:0});
     try {
-      expect((await render('4k','maximum','60')).status).toBe(403);
       media.duration=61;
-      expect((await render('720','standard','30')).status).toBe(422);
       expect((await post('/transcribe').send({spoken:'Hindi',script:'original'})).status).toBe(422);
       tier='web-creator';
-      media.duration=300;
-      expect((await render('4k','maximum','60')).status).toBe(403);
-      expect((await render('1080','high','60')).body.error).toBe('Storage allowance exceeded');
       media.duration=301;
-      expect((await render('1080','high','60')).status).toBe(422);
+      expect((await post('/transcribe').send({spoken:'Hindi',script:'original'})).status).toBe(422);
       tier='web-studio';
-      media.duration=900;
-      expect((await render('4k','maximum','60')).body.error).toBe('Storage allowance exceeded');
       media.duration=901;
-      expect((await render('4k','maximum','60')).status).toBe(422);
-      tier='free';
-      account.role='admin';
-      media.duration=901;
-      const adminCreate=vi.spyOn(Processing,'create').mockResolvedValue({_id:project} as never);
-      const adminLease=vi.spyOn(User,'updateOne').mockResolvedValue({modifiedCount:1} as never);
-      const adminExists=vi.spyOn(Project,'exists').mockResolvedValue({_id:project} as never);
-      try {
-        expect((await render('4k','maximum','60')).status).toBe(202);
-      } finally {
-        adminCreate.mockRestore();adminLease.mockRestore();adminExists.mockRestore();
-      }
+      expect((await post('/transcribe').send({spoken:'Hindi',script:'original'})).status).toBe(422);
     } finally {
       mocks.forEach(mock=>mock.mockRestore());
       await deployment.close();

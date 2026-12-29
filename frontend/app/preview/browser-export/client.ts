@@ -1,12 +1,15 @@
 import type { Editor } from '../../../../shared/editor';
-import { exportAllowed, type MediaLimits } from '../../../../shared/export-policy';
-import { subjectAccentCue } from '../../../../shared/subtitles';
+import { exportAllowed, exportPolicies, type MediaLimits } from '../../../../shared/export-policy';
+import { aspectDimensions, outputDimensions, subjectAccentCue } from '../../../../shared/subtitles';
 import type { PreviewExportExtras, PreviewExportProgress, PreviewExportSettings } from '../../editor/studio';
+import { checkMainThreadExportPreflight, detectBrowserExportFeatures, type PreflightResult } from './preflight';
+
+export { checkMainThreadExportPreflight, detectBrowserExportFeatures, type PreflightResult };
 
 export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,limits?:MediaLimits,
   _replacementAudio?:File,extras?:PreviewExportExtras){
   if(!limits) return 'Could not verify your export plan.';
-  if(limits.tier==='free' || limits.mp4PricePaise || settings.purchaseId) return 'Browser MP4 export requires Creator or Studio.';
+  if(limits.tier==='free' || limits.mp4PricePaise) return 'Browser MP4 export requires Creator or Studio.';
   if(!exportAllowed(limits.tier,settings)) return 'Your plan does not include these export settings.';
   if(!settings.simpleCaptions){
     if(editor.captions.some(cue=>subjectAccentCue(editor.style,cue)) && !extras?.subjectMask){
@@ -24,8 +27,10 @@ export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,
 export type BrowserCustomFont={family:string;bytes:ArrayBuffer};
 export type BrowserBrollAsset={id:string;kind:'image'|'video';blob:Blob};
 export type BrowserClipperAsset={id:string;kind:'audio'|'image'|'video';blob:Blob};
+export type BrowserExportMediaHint={width:number;height:number;duration:number;hasAudio?:boolean};
 type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
-  customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];clipperAssets?:BrowserClipperAsset[];replacementAudio?:Blob};
+  customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];clipperAssets?:BrowserClipperAsset[];replacementAudio?:Blob;
+  mediaHint?:BrowserExportMediaHint};
 type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number;framing?:import('../../../../shared/clipper-framing').ClipperFraming}|{kind:'analyze';file:Blob;binSeconds?:number};
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
 export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob} | {error:string};
@@ -34,19 +39,31 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     const worker=new Worker(new URL('./render.worker.ts',import.meta.url),{type:'module'});
+    let cancelTimeout:ReturnType<typeof setTimeout>|undefined;
     const cleanup=()=>{
+      clearTimeout(cancelTimeout);
       worker.terminate();
       signal.removeEventListener('abort',abort);
     };
-    const abort=()=>{cleanup();reject(signal.reason);};
+    const finishAbort=()=>{cleanup();reject(signal.reason);};
+    const abort=()=>{
+      if(request.kind!=='export'){finishAbort();return;}
+      worker.postMessage({kind:'cancel'});
+      cancelTimeout=setTimeout(finishAbort,3000);
+    };
     signal.addEventListener('abort',abort,{once:true});
     worker.onmessage=({data}:MessageEvent<BrowserExportResult>)=>{
-      if('progress' in data){report?.(data.progress);return;}
+      if('progress' in data){if(!signal.aborted) report?.(data.progress);return;}
+      if(signal.aborted){finishAbort();return;}
       cleanup();
       if('video' in data) resolve(data.video);
       else reject(new Error(data.error));
     };
-    const workerFailed=()=>{cleanup();reject(new Error('The browser media worker stopped.'));};
+    const workerFailed=()=>{
+      if(signal.aborted){finishAbort();return;}
+      cleanup();
+      reject(new Error('The browser media worker stopped.'));
+    };
     worker.onerror=workerFailed;
     worker.onmessageerror=workerFailed;
     try {worker.postMessage(request);} catch(error){cleanup();reject(error);}
@@ -68,7 +85,7 @@ type RecentRender={
 const renderReuseMs=120_000;
 let recentRender:RecentRender|undefined;
 
-function renderKey({file,subjectMask,replacementAudio,brollAssets=[],clipperAssets=[],customFonts=[],...options}:ExportRequest):RenderKey{
+function renderKey({file,subjectMask,replacementAudio,brollAssets=[],clipperAssets=[],customFonts=[],mediaHint:_mediaHint,...options}:ExportRequest):RenderKey{
   return {
     signature:JSON.stringify([options,
       brollAssets.map(({id,kind})=>[id,kind]),
@@ -118,13 +135,35 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
     return useRenderedFile(recentRender);
   }
 
+  // Step 1 pre-export check: verify WebCodecs, OffscreenCanvas, writable OPFS, and free browser storage before allocating temp files.
+  const policy=exportPolicies[request.tier];
+  let outWidth:number|undefined;
+  let outHeight:number|undefined;
+  if(request.mediaHint?.width && request.mediaHint?.height){
+    const [frameW,frameH]=aspectDimensions(request.mediaHint.width,request.mediaHint.height,request.editor.aspectRatio);
+    [outWidth,outHeight]=outputDimensions(frameW,frameH,request.settings.resolution,policy.maxShortEdge);
+  }
+  const preflight=await checkMainThreadExportPreflight({
+    width:outWidth,
+    height:outHeight,
+    duration:request.mediaHint?.duration,
+    speed:request.settings.speed,
+    quality:request.settings.quality,
+    hasAudio:!request.settings.omitAudio && request.mediaHint?.hasAudio!==false,
+    sourceBytes:request.file.size,
+  });
+  signal.throwIfAborted();
+  if(!preflight.ok) throw new Error(preflight.message);
+
   const directory=await navigator.storage.getDirectory();
   signal.throwIfAborted();
   const name='captionroom-render-'+crypto.randomUUID()+'.mp4';
   const destination=await directory.getFileHandle(name,{create:true});
   const remove=()=>{void directory.removeEntry(name).catch(()=>{});};
   try {
-    const video=await runWorker({...request,destination},signal,report);
+    const workerRequest={...request};
+    delete workerRequest.mediaHint;
+    const video=await runWorker({...workerRequest,destination},signal,report);
     signal.throwIfAborted();
     dropRecentRender();
     recentRender={key,video,remove,users:0};
@@ -188,6 +227,9 @@ export async function browserTrimClip(
   framing?:import('../../../../shared/clipper-framing').ClipperFraming,
 ){
   signal.throwIfAborted();
+  const preflight=await checkMainThreadExportPreflight();
+  signal.throwIfAborted();
+  if(!preflight.ok) throw new Error(preflight.message);
   const key=JSON.stringify([start,end,framing]);
   const clip=recentTrim?.source===file && recentTrim.key===key
     ? recentTrim.clip

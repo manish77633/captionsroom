@@ -245,9 +245,15 @@ export async function exportClipMp4InBrowser(params: {
 
   const url = URL.createObjectURL(trimmedFile);
   let trimmedDuration = safeRange.end - safeRange.start;
+  let trimmedWidth = 0;
+  let trimmedHeight = 0;
   try {
     const info = await readVideoMetadata(url);
     if (Number.isFinite(info.duration) && info.duration > 0) trimmedDuration = info.duration;
+    if (info.width > 0 && info.height > 0) {
+      trimmedWidth = info.width;
+      trimmedHeight = info.height;
+    }
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -290,6 +296,9 @@ export async function exportClipMp4InBrowser(params: {
       tier: limits.tier,
       customFonts,
       clipperAssets:exportEditor.clipperMedia?.length?await loadClipperMediaFiles(exportEditor):undefined,
+      mediaHint: trimmedWidth > 0 && trimmedHeight > 0
+        ? { width: trimmedWidth, height: trimmedHeight, duration: trimmedDuration }
+        : undefined,
     },
     p => onProgress({
       stage: p.stage,

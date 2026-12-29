@@ -60,7 +60,7 @@ import {
 } from '../../../shared/clipper';
 import { templates } from '../../../shared/editor';
 import { CaptionOverlay } from '../editor/caption-tools';
-import { captionRenderBlocks } from '../../../shared/subtitles';
+import { captionRenderBlocks, outputDimensions } from '../../../shared/subtitles';
 import { demoEditor, demoMedia } from '../preview/demo';
 import { readVideoMetadata } from '../preview/video-metadata';
 import {
@@ -74,7 +74,7 @@ import {
   type PersistedClipperClip,
   type PersistedClipperSession,
 } from '../preview/saved-captions';
-import { browserAnalyzeAudioEnergy, browserTrimClip } from '../preview/browser-export/client';
+import { browserAnalyzeAudioEnergy, browserTrimClip, checkMainThreadExportPreflight } from '../preview/browser-export/client';
 import type { PreviewExportProgress } from '../editor/studio';
 import {
   captureVideoThumbnail,
@@ -983,6 +983,40 @@ export function ClipperWorkspace() {
   }, [source, exportQueueRunning, stage]);
 
   const exportPolicy = exportPolicies[clipperMediaLimits.tier];
+  const [exportPreflight, setExportPreflight] = useState<{ key: string; error?: string; warning?: string }>();
+  const clipperPreflightKey = pendingExportIds.length && source
+    ? `${source.width}x${source.height}:${pendingExportIds.join(',')}:${exportOptions.resolution}:${exportOptions.quality}:${exportOptions.fps}`
+    : '';
+  useEffect(() => {
+    if (!clipperPreflightKey || !source) return;
+    let active = true;
+    const selected = pendingExportIds
+      .map(id => clips.find(c => c.id === id))
+      .filter((c): c is PersistedClipperClip => Boolean(c));
+    const maxClipDuration = selected.reduce((max, c) => Math.max(max, Math.max(0.25, c.end - c.start)), 0);
+    let outW: number | undefined;
+    let outH: number | undefined;
+    if (source.width > 0 && source.height > 0) {
+      [outW, outH] = outputDimensions(source.width, source.height, exportOptions.resolution, exportPolicy.maxShortEdge);
+    }
+    void checkMainThreadExportPreflight({
+      width: outW,
+      height: outH,
+      duration: maxClipDuration > 0 ? maxClipDuration : undefined,
+      quality: exportOptions.quality,
+      hasAudio: true,
+    }).then(result => {
+      if (!active) return;
+      setExportPreflight({
+        key: clipperPreflightKey,
+        error: result.ok ? undefined : result.message,
+        warning: result.ok ? result.warning : undefined,
+      });
+    });
+    return () => { active = false; };
+  }, [clipperPreflightKey, source, pendingExportIds, clips, exportOptions.resolution, exportOptions.quality, exportPolicy.maxShortEdge]);
+  const exportPreflightError = clipperPreflightKey && exportPreflight?.key === clipperPreflightKey ? exportPreflight.error : undefined;
+  const exportPreflightWarning = clipperPreflightKey && exportPreflight?.key === clipperPreflightKey ? exportPreflight.warning : undefined;
 
   const handleOpenInCaptionerClick = useCallback(
     (clip: PersistedClipperClip) => {
@@ -1142,9 +1176,11 @@ export function ClipperWorkspace() {
               {exportPolicy.qualities.map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
             </select>
           </label>
+          {exportPreflightWarning && !exportPreflightError && <p className="clipper-hint" role="status">{exportPreflightWarning}</p>}
+          {exportPreflightError && <p className="clipper-error" role="alert">{exportPreflightError}</p>}
           <div className="clipper-export-actions">
             <button type="button" className="clipper-btn" onClick={() => exportDialogRef.current?.close()}>Cancel</button>
-            <button type="submit" className="clipper-btn clipper-btn-primary" disabled={!pendingExportIds.length}>
+            <button type="submit" className="clipper-btn clipper-btn-primary" disabled={!pendingExportIds.length || Boolean(exportPreflightError)}>
               <Download size={15} /> {pendingExportIds.length > 1 ? `Export ${pendingExportIds.length} clips` : 'Export MP4'}
             </button>
           </div>

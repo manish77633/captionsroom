@@ -10,18 +10,18 @@ Captionroom is an in-house subtitle workspace for editors producing Hindi, Engli
 - Gemini transcription with language and script preferences and estimated segment and word timing.
 - Caption and word timing edits, advanced splits, per-caption styling, undo, redo, and autosave.
 - Explore caption presets, save personal templates, and position captions on the video.
-- Queue MP4 exports with resolution and quality settings, or download SRT, WebVTT, and ASS.
+- Export MP4 on the device with resolution, frame rate and quality settings, or download SRT, WebVTT, and ASS.
 - Account storage and Gemini usage, admin job summaries, expired upload cleanup, and stalled job recovery.
 
 ## Architecture
 
-Browser → Next.js → Express → MongoDB Atlas and Cloudflare R2. Express also queues work through Redis and BullMQ. The Node.js worker reads private media, sends extracted audio to Gemini, and renders MP4 with FFmpeg and libass.
+Studio and Clipper render MP4 in a browser worker using WebCodecs and Mediabunny. The original video and the finished MP4 stay on the device. The API handles accounts, project metadata and speech transcription. Redis, FFmpeg and Cloudflare R2 support legacy media processing and access to existing cloud media.
 
 | Directory | Responsibility |
 | --- | --- |
 | frontend | App Router pages, Tailwind and CSS, React Query, Zustand, Radix controls |
 | backend | Express API, auth, account, project ownership, signed URLs and job submission |
-| worker | FFprobe, FFmpeg, Gemini provider, rendering and media cleanup |
+| worker | Legacy media preparation, transcription and media cleanup |
 | shared | Mongoose models, configuration, Zod editor contracts and subtitle serialization |
 | infrastructure | Reverse proxy and example R2 bucket CORS |
 
@@ -38,7 +38,7 @@ Open [Captionroom locally](http://localhost:3000) or [try the editor with a samp
 
 Open [the sample editor](http://localhost:3000/preview) without an account. Sign in and open Studio to choose a local video. Studio keeps the video in this browser, sends extracted speech for transcription, and renders MP4 on this device. Open a draft created with the previous cloud editor and choose the original video from your device to continue editing. Run `npm run e2e` for the browser suite after installing its browser dependencies.
 
-To render a local Studio project, run the frontend, account preview API, and local renderer. The renderer accepts browser-playable video within the account's clip limit and the 500 MiB request limit. It binds to loopback. Set `FFMPEG_PATH` and `FFPROBE_PATH` in the ignored `.env.preview` file if the executables are outside PATH.
+To export MP4 from a local Studio project, run the frontend and account API. The browser checks the project's export allowance and downloads the finished file directly.
 
 The editor opens the 44-second portrait Mr Finance reel with bundled Gemini captions.
 
@@ -54,7 +54,7 @@ To opt into Deepgram Nova-3 Multilingual, set `TRANSCRIPTION_PROVIDER=deepgram` 
 
 ## Configure the full stack
 
-Install FFmpeg with libass and ensure both `ffmpeg` and `ffprobe` are on PATH, or set the corresponding absolute paths in the worker environment. Install the fonts listed in the worker Dockerfile for comparable local exports.
+The optional legacy media worker and local media helpers use `ffmpeg` and `ffprobe`. Add them to PATH or set their absolute paths in the corresponding service environment.
 
 ```powershell
 Copy-Item frontend/.env.example frontend/.env.local

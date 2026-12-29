@@ -3,16 +3,15 @@
 import {clipperMediaLimits} from '../../../shared/clipper-plan';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewExportProgress, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
+import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
 import { useQueryClient } from '@tanstack/react-query';
 import {useRouter} from 'next/navigation';
 import {loginLink} from '../../../shared/auth-destination';
-import { ApiError,accountRequest,api,hasSeenAccount,message } from '../api';
+import { ApiError,accountRequest,api,message } from '../api';
 import { notifyGenerationUsage } from '../generation-notify';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes, localPreviewMaxMiB } from '../../../shared/local-preview';
 import type { Editor } from '../../../shared/editor';
 import { applyClipperTemplateToAll, loadClipperMediaFiles, loadPreviewVideo, loadSavedCaptions, saveCaptions, saveLocalProjectEdit, savePreviewVideo, syncClipperClipEditor, videoFingerprint, type SavedPreviewVideo } from './saved-captions';
-import {tabApiUrl} from '../tab-session';
 import { demoMedia, landingDemoEditor } from './demo';
 import { readVideoMetadata } from './video-metadata';
 import {clipDurationError,exportPolicies,type MediaLimits} from '../../../shared/export-policy';
@@ -26,7 +25,6 @@ const embeddedDemoEditor={
   style:{...landingDemoEditor.style,background:'#111729',backgroundOpacity:1},
 };
 const localPreview=process.env.NODE_ENV==='development';
-const browserModeEnabled=localPreview && process.env.NEXT_PUBLIC_BROWSER_MP4_PROTOTYPE==='1';
 const browserBetaLimits:MediaLimits={tier:'free',clipSeconds:exportPolicies.free.clipSeconds};
 
 async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
@@ -35,61 +33,12 @@ async function readSampleVideo(signal:AbortSignal):Promise<Blob>{
   return await response.blob();
 }
 
-function requestExport(url:string,data:FormData,report:(progress:PreviewExportProgress)=>void,signal:AbortSignal):Promise<Blob>{
-  return new Promise((resolve,reject)=>{
-    signal.throwIfAborted();
-    const id=crypto.randomUUID(), request=new XMLHttpRequest();
-    const statusController=new AbortController();
-    let polling=false, receiving=false, timer:ReturnType<typeof setInterval>|undefined;
-    const abort=()=>request.abort();
-    const poll=async()=>{
-      if(polling || receiving) return;
-      polling=true;
-      try {
-        const response=await fetch('/api/local-preview/render-progress/'+id,{signal:statusController.signal,cache:'no-store'});
-        if(response.ok){
-          const progress=await response.json() as PreviewExportProgress;
-          if(!receiving && !statusController.signal.aborted) report(progress);
-        }
-      } catch { /* The upload response reports export failures. */ }
-      finally {polling=false;}
-    };
-    const transferPercent=(event:ProgressEvent)=>event.lengthComputable?Math.floor(event.loaded/event.total*100):undefined;
-    request.open('POST',url);
-    request.setRequestHeader('X-Render-Id',id);
-    request.responseType='blob';
-    request.upload.onprogress=event=>report({stage:'uploading',percent:transferPercent(event)});
-    request.upload.onload=()=>{report({stage:'preparing'});void poll();timer=setInterval(()=>void poll(),750);};
-    request.onprogress=event=>{
-      if(request.status!==200) return;
-      receiving=true;
-      report({stage:'downloading',percent:transferPercent(event)});
-    };
-    request.onload=()=>{
-      const blob=request.response as Blob;
-      if(request.status===200 && blob?.type.startsWith('video/mp4')){resolve(blob);return;}
-      void blob?.text().then(body=>{
-        let detail:string|undefined;
-        try {detail=JSON.parse(body).error;} catch { /* The proxy can return HTML. */ }
-        reject(new Error(detail || (request.status>=500?'The local renderer stopped responding. Try again or use 720p at Standard quality.':`Export failed (HTTP ${request.status}).`)));
-      },reject);
-      if(!blob) reject(new Error('The local renderer returned an empty response.'));
-    };
-    request.onerror=()=>reject(new Error('Connection to the local renderer was interrupted. Try the export again.'));
-    request.onabort=()=>reject(signal.reason ?? new DOMException('Export cancelled','AbortError'));
-    request.onloadend=()=>{clearInterval(timer);statusController.abort();signal.removeEventListener('abort',abort);};
-    signal.addEventListener('abort',abort,{once:true});
-    report({stage:'uploading',percent:0});
-    request.send(data);
-  });
-}
-
 type AccountSnapshot={revision:number;editor:Editor;mediaKey?:string};
-export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,browserBeta,embedded,storageScopeOverride,clipperClipId}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits;legacyRenderer?:boolean;browserBeta?:boolean;embedded?:boolean;storageScopeOverride?:string;clipperClipId?:string}){
-  const browserOnly=Boolean(browserBeta || (browserModeEnabled && !legacyRenderer));
+export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedded,storageScopeOverride,clipperClipId}: {scope?:string;snapshot?:AccountSnapshot;mediaLimits?:MediaLimits;browserBeta?:boolean;embedded?:boolean;storageScopeOverride?:string;clipperClipId?:string}){
+  const browserOnly=Boolean(browserBeta || scope);
   const storageScope=embedded ? undefined : storageScopeOverride ?? scope ?? (browserBeta?'captionroom-browser-beta':undefined);
   const [accountLimits,setAccountLimits]=useState<MediaLimits>();
-  const limits=clipperClipId?clipperMediaLimits:!scope && browserBeta?(accountLimits??browserBetaLimits):mediaLimits;
+  const limits=clipperClipId?clipperMediaLimits:!scope?(accountLimits??browserBetaLimits):mediaLimits;
   useEffect(()=>{
     if(scope || !browserBeta || embedded) return;
     const controller=new AbortController();
@@ -164,8 +113,10 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
     };
   },[selection]);
   useEffect(()=>{
+    // A second 4K decoder for the background proxy can crash Chromium during export.
     if(!browserOnly || !selection || rendering || transcribing || proxyRef.current?.id===selection.media.id ||
-      Math.max(selection.media.width,selection.media.height)<=640) return;
+      Math.max(selection.media.width,selection.media.height)<=640 ||
+      selection.media.width*selection.media.height>=3840*1600) return;
     const controller=new AbortController();
     void import('./browser-export/client').then(({browserMedia})=>browserMedia('proxy',selection.file,controller.signal)).then(blob=>{
       if(controller.signal.aborted) return;
@@ -254,108 +205,59 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
     await api('/projects/'+scope+(keep?'/archive':''),keep?'POST':'DELETE');
   }
 
-  async function requireAnonymousPreview(){
-    const signedIn=await api('/account').then(()=>true,error=>{
-      if(error instanceof ApiError&&error.status===401) return false;
-      if(!hasSeenAccount()) return false;
-      throw new Error('Could not verify your account. Reopen your project from Studio and try again.');
-    });
-    if(signedIn) throw new Error('Open a project from Studio to save generations and MP4 exports to your account.');
-  }
-
   const exportVideo:PreviewExporter=async(editor,media,settings,onProgress,signal,replacementAudio,extras)=>{
     setRendering(true);
     try {
-      if(!scope && !browserBeta) await requireAnonymousPreview();
       const selectedFile=selection?.media.id===media.id?selection.file:undefined;
-      const filename=(selection?.file.name.replace(/\.[^./\\]+$/,'') || 'mr-finance-demo')+'-captioned.mp4';
-      let rendered:Blob;
-      let release:(()=>void)|undefined;
-      if(browserOnly){
-        if(!selectedFile) throw new Error('Import a local video before exporting.');
-        const [{browserExport,browserExportIssue},current]=await Promise.all([
-          import('./browser-export/client'),
-          clipperClipId?clipperMediaLimits:!scope && browserBeta
-            ? accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits??browserBetaLimits,()=>browserBetaLimits)
-            : accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits),
-        ]);
-        signal.throwIfAborted();
-        if(!current) throw new Error('Could not verify your export plan.');
-        const exportEditor=settings.simpleCaptions?compatibleBrowserCaptions(editor):editor;
-        const issue=browserExportIssue(exportEditor,settings,current,replacementAudio,settings.simpleCaptions?undefined:extras);
-        if(issue){
-          const compatibleIssue=browserExportIssue(compatibleBrowserCaptions(editor),{...settings,simpleCaptions:true},current,replacementAudio);
-          if(!settings.simpleCaptions && !compatibleIssue) throw new BrowserCaptionExportError(issue);
-          throw new Error(issue);
-        }
-        const customFonts=settings.simpleCaptions || !extras?.customFontFiles?.length
-          ? undefined
-          : await Promise.all(extras.customFontFiles.map(async fontFile=>({
-            family:fontFile.name.replace(/\.(ttf|otf)$/i,''),
-            bytes:await fontFile.arrayBuffer(),
-          })));
-        const brollAssets=settings.simpleCaptions || !extras?.brollFiles?.size
-          ? undefined
-          : editor.captions.flatMap(cue=>{
-            const broll=cue.broll;
-            const blob=broll?extras.brollFiles?.get(broll.id):undefined;
-            return broll && blob?[{id:broll.id,kind:broll.kind,blob}]:[];
-          });
-        const result=await browserExport({
-          kind:'export',file:selectedFile,editor:exportEditor,settings,maxSeconds:current.clipSeconds,tier:current.tier,
-          customFonts,
-          subjectMask:settings.simpleCaptions?undefined:extras?.subjectMask,
-          brollAssets,
-          clipperAssets:exportEditor.clipperMedia?.length?await loadClipperMediaFiles(exportEditor):undefined,
-          replacementAudio:settings.omitAudio || editor.video?.muted?undefined:replacementAudio,
-        },onProgress,signal);
-        rendered=result.video;
-        release=result.release;
-      } else {
-        rendered=await exportWithFfmpeg(selectedFile,filename);
+      if(!selectedFile) throw new Error('Import a local video before exporting.');
+      const filename=selectedFile.name.replace(/\.[^./\\]+$/,'')+'-captioned.mp4';
+      const [{browserExport,browserExportIssue},current]=await Promise.all([
+        import('./browser-export/client'),
+        clipperClipId?clipperMediaLimits:!scope
+          ? accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits??browserBetaLimits,()=>browserBetaLimits)
+          : accountRequest<{mediaLimits?:MediaLimits}>('/account',{signal}).then(r=>r.mediaLimits),
+      ]);
+      signal.throwIfAborted();
+      if(!current) throw new Error('Could not verify your export plan.');
+      const exportEditor=settings.simpleCaptions?compatibleBrowserCaptions(editor):editor;
+      const issue=browserExportIssue(exportEditor,settings,current,replacementAudio,settings.simpleCaptions?undefined:extras);
+      if(issue){
+        const compatibleIssue=browserExportIssue(compatibleBrowserCaptions(editor),{...settings,simpleCaptions:true},current,replacementAudio);
+        if(!settings.simpleCaptions && !compatibleIssue) throw new BrowserCaptionExportError(issue);
+        throw new Error(issue);
       }
-      if(signal.aborted){release?.();signal.throwIfAborted();}
-      const url=URL.createObjectURL(rendered);
+      const customFonts=settings.simpleCaptions || !extras?.customFontFiles?.length
+        ? undefined
+        : await Promise.all(extras.customFontFiles.map(async fontFile=>({
+          family:fontFile.name.replace(/\.(ttf|otf)$/i,''),
+          bytes:await fontFile.arrayBuffer(),
+        })));
+      const brollAssets=settings.simpleCaptions || !extras?.brollFiles?.size
+        ? undefined
+        : editor.captions.flatMap(cue=>{
+          const broll=cue.broll;
+          const blob=broll?extras.brollFiles?.get(broll.id):undefined;
+          return broll && blob?[{id:broll.id,kind:broll.kind,blob}]:[];
+        });
+      const result=await browserExport({
+        kind:'export',file:selectedFile,editor:exportEditor,settings,maxSeconds:current.clipSeconds,tier:current.tier,
+        customFonts,
+        subjectMask:settings.simpleCaptions?undefined:extras?.subjectMask,
+        brollAssets,
+        clipperAssets:exportEditor.clipperMedia?.length?await loadClipperMediaFiles(exportEditor):undefined,
+        replacementAudio:settings.omitAudio || editor.video?.muted?undefined:replacementAudio,
+        mediaHint:{width:media.width,height:media.height,duration:media.duration,hasAudio:media.audio},
+      },onProgress,signal);
+      if(signal.aborted){result.release();signal.throwIfAborted();}
+      const url=URL.createObjectURL(result.video);
       const anchor=document.createElement('a');
       anchor.href=url;
       anchor.download=filename;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      setTimeout(()=>{URL.revokeObjectURL(url);release?.();},30000);
+      setTimeout(()=>{URL.revokeObjectURL(url);result.release();},30000);
     } finally {setRendering(false);}
-
-    async function exportWithFfmpeg(selectedFile:File|undefined,filename:string){
-      const configured=await fetch('/api/local-preview/health',{signal}).then(async response=>response.ok && (await response.json()).available===true,()=>false).catch(()=>false);
-      signal.throwIfAborted();
-      if(!configured) throw new Error('Start the local renderer with npm run preview:render, or sign in to export through the cloud worker.');
-      const file=selectedFile ?? await readSampleVideo(signal);
-      const data=new FormData();
-      data.set('video',file,selection?.file.name || 'mr-finance-demo.mp4');
-      if(replacementAudio && !settings.omitAudio && !editor.video?.muted) data.set('audio',replacementAudio);
-      if(extras?.customFontFiles?.length){
-        for(const fontFile of extras.customFontFiles) data.append('customFont',fontFile,fontFile.name);
-      }
-      if(extras?.subjectMask) data.set('subjectMask',extras.subjectMask,'subject-mask.mp4');
-      if(extras?.brollFiles?.size){
-        for(const [id,brollFile] of extras.brollFiles) data.set(`broll:${id}`,brollFile,brollFile.name);
-      }
-      const {purchaseId,...renderSettings}=settings;
-      data.set('settings',JSON.stringify({editor,...renderSettings}));
-      let target='/api/local-preview/render';
-      if(scope){
-        await api('/account');
-        target=(await tabApiUrl('/projects/'+scope+'/local-exports'))+'?'+new URLSearchParams({name:filename,...(purchaseId?{purchaseId}:{})});
-      }
-      const rendered=await requestExport(target,data,onProgress,signal);
-      signal.throwIfAborted();
-      if(scope){
-        void client.invalidateQueries({queryKey:['exports']});
-        void client.invalidateQueries({queryKey:['account-activity']});
-        void client.invalidateQueries({queryKey:['admin']});
-      }
-      return rendered;
-    }
   };
 
   const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
@@ -503,10 +405,8 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,legacyRenderer,brow
     {storageScope && !restoring && <input ref={fileInput} type="file" aria-label="Choose local video" accept="video/mp4,video/webm,video/quicktime,.mov,.m4v,.mkv" hidden
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
-      <StudioPreview key={pendingPreview?.id || selection?.media.id || (showSample?'sample':'empty')} media={pendingPreview??selection?.media??(embedded?landingDemoMedia:undefined)} embedded={embedded} mediaLimits={limits} empty={!pendingPreview && !selection && !showSample} exportProjectId={scope} onExport={!pendingPreview && (browserBeta || (scope && localPreview))?exportVideo:undefined}
+      <StudioPreview key={pendingPreview?.id || selection?.media.id || (showSample?'sample':'empty')} media={pendingPreview??selection?.media??(embedded?landingDemoMedia:undefined)} embedded={embedded} mediaLimits={limits} empty={!pendingPreview && !selection && !showSample} onExport={!pendingPreview && (browserBeta || scope)?exportVideo:undefined}
         browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={!pendingPreview && browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
-        rendererLink={browserModeEnabled && scope && !browserBeta?{href:`/editor/${scope}${browserOnly?'?renderer=ffmpeg':''}#export`,
-          label:browserOnly?'Open separate FFmpeg editor':'Open browser editor'}:undefined}
         onTranscribe={!pendingPreview && (scope || clipperClipId) && (localPreview || browserBeta)?transcribeVideo:undefined} onRequestGeneration={storageScope?undefined:openStudio}
         onAlign={!pendingPreview && localPreview && !browserBeta?alignVideo:undefined}
         onGenerateMask={browserOnly || localPreview?generateSubjectMask:undefined}

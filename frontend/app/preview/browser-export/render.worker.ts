@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, Conversion, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, VideoSampleSink, WAVE, WavOutputFormat } from 'mediabunny';
+import { ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, Conversion, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, Mp4OutputFormat, NullTarget, OggOutputFormat, Output, Quality, StreamTarget, VideoSample, VideoSampleSink, VideoSampleSource, WAVE, WavOutputFormat } from 'mediabunny';
 
 async function mixTrack(input:Input,pcm:Float32Array[],sampleRate:number,offset:number,start:number,length:number,gain:number,required=false,fadeIn=0,fadeOut=0){
   const track=await input.getPrimaryAudioTrack();
@@ -79,10 +79,22 @@ import {
 import { speechSampleRate, speechWav, maxBrowserMediaSeconds } from '../../../../shared/browser-speech';
 import type { BrowserExportRequest, BrowserExportResult } from './client';
 import { clipperCrop } from '../../../../shared/clipper-framing';
+import {
+  checkExportStorageSpace,
+  ensureAacAudioEncoderSupport,
+  estimatedExportBytes,
+  probeVideoDecoderSupport,
+  probeVideoEncoderSupport,
+} from './preflight';
 
 const worker=self as DedicatedWorkerGlobalScope;
 const send=(result:BrowserExportResult)=>worker.postMessage(result);
-const exportQuality={standard:new Quality('medium'),high:new Quality('high'),maximum:new Quality('very-high')};
+// Use bitrate-based VBR so WebCodecs picks hardware NVENC/QSV/VideoToolbox encoders instead of falling back to CPU quantizer mode.
+const exportQuality={
+  standard:new Quality({quality:'medium',preferBitrate:true,bitrateMode:'variable'}),
+  high:new Quality({quality:'high',preferBitrate:true,bitrateMode:'variable'}),
+  maximum:new Quality({quality:'very-high',preferBitrate:true,bitrateMode:'variable'}),
+};
 
 type OverlayCanvas=NonNullable<Awaited<ReturnType<CanvasSink['getCanvas']>>>;
 type OverlayDecoder={input:Input;sink:CanvasSink;lastTime:number;frames?:ReturnType<CanvasSink['canvases']>;
@@ -166,33 +178,7 @@ function roundedPath(ctx:OffscreenCanvasRenderingContext2D,x:number,y:number,w:n
   ctx.roundRect(x,y,w,h,r);
 }
 
-async function pickVideoEncoderOptions(width:number,height:number,fps:number):Promise<{
-  hardwareAcceleration:HardwareAcceleration;
-  fullCodecString?:string;
-}>{
-  const is4k=width*height>=3840*1600;
-  const is4k60=is4k && fps>30;
-  const highLoad=width*height>=1920*1080 || fps>=50;
-  if(!highLoad || typeof VideoEncoder==='undefined' || typeof VideoEncoder.isConfigSupported!=='function'){
-    return {hardwareAcceleration:'no-preference'};
-  }
-  const accelOrder:HardwareAcceleration[]=['prefer-hardware','no-preference','prefer-software'];
-  const codecs=is4k60?['avc1.640034','avc1.4d0034']:is4k?['avc1.640033','avc1.4d0033']:['avc1.64002a'];
-  const bitrate=Math.round(Math.min(60_000_000,Math.max(4_000_000,width*height*fps*0.08)));
-  for(const hardwareAcceleration of accelOrder){
-    for(const codec of codecs){
-      try {
-        const res=await VideoEncoder.isConfigSupported({codec,width,height,framerate:fps,bitrate,hardwareAcceleration});
-        if(res.supported){
-          return is4k?{hardwareAcceleration,fullCodecString:codec}:{hardwareAcceleration};
-        }
-      } catch { /* Probe next candidate. */ }
-    }
-  }
-  return {hardwareAcceleration:'no-preference'};
-}
-
-async function render(request:BrowserExportRequest){
+async function render(request:BrowserExportRequest,signal:AbortSignal){
   using input=new Input({source:new BlobSource(request.file),formats:ALL_FORMATS});
   const [picture,audio]=await Promise.all([input.getPrimaryVideoTrack(),input.getPrimaryAudioTrack()]);
   const duration=await input.computeDuration([picture,audio].filter(track=>track!==null));
@@ -247,6 +233,22 @@ async function render(request:BrowserExportRequest){
       Math.max(2,Math.round(firstCrop.height/2)*2),
     ):undefined;
     const frameContext=frame?.getContext('2d');
+    const trimWidth=frame?.width??sourceWidth;
+    const trimHeight=frame?.height??sourceHeight;
+    const [trimDec,trimEnc,audioCodec]=await Promise.all([
+      probeVideoDecoderSupport(await picture.getDecoderConfig()),
+      probeVideoEncoderSupport({width:trimWidth,height:trimHeight,fps:30,quality:'high'}),
+      audio?audio.getCodec():Promise.resolve(null),
+    ]);
+    if(!trimDec.supported) throw new Error(trimDec.message);
+    if(!trimEnc.supported) throw new Error(trimEnc.message);
+    if(hasAudio && audioCodec!=='aac'){
+      const aacCheck=await ensureAacAudioEncoderSupport({
+        sampleRate:audio?.sampleRate || 48000,
+        numberOfChannels:audio?.numberOfChannels || 2,
+      });
+      if(!aacCheck.supported) throw new Error(aacCheck.message);
+    }
     const trimmed=await Conversion.init({
       input,
       output,
@@ -254,13 +256,14 @@ async function render(request:BrowserExportRequest){
       trim:{start:trimStart,end:trimEnd},
       video:{
         codec:'avc',
-        quality:new Quality('high'),
+        quality:exportQuality.high,
         keyFrameInterval:2,
+        hardwareAcceleration:trimEnc.hardwareAcceleration,
         allowTransformationMetadata:false,
         ...(framing && frame && frameContext ? {
           processedWidth:frame.width,
           processedHeight:frame.height,
-          process:(sample:import('mediabunny').VideoSample)=>{
+          process:(sample:VideoSample)=>{
             const crop=clipperCrop(sample.displayWidth,sample.displayHeight,framing,trimStart+sample.timestamp);
             frameContext.clearRect(0,0,frame.width,frame.height);
             sample.draw(frameContext,crop.x,crop.y,crop.width,crop.height,0,0,frame.width,frame.height);
@@ -268,7 +271,7 @@ async function render(request:BrowserExportRequest){
           },
         } : {}),
       },
-      audio:hasAudio?{codec:'aac',quality:new Quality('high')}:{discard:true},
+      audio:hasAudio?(audioCodec==='aac'?{codec:'aac'}:{codec:'aac',quality:new Quality('high')}):{discard:true},
       showWarnings:false,
     });
     if(!trimmed.isValid || trimmed.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
@@ -282,7 +285,11 @@ async function render(request:BrowserExportRequest){
       send({progress:{stage:percent>=100?'finalizing':'rendering',percent:Math.min(99,percent)}});
     };
     send({progress:{stage:'rendering',percent:0}});
-    await trimmed.execute();
+    const cancelTrim=()=>{void trimmed.cancel().catch(()=>{});};
+    signal.throwIfAborted();
+    signal.addEventListener('abort',cancelTrim,{once:true});
+    try {await trimmed.execute();}
+    finally {signal.removeEventListener('abort',cancelTrim);}
     if(!target.buffer) throw new Error('The browser produced no trimmed MP4 data.');
     return new Blob([target.buffer],{type:'video/mp4'});
   }
@@ -312,7 +319,7 @@ async function render(request:BrowserExportRequest){
     const target=new BufferTarget();
     const output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
     const proxy=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
-      video:{codec:'avc',width,height,fit:'fill',quality:new Quality('low'),frameRate:duration>60?24:30,
+      video:{codec:'avc',width,height,fit:'fill',quality:new Quality({quality:'low',preferBitrate:true,bitrateMode:'variable'}),frameRate:duration>60?24:30,
         keyFrameInterval:2,allowTransformationMetadata:false},
       audio:{codec:'aac'},showWarnings:false});
     if(!proxy.isValid || proxy.discardedTracks.length) throw new Error('A lower-resolution preview is unavailable for this clip.');
@@ -346,7 +353,6 @@ async function render(request:BrowserExportRequest){
   if(filter!=='none' && !('filter' in context)) throw new Error('This browser cannot export video filters.');
 
   const targetFps=Math.max(1,frameRate??(sourceFps||30));
-  const encoderOptions=await pickVideoEncoderOptions(width,height,targetFps);
   const glassScale=Math.min(width,height)>=1080?.25:.5;
   let glassCanvas:OffscreenCanvas|undefined;
   let glassCtx:OffscreenCanvasRenderingContext2D|null|undefined;
@@ -453,6 +459,7 @@ async function render(request:BrowserExportRequest){
 
   const hasMask=Boolean(maskSink && fgCanvas && fgCtx && alphaCanvas && alphaCtx);
 
+  let nextCueIndex=0;
   const buildLayer=(captions:Caption[])=>captionRenderBlocks(editor.style,captions,duration)
     .flatMap(cue=>templateDisplayCues(editor.style,cue))
     .flatMap(positionedCaptionLayers)
@@ -465,6 +472,7 @@ async function render(request:BrowserExportRequest){
       const words=captionPlaybackWords(caption,layout.style);
       const gradient=risingGradientSlots(layout.style,layout.lines,layout.fontSize,layout.lineHeight);
       return {
+        cueIndex:nextCueIndex++,
         caption,
         ...layout,
         words,
@@ -472,7 +480,8 @@ async function render(request:BrowserExportRequest){
         effects:captionEffectLayers(layout.style,height),
         shadowStyle:captionShadow(layout.style,height),
       };
-    });
+    })
+    .sort((a,b)=>a.caption.start-b.caption.start);
 
   const behindSource=hasMask?editor.captions.flatMap(cue=>{
     const resolved=resolveCaptionStyle(editor.style,cue);
@@ -486,7 +495,14 @@ async function render(request:BrowserExportRequest){
 
   const behindCues=buildLayer(behindSource);
   const frontCues=buildLayer(frontSource);
-  const allCues=[...behindCues,...frontCues];
+  const allCues=[...behindCues,...frontCues].sort((a,b)=>a.caption.start-b.caption.start);
+  const staticCues=new Set(frontCues.filter(({caption,style,words})=>
+    [undefined,'phrase','word','reveal','wordPill'].includes(style.appearance) &&
+    !style.templateId && !style.decoration && !style.displayLayout?.startsWith('stack') &&
+    (!style.transitionIn || style.transitionIn==='none') &&
+    (!style.transitionOut || style.transitionOut==='none') &&
+    (!style.transitionHold || style.transitionHold==='none') &&
+    (caption.words??words).every(({style:word})=>!word?.emoji && !word?.motionIn && !word?.motionOut && !word?.motionHold)));
 
   const faces=new Map<string,FontFace>();
   const facePrefixes=new Map<string,string>();
@@ -572,6 +588,41 @@ async function render(request:BrowserExportRequest){
   }));
 
   type CueEntry=typeof allCues[number];
+  type CueCursor={index:number;lastTime:number};
+  const makeCueCursor=():CueCursor=>({index:0,lastTime:-Infinity});
+  const advanceCueCursor=(cues:CueEntry[],cursor:CueCursor,time:number)=>{
+    if(time<cursor.lastTime) cursor.index=0;
+    cursor.lastTime=time;
+    while(cursor.index<cues.length && cues[cursor.index].caption.end<=time) cursor.index++;
+  };
+  const hasActiveCueAt=(cues:CueEntry[],cursor:CueCursor,time:number)=>{
+    if(!cues.length) return false;
+    advanceCueCursor(cues,cursor,time);
+    for(let i=cursor.index;i<cues.length && cues[i].caption.start<=time;i++){
+      if(time<cues[i].caption.end) return true;
+    }
+    return false;
+  };
+  const renderBehindCursor=makeCueCursor();
+  const renderFrontCursor=makeCueCursor();
+  const plainCueCursor=makeCueCursor();
+  const reuseCueCursor=makeCueCursor();
+
+  // Reusable tightly-cropped caption sprite pool: avoids re-rasterizing identical text/stroke/shadow on 4K frames.
+  type CaptionSprite={
+    key:string;
+    canvas:OffscreenCanvas;
+    ctx:OffscreenCanvasRenderingContext2D;
+    dx:number;
+    dy:number;
+    w:number;
+    h:number;
+    lastUsed:number;
+  };
+  const spritePool:CaptionSprite[]=[];
+  let spriteTick=0;
+  const MAX_SPRITES=4;
+
   const drawCue=(item:CueEntry,time:number)=>{
     const {caption,words,style,fontSize,lineHeight,letterSpacing,stroke,x,y,maxWidth,gradient}=item;
     const rising=style.appearance==='editorialRise'?style.risingWords:undefined;
@@ -589,8 +640,21 @@ async function render(request:BrowserExportRequest){
     const anchor=style.alignment==='center'?.5:style.alignment==='right'?1:0;
     const baseRunFont=cssFont(style.font,rising&&style.bold&&!style.fontWeight?700:captionFontWeight(style),style.italic,fontSize);
     const gap=measureWidth(baseRunFont,' ',letterSpacing)+item.wordSpacing;
+    const stacked=style.displayLayout?.startsWith('stack');
+    const shadow=item.shadowStyle;
+    const boxMetrics=captionBoxMetrics(style,fontSize);
+
+    let canCache=!glass && style.decoration!=='inkLoop' &&
+      Math.abs(paint.opacity-1)<1e-4 &&
+      paint.offset===0 && paint.offsetX===0 &&
+      paint.scale===1 && (paint.blur??0)<=0.05;
+    const opTokens:string[]=[];
+    let hasEmoji=false;
+    let maxWordScale=1;
+
     const measuredLines=paint.lines.map((line,rowIndex)=>{
       let advance=0;
+      const nextRow=stacked?words[paint.lines[rowIndex+1]?.[0]?.index]?.start:undefined;
       const runs=line.map((run,colIndex)=>{
         const active=run.index===current;
         const stored=caption.words?.[run.index];
@@ -600,6 +664,7 @@ async function render(request:BrowserExportRequest){
         const useEmphasisStyle=active || Boolean(effect);
         const runFamily=captionRunFont(run.text,typo,useEmphasisStyle);
         const wordScale=(wordOverride?.scale??1)*Math.max(active?style.emphasisScale??1:1,effect?.scale??1);
+        if(wordScale>maxWordScale) maxWordScale=wordScale;
         const weight=rising&&style.bold&&!wordOverride?.fontWeight?700:captionFontWeight(typo,runFamily,useEmphasisStyle);
         const wordFontSize=fontSize*wordScale;
         const runFont=cssFont(runFamily,weight,typo.italic,wordFontSize);
@@ -608,7 +673,42 @@ async function render(request:BrowserExportRequest){
         const pose=wordPose(style.arc??0,wordOverride?.tilt??0,colIndex,line.length,fontSize);
         const entry=rising?editorialWordMotion(words[run.index],time,style.transitionDuration,rising)
           :captionWordMotion(style,words[run.index],time,Boolean(effect));
-        const positioned={...run,text,active,useEmphasisStyle,width:w,offset:advance,pose,wordFontSize,runFont,effect,typo,wordOverride,entry};
+        const light=glass?glassWordPaint(style,glass,words[run.index],time):undefined;
+        const motion=wordPresentation(words[run.index],time,nextRow);
+        const revealOp=captionWordRevealOpacity(style,words[run.index],time,active);
+        const spotOp=rising?.spotlight && run.index!==spotlightWord?.58:(useEmphasisStyle?1:style.inactiveWordOpacity??1);
+        const baseOp=style.appearance==='colorSweep' && entry ? entry.opacity
+          : (light?.opacity??(spotOp*(entry?.opacity??revealOp)));
+        const wordOpacity=opacity*baseOp*motion.opacity;
+        if(run.index<=paint.revealed){
+          if(wordOverride?.emoji){
+            hasEmoji=true;
+            const wStart=words[run.index]?.start??caption.start;
+            if(time-wStart<0.22) canCache=false;
+          }
+          if(canCache){
+            const entrySettled=!entry || (
+              entry.offset===0 &&
+              entry.scale===1 &&
+              (entry.blur??0)<=0.05 &&
+              (
+                Math.abs(entry.opacity-1)<1e-4 ||
+                entry.opacity<=0.002 ||
+                (style.appearance==='colorSweep' && Math.abs(entry.opacity-(style.inactiveWordOpacity??.26))<1e-4) ||
+                (style.appearance==='springPop' && Math.abs(entry.opacity-.85)<1e-4)
+              )
+            );
+            const motionSettled=motion.x===0 && motion.y===0 && motion.scale===1 &&
+              (motion.blur??0)<=0.05 &&
+              (Math.abs(motion.opacity-1)<1e-4 || Math.abs(motion.opacity-.3)<1e-4);
+            if(!entrySettled || !motionSettled || Math.abs(revealOp-1)>1e-4){
+              canCache=false;
+            } else if(Math.abs(wordOpacity-opacity)>1e-3){
+              opTokens.push(`${run.index}:${Math.round(wordOpacity*1000)}`);
+            }
+          }
+        }
+        const positioned={...run,text,active,useEmphasisStyle,width:w,offset:advance,pose,wordFontSize,runFont,effect,typo,wordOverride,entry,light,motion,wordOpacity};
         advance+=w+gap;
         return positioned;
       });
@@ -620,6 +720,217 @@ async function render(request:BrowserExportRequest){
         rowIndex,
       };
     });
+
+    const paintCueBody=(targetCtx:OffscreenCanvasRenderingContext2D)=>{
+      targetCtx.textAlign='start';
+      targetCtx.textBaseline='middle';
+      targetCtx.letterSpacing=`${letterSpacing}px`;
+      if(lineBox && measuredLines.some(line=>line.runs.some(run=>run.index<=paint.revealed))){
+        const boxLeft=Math.min(...measuredLines.map(line=>line.left))-boxMetrics.padX;
+        const boxW=Math.max(...measuredLines.map(line=>line.width))+2*boxMetrics.padX;
+        const boxH=lineHeight*measuredLines.length+2*boxMetrics.padY;
+        const boxTop=-boxH/2;
+        targetCtx.save();
+        targetCtx.globalAlpha=opacity*style.backgroundOpacity;
+        targetCtx.fillStyle=style.background;
+        roundedPath(targetCtx,boxLeft,boxTop,boxW,boxH,boxMetrics.radius);
+        targetCtx.fill();
+        targetCtx.restore();
+      }
+      for(const {runs,left,center} of measuredLines){
+        if(!runs.some(run=>run.index<=paint.revealed)) continue;
+        for(const run of runs){
+          if(run.index>paint.revealed) continue;
+          const wordOpacity=run.wordOpacity;
+          if(wordOpacity<=0.002) continue;
+          const start=left+run.offset;
+          const {entry,light,motion,pose}=run;
+          const wordCenterX=start+run.width/2+motion.x*fontSize;
+          const wordCenterY=center+pose.offset+(entry?entry.offset*fontSize:0)+motion.y*fontSize;
+          const wordX=-run.width/2;
+
+          targetCtx.save();
+          targetCtx.translate(wordCenterX,wordCenterY);
+          if(pose.angle) targetCtx.rotate(pose.angle*Math.PI/180);
+          const sx=entry?entry.scale:1;
+          const sy=sx*motion.scale;
+          if(sx!==1 || sy!==1) targetCtx.scale(sx,sy);
+          targetCtx.font=run.runFont;
+
+          // Word pill, per-word box, or template chip fill/outline.
+          const pillAlpha=style.backgroundOpacity||.94;
+          if(run.active && pillWord){
+            const pX=style.boxPaddingX!==undefined?boxMetrics.padX:fontSize*.22;
+            const pY=style.boxPaddingY!==undefined?boxMetrics.padY:run.wordFontSize*.08;
+            const pR=style.boxRadius!==undefined?boxMetrics.radius:fontSize*.24;
+            targetCtx.save();
+            targetCtx.globalAlpha=opacity*pillAlpha;
+            targetCtx.fillStyle=style.background;
+            roundedPath(targetCtx,wordX-pX,-run.wordFontSize*.5-pY,run.width+pX*2,run.wordFontSize+pY*2,pR);
+            targetCtx.fill();
+            targetCtx.restore();
+          } else if(run.wordOverride?.background){
+            targetCtx.save();
+            targetCtx.globalAlpha=wordOpacity;
+            targetCtx.fillStyle=run.wordOverride.background;
+            roundedPath(targetCtx,wordX-fontSize*.18,-run.wordFontSize*.54,run.width+fontSize*.36,run.wordFontSize*1.08,fontSize*.2);
+            targetCtx.fill();
+            targetCtx.restore();
+          } else if(run.effect?.chip==='fill' && run.effect.border){
+            targetCtx.save();
+            targetCtx.globalAlpha=wordOpacity;
+            targetCtx.fillStyle=run.effect.border;
+            roundedPath(targetCtx,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
+            targetCtx.fill();
+            targetCtx.restore();
+          } else if(run.effect?.chip==='outline' && run.effect.border){
+            targetCtx.save();
+            targetCtx.globalAlpha=wordOpacity;
+            targetCtx.strokeStyle=run.effect.border;
+            targetCtx.lineWidth=Math.max(1,fontSize*.04);
+            roundedPath(targetCtx,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
+            targetCtx.stroke();
+            targetCtx.restore();
+          }
+
+          const filters:string[]=[];
+          const totalBlur=(paint.blur??0)+(entry?.blur??0)+(motion.blur??0);
+          if(totalBlur>.05) filters.push(`blur(${totalBlur.toFixed(2)}px)`);
+          if(rising?.shadow) filters.push('drop-shadow(0 1px 8px rgba(0,0,0,.55))');
+          if(filters.length && 'filter' in targetCtx) targetCtx.filter=filters.join(' ');
+
+          const wordColor=run.active
+            ?(run.wordOverride?.highlightColor??run.wordOverride?.color??light?.color??run.effect?.color??(style.highlightColor??style.color))
+            :(run.wordOverride?.color??light?.color??run.effect?.color??style.color);
+
+          for(const effect of item.effects){
+            targetCtx.globalAlpha=wordOpacity*effect.opacity;
+            targetCtx.fillStyle=effect.color;
+            if(effect.radius){
+              targetCtx.shadowColor=effect.color;
+              targetCtx.shadowBlur=effect.radius;
+            }
+            targetCtx.fillText(run.text,wordX+effect.x,effect.y);
+            targetCtx.shadowBlur=0;
+            targetCtx.shadowColor='transparent';
+          }
+          targetCtx.globalAlpha=wordOpacity;
+          const slot=rising?.fill==='gradient'?gradient.get(run.index):undefined;
+          if(slot && rising){
+            const rad=rising.angle*Math.PI/180;
+            const halfW=slot.width/2,halfH=slot.height/2;
+            const grad=targetCtx.createLinearGradient(
+              -Math.sin(rad)*halfW,Math.cos(rad)*halfH,
+              Math.sin(rad)*halfW,-Math.cos(rad)*halfH,
+            );
+            grad.addColorStop(0,style.color);
+            grad.addColorStop(1,rising.color2);
+            targetCtx.fillStyle=grad;
+          } else {
+            targetCtx.fillStyle=wordColor;
+          }
+          if(!lineBox && style.shadow){
+            targetCtx.shadowOffsetX=shadow.x;
+            targetCtx.shadowOffsetY=shadow.y;
+            targetCtx.shadowColor=shadow.color+Math.round(shadow.opacity*255).toString(16).padStart(2,'0');
+          }
+          if(!lineBox && stroke){
+            targetCtx.strokeStyle=style.outlineColor;
+            targetCtx.lineWidth=stroke*2;
+            targetCtx.lineJoin='round';
+            targetCtx.strokeText(run.text,wordX,0);
+          }
+          targetCtx.fillText(run.text,wordX,0);
+          if('filter' in targetCtx) targetCtx.filter='none';
+          targetCtx.shadowBlur=0;
+          targetCtx.shadowOffsetX=0;
+          targetCtx.shadowOffsetY=0;
+          targetCtx.shadowColor='transparent';
+          const drawUnderline=run.wordOverride?.underline ?? (run.effect?.underline || (run.useEmphasisStyle?(style.emphasisUnderline??style.underline):style.underline));
+          if(drawUnderline){
+            targetCtx.fillStyle=wordColor;
+            targetCtx.fillRect(wordX,run.wordFontSize*.37,run.width,Math.max(1,run.wordFontSize*.045));
+          }
+
+          // Animated emoji pop badge above the word.
+          const emoji=run.wordOverride?.emoji;
+          if(emoji){
+            const wStart=words[run.index]?.start??caption.start;
+            const popT=Math.max(0,Math.min(1,(time-wStart)/.22));
+            const popEase=1-(1-popT)**3;
+            const eScale=.5+.5*popEase;
+            const eLift=(1-popEase)*6;
+            const eSize=Math.max(16,fontSize*.95);
+            targetCtx.save();
+            targetCtx.translate(0,-run.wordFontSize*.65-eSize*.45+eLift);
+            targetCtx.scale(eScale,eScale);
+            targetCtx.globalAlpha=opacity*Math.min(1,popT*1.6);
+            targetCtx.font=`400 ${eSize}px ${EMOJI_FALLBACK}`;
+            targetCtx.textAlign='center';
+            targetCtx.shadowColor='rgba(0,0,0,.5)';
+            targetCtx.shadowBlur=6;
+            targetCtx.fillText(emoji,0,0);
+            targetCtx.restore();
+          }
+          targetCtx.restore();
+        }
+      }
+    };
+
+    // Fast path: reuse a tightly-cropped sprite for settled caption states instead of re-rasterizing text every frame.
+    if(canCache){
+      const spriteKey=`${item.cueIndex}|${current}|${paint.revealed}|${spotlightWord}|${measuredLines.length}|${opTokens.join(',')}`;
+      const hit=spritePool.find(entry=>entry.key===spriteKey);
+      if(hit){
+        hit.lastUsed=++spriteTick;
+        context.drawImage(hit.canvas,0,0,hit.w,hit.h,hit.dx,hit.dy,hit.w,hit.h);
+        return;
+      }
+      const maxEffectX=item.effects.reduce((m,e)=>Math.max(m,Math.abs(e.x)+e.radius*2.5),0);
+      const maxEffectY=item.effects.reduce((m,e)=>Math.max(m,Math.abs(e.y)+e.radius*2.5),0);
+      const minLeft=Math.min(...measuredLines.map(l=>l.left));
+      const maxRight=Math.max(...measuredLines.map(l=>l.left+l.width));
+      const halfH=lineHeight*measuredLines.length/2;
+      const padX=Math.ceil(Math.max(boxMetrics.padX,fontSize*.75)+stroke*2+Math.abs(shadow.x)+maxEffectX+24);
+      const padY=Math.ceil(Math.max(boxMetrics.padY,fontSize*maxWordScale*.95)+(hasEmoji?fontSize*2.1:0)+stroke*2+Math.abs(shadow.y)+maxEffectY+Math.abs(style.arc??0)*fontSize*.03+24);
+      const dx=Math.max(0,Math.floor(x+minLeft-padX));
+      const dy=Math.max(0,Math.floor(y-halfH-padY));
+      const right=Math.min(width,Math.ceil(x+maxRight+padX));
+      const bottom=Math.min(height,Math.ceil(y+halfH+padY));
+      const sw=right-dx,sh=bottom-dy;
+      if(sw>0 && sh>0){
+        let slot:CaptionSprite|undefined;
+        if(spritePool.length<MAX_SPRITES){
+          const sc=new OffscreenCanvas(sw,sh);
+          const sctx=sc.getContext('2d');
+          if(sctx){
+            slot={key:'',canvas:sc,ctx:sctx,dx:0,dy:0,w:0,h:0,lastUsed:0};
+            spritePool.push(slot);
+          }
+        } else {
+          slot=spritePool.reduce((oldest,entry)=>entry.lastUsed<oldest.lastUsed?entry:oldest,spritePool[0]);
+          if(slot.canvas.width<sw || slot.canvas.height<sh){
+            slot.canvas.width=Math.max(slot.canvas.width,sw);
+            slot.canvas.height=Math.max(slot.canvas.height,sh);
+          }
+        }
+        if(slot){
+          slot.ctx.clearRect(0,0,sw,sh);
+          slot.ctx.save();
+          slot.ctx.translate(x-dx,y-dy);
+          paintCueBody(slot.ctx);
+          slot.ctx.restore();
+          slot.key=spriteKey;
+          slot.dx=dx;
+          slot.dy=dy;
+          slot.w=sw;
+          slot.h=sh;
+          slot.lastUsed=++spriteTick;
+          context.drawImage(slot.canvas,0,0,sw,sh,dx,dy,sw,sh);
+          return;
+        }
+      }
+    }
 
     context.save();
     context.translate(x+paint.offsetX,y+paint.offset);
@@ -684,167 +995,7 @@ async function render(request:BrowserExportRequest){
       context.restore();
     }
 
-    const shadow=item.shadowStyle;
-    const stacked=style.displayLayout?.startsWith('stack');
-    const boxMetrics=captionBoxMetrics(style,fontSize);
-    if(lineBox && measuredLines.some(line=>line.runs.some(run=>run.index<=paint.revealed))){
-      const boxLeft=Math.min(...measuredLines.map(line=>line.left))-boxMetrics.padX;
-      const boxW=Math.max(...measuredLines.map(line=>line.width))+2*boxMetrics.padX;
-      const boxH=lineHeight*measuredLines.length+2*boxMetrics.padY;
-      const boxTop=-boxH/2;
-      context.save();
-      context.globalAlpha=opacity*style.backgroundOpacity;
-      context.fillStyle=style.background;
-      roundedPath(context,boxLeft,boxTop,boxW,boxH,boxMetrics.radius);
-      context.fill();
-      context.restore();
-    }
-    for(const {runs,left,center,rowIndex} of measuredLines){
-      if(!runs.some(run=>run.index<=paint.revealed)) continue;
-      const nextRow=stacked?words[paint.lines[rowIndex+1]?.[0]?.index]?.start:undefined;
-      for(const run of runs){
-        if(run.index>paint.revealed) continue;
-        const start=left+run.offset;
-        const light=glass?glassWordPaint(style,glass,words[run.index],time):undefined;
-        const motion=wordPresentation(words[run.index],time,nextRow);
-        const revealOp=captionWordRevealOpacity(style,words[run.index],time,run.active);
-        const spotOp=rising?.spotlight && run.index!==spotlightWord?.58:(run.useEmphasisStyle?1:style.inactiveWordOpacity??1);
-        const entry=run.entry;
-        const baseOp=style.appearance==='colorSweep' && entry ? entry.opacity
-          : (light?.opacity??(spotOp*(entry?.opacity??revealOp)));
-        const wordOpacity=opacity*baseOp*motion.opacity;
-        if(wordOpacity<=0.002) continue;
-        const pose=run.pose;
-        const wordCenterX=start+run.width/2+motion.x*fontSize;
-        const wordCenterY=center+pose.offset+(entry?entry.offset*fontSize:0)+motion.y*fontSize;
-        const wordX=-run.width/2;
-
-        context.save();
-        context.translate(wordCenterX,wordCenterY);
-        if(pose.angle) context.rotate(pose.angle*Math.PI/180);
-        const sx=entry?entry.scale:1;
-        const sy=sx*motion.scale;
-        if(sx!==1 || sy!==1) context.scale(sx,sy);
-        context.font=run.runFont;
-
-        // Word pill, per-word box, or template chip fill/outline.
-        const pillAlpha=style.backgroundOpacity||.94;
-        if(run.active && pillWord){
-          const pX=style.boxPaddingX!==undefined?boxMetrics.padX:fontSize*.22;
-          const pY=style.boxPaddingY!==undefined?boxMetrics.padY:run.wordFontSize*.08;
-          const pR=style.boxRadius!==undefined?boxMetrics.radius:fontSize*.24;
-          context.save();
-          context.globalAlpha=opacity*pillAlpha;
-          context.fillStyle=style.background;
-          roundedPath(context,wordX-pX,-run.wordFontSize*.5-pY,run.width+pX*2,run.wordFontSize+pY*2,pR);
-          context.fill();
-          context.restore();
-        } else if(run.wordOverride?.background){
-          context.save();
-          context.globalAlpha=wordOpacity;
-          context.fillStyle=run.wordOverride.background;
-          roundedPath(context,wordX-fontSize*.18,-run.wordFontSize*.54,run.width+fontSize*.36,run.wordFontSize*1.08,fontSize*.2);
-          context.fill();
-          context.restore();
-        } else if(run.effect?.chip==='fill' && run.effect.border){
-          context.save();
-          context.globalAlpha=wordOpacity;
-          context.fillStyle=run.effect.border;
-          roundedPath(context,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
-          context.fill();
-          context.restore();
-        } else if(run.effect?.chip==='outline' && run.effect.border){
-          context.save();
-          context.globalAlpha=wordOpacity;
-          context.strokeStyle=run.effect.border;
-          context.lineWidth=Math.max(1,fontSize*.04);
-          roundedPath(context,wordX-fontSize*.14,-run.wordFontSize*.54,run.width+fontSize*.28,run.wordFontSize*1.08,fontSize*.15);
-          context.stroke();
-          context.restore();
-        }
-
-        const filters:string[]=[];
-        const totalBlur=(paint.blur??0)+(entry?.blur??0)+(motion.blur??0);
-        if(totalBlur>.05) filters.push(`blur(${totalBlur.toFixed(2)}px)`);
-        if(rising?.shadow) filters.push('drop-shadow(0 1px 8px rgba(0,0,0,.55))');
-        if(filters.length && 'filter' in context) context.filter=filters.join(' ');
-
-        const wordColor=run.active
-          ?(run.wordOverride?.highlightColor??run.wordOverride?.color??light?.color??run.effect?.color??(style.highlightColor??style.color))
-          :(run.wordOverride?.color??light?.color??run.effect?.color??style.color);
-
-        for(const effect of item.effects){
-          context.globalAlpha=wordOpacity*effect.opacity;
-          context.fillStyle=effect.color;
-          if(effect.radius){
-            context.shadowColor=effect.color;
-            context.shadowBlur=effect.radius;
-          }
-          context.fillText(run.text,wordX+effect.x,effect.y);
-          context.shadowBlur=0;
-          context.shadowColor='transparent';
-        }
-        context.globalAlpha=wordOpacity;
-        const slot=rising?.fill==='gradient'?gradient.get(run.index):undefined;
-        if(slot && rising){
-          const rad=rising.angle*Math.PI/180;
-          const halfW=slot.width/2,halfH=slot.height/2;
-          const grad=context.createLinearGradient(
-            -Math.sin(rad)*halfW,Math.cos(rad)*halfH,
-            Math.sin(rad)*halfW,-Math.cos(rad)*halfH,
-          );
-          grad.addColorStop(0,style.color);
-          grad.addColorStop(1,rising.color2);
-          context.fillStyle=grad;
-        } else {
-          context.fillStyle=wordColor;
-        }
-        if(!lineBox && style.shadow){
-          context.shadowOffsetX=shadow.x;
-          context.shadowOffsetY=shadow.y;
-          context.shadowColor=shadow.color+Math.round(shadow.opacity*255).toString(16).padStart(2,'0');
-        }
-        if(!lineBox && stroke){
-          context.strokeStyle=style.outlineColor;
-          context.lineWidth=stroke*2;
-          context.lineJoin='round';
-          context.strokeText(run.text,wordX,0);
-        }
-        context.fillText(run.text,wordX,0);
-        if('filter' in context) context.filter='none';
-        context.shadowBlur=0;
-        context.shadowOffsetX=0;
-        context.shadowOffsetY=0;
-        context.shadowColor='transparent';
-        const drawUnderline=run.wordOverride?.underline ?? (run.effect?.underline || (run.useEmphasisStyle?(style.emphasisUnderline??style.underline):style.underline));
-        if(drawUnderline){
-          context.fillStyle=wordColor;
-          context.fillRect(wordX,run.wordFontSize*.37,run.width,Math.max(1,run.wordFontSize*.045));
-        }
-
-        // Animated emoji pop badge above the word.
-        const emoji=run.wordOverride?.emoji;
-        if(emoji){
-          const wStart=words[run.index]?.start??caption.start;
-          const popT=Math.max(0,Math.min(1,(time-wStart)/.22));
-          const popEase=1-(1-popT)**3;
-          const eScale=.5+.5*popEase;
-          const eLift=(1-popEase)*6;
-          const eSize=Math.max(16,fontSize*.95);
-          context.save();
-          context.translate(0,-run.wordFontSize*.65-eSize*.45+eLift);
-          context.scale(eScale,eScale);
-          context.globalAlpha=opacity*Math.min(1,popT*1.6);
-          context.font=`400 ${eSize}px ${EMOJI_FALLBACK}`;
-          context.textAlign='center';
-          context.shadowColor='rgba(0,0,0,.5)';
-          context.shadowBlur=6;
-          context.fillText(emoji,0,0);
-          context.restore();
-        }
-        context.restore();
-      }
-    }
+    paintCueBody(context);
 
     // Ink loop ribbon trace decoration (Afterlight / Ribbon Trace).
     if(style.decoration==='inkLoop' && visible){
@@ -870,7 +1021,7 @@ async function render(request:BrowserExportRequest){
 
   // Pre-decode subject mask frames in timestamp order lazily as frames progress.
   const maskCanvasCache={time:-1,ready:false};
-  const drawForegroundSubject=async(sample:import('mediabunny').VideoSample,time:number)=>{
+  const drawForegroundSubject=async(sample:VideoSample,time:number)=>{
     if(!maskSink || !fgCanvas || !fgCtx || !alphaCanvas || !alphaCtx) return;
     if(Math.abs(time-maskCanvasCache.time)>.04 || !maskCanvasCache.ready){
       const wrapped=await maskSink.getCanvas(time);
@@ -890,9 +1041,14 @@ async function render(request:BrowserExportRequest){
     context.drawImage(fgCanvas,0,0,width,height);
   };
 
-  const renderFrame=async(sample:import('mediabunny').VideoSample,time=sample.timestamp)=>{
-    context.fillStyle='#000';
-    context.fillRect(0,0,width,height);
+  const coversCanvas=!transformed && filter==='none' &&
+    drawX<=0.5 && drawY<=0.5 && drawX+drawWidth>=width-0.5 && drawY+drawHeight>=height-0.5;
+
+  const renderFrame=async(sample:VideoSample,time=sample.timestamp)=>{
+    if(!coversCanvas){
+      context.fillStyle='#000';
+      context.fillRect(0,0,width,height);
+    }
     if(transformed && clip && clipCanvas && clipCtx && clipMaskCanvas && clipMaskCtx){
       clipCtx.clearRect(0,0,width,height);
       sample.draw(clipCtx,drawX,drawY,drawWidth,drawHeight);
@@ -978,10 +1134,12 @@ async function render(request:BrowserExportRequest){
       context.restore();
     }
 
-    if(hasMask){
+    if(hasMask && behindCues.length){
+      advanceCueCursor(behindCues,renderBehindCursor,time);
       let drewBehind=false;
-      for(const item of behindCues){
-        if(time>=item.caption.start && time<item.caption.end){
+      for(let i=renderBehindCursor.index;i<behindCues.length && behindCues[i].caption.start<=time;i++){
+        const item=behindCues[i];
+        if(time<item.caption.end){
           drawCue(item,time);
           drewBehind=true;
         }
@@ -989,152 +1147,464 @@ async function render(request:BrowserExportRequest){
       if(drewBehind) await drawForegroundSubject(sample,time);
     }
 
-    for(const item of frontCues){
-      if(time>=item.caption.start && time<item.caption.end) drawCue(item,time);
+    if(frontCues.length){
+      advanceCueCursor(frontCues,renderFrontCursor,time);
+      for(let i=renderFrontCursor.index;i<frontCues.length && frontCues[i].caption.start<=time;i++){
+        const item=frontCues[i];
+        if(time<item.caption.end) drawCue(item,time);
+      }
     }
     return canvas;
   };
 
-  const target=new StreamTarget(await destination.createWritable(),{chunked:true,chunkSize:1024*1024});
+  const target=new StreamTarget(await destination.createWritable(),{chunked:true,chunkSize:4*1024*1024});
   const output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
   const mute=settings.omitAudio || (clip?.muted && !audioLayers.length);
   const volume=(clip?.volume??100)/100;
   const needsCustomAudio=Boolean(!mute && (audioLayers.length || replacementAudio || settings.cleanAudio || Math.abs(volume-1)>.005 || Math.abs(speed-1)>.005));
-  const needsManualPipeline=needsCustomAudio || Math.abs(speed-1)>.005;
   const hasVisualEdits=transformed || filter!=='none' || drawX!==0 || drawY!==0 ||
-    legacyBrolls.length>0 || visualLayers.length>0;
-  const needsComposition=hasVisualEdits || allCues.length>0;
+    drawWidth!==width || drawHeight!==height || legacyBrolls.length>0 || visualLayers.length>0;
+  const canPassPlainSample=(sample:VideoSample)=>
+    !hasVisualEdits &&
+    !sample.hasAlpha &&
+    sample.rotation===0 &&
+    !sample.flip &&
+    sample.codedWidth===width &&
+    sample.codedHeight===height &&
+    sample.squarePixelWidth===width &&
+    sample.squarePixelHeight===height &&
+    sample.visibleRect.left===0 &&
+    sample.visibleRect.top===0;
+  const canReuseComposed=(previous:number,time:number)=>{
+    if(hasMask || legacyBrolls.length || visualLayers.length) return false;
+    if(!frontCues.length) return true;
+    advanceCueCursor(frontCues,reuseCueCursor,previous);
+    const crosses=(boundary:number)=>previous<boundary && boundary<=time;
+    for(let i=reuseCueCursor.index;i<frontCues.length && frontCues[i].caption.start<=time;i++){
+      const cue=frontCues[i];
+      if(cue.caption.end<=previous) continue;
+      if(crosses(cue.caption.start) || crosses(cue.caption.end)) return false;
+      if(cue.words.some(word=>crosses(word.start) || crosses(word.end))) return false;
+      if(staticCues.has(cue)) continue;
+      // Allow settled kinetic/template cues (colorSweep, smoothRise, springPop, heroEmphasis, editorialRise)
+      // to reuse duplicate CFR frames once their entrance/word animations have finished.
+      const s=cue.style;
+      if(s.appearance==='liquidGlass' || s.decoration==='inkLoop' || s.displayLayout?.startsWith('stack')) return false;
+      if(s.transitionHold==='pulse' || s.transitionHold==='float') return false;
+      const transWin=Math.max(s.transitionDuration??.25,.25);
+      if(s.transitionIn && s.transitionIn!=='none' && previous<cue.caption.start+transWin) return false;
+      if(s.transitionOut && s.transitionOut!=='none' && time>cue.caption.end-transWin-.05) return false;
+      if(s.templateId) return false;
+      const animWin=s.appearance==='editorialRise'?(s.risingWords?.duration??s.transitionDuration??.4)+.02:.26;
+      const wordList=cue.caption.words??cue.words;
+      if(wordList.some(word=>{
+        if(word.style?.motionHold==='pulse' || word.style?.motionHold==='float') return true;
+        if(word.style?.motionIn || word.style?.motionOut || word.style?.emoji){
+          if(previous<word.start+.25 || time>word.end-.25) return true;
+        }
+        return previous>=word.start && previous<word.start+animWin;
+      })) return false;
+    }
+    return true;
+  };
+
   try {
-    if(needsManualPipeline){
-      const videoSource=new CanvasSource(canvas,{
+    signal.throwIfAborted();
+    let copyVideoSource:EncodedVideoPacketSource|undefined;
+    let copyVideoConfig:VideoDecoderConfig|undefined;
+    let copyVideoStart:import('mediabunny').EncodedPacket|null=null;
+    let videoSource:VideoSampleSource|undefined;
+    let decoderAcceleration:HardwareAcceleration='no-preference';
+    if(!hasVisualEdits && allCues.length===0 && Math.abs(speed-1)<=0.005 && width===sourceWidth && height===sourceHeight){
+      const [vCodec,vRot,vFlip]=await Promise.all([picture.getCodec(),picture.getRotation(),picture.getFlip()]);
+      if(vCodec==='avc' && vRot===0 && !vFlip){
+        const measuredFps=sourceFps || (await picture.computePacketStats(180).catch(()=>undefined))?.averagePacketRate || 0;
+        const fpsMatches=frameRate===undefined || (measuredFps>0 && Math.abs(frameRate-measuredFps)<=0.25);
+        if(fpsMatches){
+          const vDecCfg=await picture.getDecoderConfig();
+          if(vDecCfg){
+            const vSink=new EncodedPacketSink(picture);
+            const firstKey=await vSink.getKeyPacket(0,{verifyKeyPackets:true}) ?? await vSink.getFirstKeyPacket({verifyKeyPackets:true});
+            if(firstKey){
+              copyVideoSource=new EncodedVideoPacketSource('avc');
+              copyVideoConfig=vDecCfg;
+              copyVideoStart=firstKey;
+            }
+          }
+        }
+      }
+    }
+
+    // Step 1 pre-export verification: check free storage, exact VideoDecoder/VideoEncoder support, and AudioEncoder/AAC fallback before starting.
+    const requiredBytes=estimatedExportBytes({
+      width,
+      height,
+      duration,
+      speed,
+      quality:settings.quality,
+      hasAudio:!mute,
+      sourceBytes:request.file.size,
+      isPassthrough:Boolean(copyVideoSource),
+    });
+    const spaceCheck=await checkExportStorageSpace(requiredBytes);
+    if(!spaceCheck.ok) throw new Error(spaceCheck.message);
+
+    if(copyVideoSource){
+      output.addVideoTrack(copyVideoSource);
+    } else {
+      const [decCheck,encCheck]=await Promise.all([
+        probeVideoDecoderSupport(await picture.getDecoderConfig()),
+        probeVideoEncoderSupport({width,height,fps:targetFps,quality:settings.quality}),
+      ]);
+      if(!decCheck.supported) throw new Error(decCheck.message);
+      if(!encCheck.supported) throw new Error(encCheck.message);
+      decoderAcceleration=decCheck.hardwareAcceleration;
+      videoSource=new VideoSampleSource({
         codec:'avc',
         quality:exportQuality[settings.quality],
         keyFrameInterval:2,
         latencyMode:'quality',
-        hardwareAcceleration:encoderOptions.hardwareAcceleration,
-        ...(encoderOptions.fullCodecString?{fullCodecString:encoderOptions.fullCodecString}:{}),
+        hardwareAcceleration:encCheck.hardwareAcceleration,
+        ...(encCheck.fullCodecString?{fullCodecString:encCheck.fullCodecString}:{}),
+        ...(encCheck.omitEncoderFramerate?{onEncoderConfig(config){delete config.framerate;}}:{}),
       });
-      output.addVideoTrack(videoSource,{frameRate});
-      const audioSource=mute?undefined:new AudioSampleSource({codec:'aac',quality:new Quality('high')});
-      if(audioSource) output.addAudioTrack(audioSource);
-      await output.start();
-      send({progress:{stage:'rendering',percent:0}});
+      output.addVideoTrack(videoSource,frameRate?{frameRate}:undefined);
+    }
 
-      const sampleSink=new VideoSampleSink(picture);
-      let lastPercent=-1;
-      const safeFps=Math.max(1,frameRate??(sourceFps||30));
-      const frameTimes=function*(){
-        for(let index=0;index*speed/safeFps<duration;index++) yield index*speed/safeFps;
-      };
-      const samples=frameRate?sampleSink.samplesAtTimestamps(frameTimes()):sampleSink.samples(0,duration);
-      let frameIndex=0;
-      for await (const sample of samples){
-        const requestedTime=frameIndex++/safeFps;
-        if(!sample) continue;
-        const outTime=frameRate?requestedTime:sample.timestamp/speed;
-        const outDur=frameRate?Math.min(1/safeFps,duration/speed-outTime):(sample.duration??1/safeFps)/speed;
-        await renderFrame(sample,outTime*speed);
-        sample.close();
-        await videoSource.add(outTime,outDur);
-        const pct=Math.min(88,Math.floor((outTime/(duration/speed))*88));
-        if(pct>lastPercent){lastPercent=pct;send({progress:{stage:'rendering',percent:pct}});}
+    let copyAudioSource:EncodedAudioPacketSource|undefined;
+    let copyAudioConfig:AudioDecoderConfig|undefined;
+    let sampleAudioSource:AudioSampleSource|undefined;
+    let passthroughAudioTrack:import('mediabunny').InputAudioTrack|undefined;
+    if(!mute){
+      if(needsCustomAudio){
+        const desiredSr=audioLayers.length?48000:(audio?.sampleRate || 48000);
+        const desiredCh=audioLayers.length?2:Math.max(1,Math.min(2,audio?.numberOfChannels || 1));
+        const aacSupport=await ensureAacAudioEncoderSupport({sampleRate:desiredSr,numberOfChannels:desiredCh});
+        if(!aacSupport.supported) throw new Error(aacSupport.message);
+        sampleAudioSource=new AudioSampleSource({
+          codec:'aac',
+          quality:new Quality('high'),
+          ...(desiredSr!==aacSupport.sampleRate?{transform:{sampleRate:aacSupport.sampleRate}}:{}),
+        });
+        output.addAudioTrack(sampleAudioSource);
+      } else if(audio){
+        const aCodec=await audio.getCodec();
+        const aDecCfg=aCodec==='aac'?await audio.getDecoderConfig():null;
+        if(aCodec==='aac' && aDecCfg){
+          copyAudioSource=new EncodedAudioPacketSource('aac');
+          copyAudioConfig=aDecCfg;
+          output.addAudioTrack(copyAudioSource);
+        } else if(await audio.canDecode()){
+          const srcSr=audio.sampleRate || 48000;
+          const srcCh=Math.max(1,Math.min(2,audio.numberOfChannels || 2));
+          const aacSupport=await ensureAacAudioEncoderSupport({sampleRate:srcSr,numberOfChannels:srcCh});
+          if(!aacSupport.supported) throw new Error(aacSupport.message);
+          sampleAudioSource=new AudioSampleSource({
+            codec:'aac',
+            quality:new Quality('high'),
+            ...(srcSr!==aacSupport.sampleRate?{transform:{sampleRate:aacSupport.sampleRate}}:{}),
+          });
+          passthroughAudioTrack=audio;
+          output.addAudioTrack(sampleAudioSource);
+        }
       }
+    }
 
-      if(audioSource && audioLayers.length){
-        const sr=48000;
-        let pcm:Float32Array[]=[new Float32Array(Math.ceil(duration*sr)),new Float32Array(Math.ceil(duration*sr))];
-        if(!clip?.muted){
-          using alternate=replacementAudio?new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS}):undefined;
-          await mixTrack(alternate??input,pcm,sr,0,0,duration,volume);
-          if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
-        }
-        for(const layer of audioLayers){
-          const blob=clipperAssetMap.get(layer.id);
-          if(!blob) throw new Error('Could not find audio “'+layer.name+'”.');
-          using added=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
-          await mixTrack(added,pcm,sr,layer.offset,layer.start,Math.min(layer.end,duration)-layer.start,layer.volume??.6,layer.kind==='audio',layer.fadeIn??0,layer.fadeOut??0);
-        }
-        if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
-        await encodeMixedTrack(audioSource,pcm,sr);
-      }else if(audioSource){
-        let repInput:Input|undefined;
+    await output.start();
+    send({progress:{stage:'rendering',percent:0}});
+
+    const runAbort=new AbortController();
+    const onAbort=()=>runAbort.abort();
+    signal.addEventListener('abort',onAbort,{once:true});
+
+    const videoDuration=Math.min(duration,(await picture.computeDuration().catch(()=>duration))||duration);
+    const outDuration=videoDuration/speed;
+    const safeFps=Math.max(1,frameRate??(sourceFps||30));
+    const maxVideoPct=needsCustomAudio?88:98;
+    let lastPercent=-1;
+    const reportVideoProgress=(outTime:number)=>{
+      const pct=Math.min(maxVideoPct,Math.max(0,Math.floor((outTime/Math.max(0.001,outDuration))*maxVideoPct)));
+      if(pct>lastPercent){lastPercent=pct;send({progress:{stage:'rendering',percent:pct}});}
+    };
+
+    const pumpVideo=async()=>{
+      if(copyVideoSource && copyVideoConfig && copyVideoStart){
+        const sink=new EncodedPacketSink(picture);
+        const meta:EncodedVideoChunkMetadata={decoderConfig:copyVideoConfig};
+        let sentMeta=false;
+        const iter=sink.packets(copyVideoStart);
         try {
-          const activeInput=replacementAudio?(repInput=new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS})):input;
-          const activeTrack=await activeInput.getPrimaryAudioTrack();
-          if(activeTrack && (await activeTrack.canDecode())){
-            const sr=activeTrack.sampleRate || 48000;
-            const numCh=Math.max(1,Math.min(2,activeTrack.numberOfChannels || 1));
-            const aSink=new AudioSampleSink(activeTrack);
-            const chunks:Float32Array[][]=[];
-            for await (const aSample of aSink.samples(0,duration)){
-              const frames=aSample.numberOfFrames;
-              const chCount=Math.min(numCh,aSample.numberOfChannels);
-              const chBufs=Array.from({length:numCh},()=>new Float32Array(frames));
-              for(let c=0;c<chCount;c++) aSample.copyTo(chBufs[c],{planeIndex:c,format:'f32-planar'});
-              if(chCount===1 && numCh===2) chBufs[1].set(chBufs[0]);
-              chunks.push(chBufs);
-              aSample.close();
-            }
-            let pcm=concatChannels(chunks,numCh);
-            chunks.length=0;
-            if(replacementAudio){
-              const targetLen=Math.max(1,Math.round(duration*sr));
-              pcm=pcm.map(buf=>{
-                const fitted=new Float32Array(targetLen);
-                fitted.set(buf.subarray(0,targetLen));
-                return fitted;
-              });
-            }
-            if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
-            applyGain(pcm,volume);
-            if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
-            const total=pcm[0]?.length??0;
-            const block=1024;
-            for(let offset=0;offset<total;offset+=block){
-              const count=Math.min(block,total-offset);
-              const aOut=new AudioSample({
-                data:packPlanarF32(pcm,offset,count),
-                format:'f32-planar',
-                numberOfChannels:numCh,
-                numberOfFrames:count,
-                sampleRate:sr,
-                timestamp:offset/sr,
-              });
-              await audioSource.add(aOut);
-              aOut.close();
+          for await(const packet of iter){
+            runAbort.signal.throwIfAborted();
+            if(packet.timestamp<copyVideoStart.timestamp) continue;
+            await copyVideoSource.add(packet,sentMeta?undefined:meta);
+            sentMeta=true;
+            reportVideoProgress(packet.timestamp);
+          }
+          copyVideoSource.close();
+        } catch(error){
+          runAbort.abort();
+          throw error;
+        } finally {
+          await iter.return?.(undefined).catch(()=>{});
+        }
+        return;
+      }
+      if(!videoSource) return;
+      const sampleSink=new VideoSampleSink(picture,{hardwareAcceleration:decoderAcceleration});
+      const iter=sampleSink.samples(0,duration);
+      let current:VideoSample|null=null;
+      let next:VideoSample|null=null;
+      let cachedComposed:VideoSample|null=null;
+      let cachedSrcTime=-1;
+      let exhausted=false;
+      const pull=async():Promise<VideoSample|null>=>{
+        if(exhausted) return null;
+        const step=await iter.next();
+        if(step.done){exhausted=true;return null;}
+        return step.value;
+      };
+      try {
+        if(frameRate!==undefined){
+          // Streaming 1-frame lookahead resampler: decodes every source frame at most once,
+          // passes plain frames straight to WebCodecs, and reuses composed GPU frames across repeated ticks.
+          current=await pull();
+          while(current && current.timestamp+current.duration<=0){
+            const candidate=await pull();
+            if(!candidate) break;
+            current.close();
+            current=candidate;
+          }
+          if(current){
+            const step=1/frameRate;
+            const totalTicks=Math.max(1,Math.ceil(outDuration*frameRate-1e-6));
+            for(let k=0;k<totalTicks;k++){
+              runAbort.signal.throwIfAborted();
+              const outTime=k/frameRate;
+              if(k>0 && outTime>=outDuration-1e-6) break;
+              const srcTime=outTime*speed;
+              const outDur=Math.min(step,Math.max(1e-4,outDuration-outTime));
+              const nextBucketEnd=(outTime+step)*speed-1e-5;
+              while(true){
+                if(!next && !exhausted) next=await pull();
+                if(!next || next.timestamp>=nextBucketEnd) break;
+                current.close();
+                cachedComposed?.close();
+                cachedComposed=null;
+                current=next;
+                next=null;
+              }
+              if(canPassPlainSample(current) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
+                cachedComposed?.close();
+                cachedComposed=null;
+                current.setTimestamp(outTime);
+                current.setDuration(outDur);
+                await videoSource.add(current);
+              } else if(cachedComposed && canReuseComposed(cachedSrcTime,srcTime)){
+                cachedComposed.setTimestamp(outTime);
+                cachedComposed.setDuration(outDur);
+                await videoSource.add(cachedComposed);
+              } else {
+                await renderFrame(current,srcTime);
+                cachedComposed?.close();
+                const followingBucketEnd=(outTime+2*step)*speed-1e-5;
+                const keepForReuse=!hasMask && !legacyBrolls.length && !visualLayers.length &&
+                  (k+1<totalTicks) && (!next || next.timestamp>=followingBucketEnd);
+                const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
+                if(keepForReuse){
+                  cachedComposed=composedSample;
+                  cachedSrcTime=srcTime;
+                  await videoSource.add(cachedComposed);
+                } else {
+                  cachedComposed=null;
+                  try {await videoSource.add(composedSample);}
+                  finally {composedSample.close();}
+                }
+              }
+              reportVideoProgress(outTime);
             }
           }
-        } finally {
-          repInput?.[Symbol.dispose]?.();
+        } else {
+          // Source FPS streaming path: zero resampling overhead, GPU passthrough on plain frames.
+          let lastEmittedOutTime=-Infinity;
+          while(true){
+            runAbort.signal.throwIfAborted();
+            const sample=await pull();
+            if(!sample) break;
+            try {
+              const rawEnd=sample.timestamp+(sample.duration>0?sample.duration:1/safeFps);
+              if(rawEnd<=0) continue;
+              const srcTime=Math.max(0,sample.timestamp);
+              let outTime=srcTime/speed;
+              if(outTime<=lastEmittedOutTime) outTime=lastEmittedOutTime+1e-4;
+              lastEmittedOutTime=outTime;
+              const rawDur=sample.timestamp<0?rawEnd:(sample.duration>0?sample.duration:1/safeFps);
+              const outDur=Math.max(1e-4,rawDur/speed);
+              if(canPassPlainSample(sample) && !hasActiveCueAt(allCues,plainCueCursor,srcTime)){
+                sample.setTimestamp(outTime);
+                sample.setDuration(outDur);
+                await videoSource.add(sample);
+              } else {
+                await renderFrame(sample,srcTime);
+                const composedSample=new VideoSample(canvas,{timestamp:outTime,duration:outDur});
+                try {await videoSource.add(composedSample);}
+                finally {composedSample.close();}
+              }
+              reportVideoProgress(outTime);
+            } finally {
+              sample.close();
+            }
+          }
         }
+        videoSource.close();
+      } catch(error){
+        runAbort.abort();
+        throw error;
+      } finally {
+        cachedComposed?.close();
+        current?.close();
+        next?.close();
+        await iter.return?.(undefined).catch(()=>{});
+      }
+    };
+
+    const pumpDirectAudio=async()=>{
+      if(copyAudioSource && copyAudioConfig && audio){
+        const sink=new EncodedPacketSink(audio);
+        const startPacket=await sink.getKeyPacket(0,{verifyKeyPackets:true}) ?? await sink.getFirstKeyPacket({verifyKeyPackets:true});
+        const meta:EncodedAudioChunkMetadata={decoderConfig:copyAudioConfig};
+        let sentMeta=false;
+        let lastAudioTs=-Infinity;
+        if(startPacket){
+          const iter=sink.packets(startPacket);
+          try {
+            for await(const packet of iter){
+              runAbort.signal.throwIfAborted();
+              if(packet.timestamp>=duration) break;
+              if(packet.timestamp<lastAudioTs) continue;
+              lastAudioTs=packet.timestamp;
+              await copyAudioSource.add(packet,sentMeta?undefined:meta);
+              sentMeta=true;
+            }
+          } catch(error){
+            runAbort.abort();
+            throw error;
+          } finally {
+            await iter.return?.(undefined).catch(()=>{});
+          }
+        }
+        copyAudioSource.close();
+      } else if(sampleAudioSource && passthroughAudioTrack){
+        const aSink=new AudioSampleSink(passthroughAudioTrack);
+        const iter=aSink.samples(0,duration);
+        try {
+          for await(const aSample of iter){
+            try {
+              runAbort.signal.throwIfAborted();
+              if(aSample.timestamp+aSample.duration<=0) continue;
+              if(aSample.timestamp<0) aSample.setTimestamp(0);
+              await sampleAudioSource.add(aSample);
+            } finally {
+              aSample.close();
+            }
+          }
+        } catch(error){
+          runAbort.abort();
+          throw error;
+        } finally {
+          await iter.return?.(undefined).catch(()=>{});
+        }
+        sampleAudioSource.close();
+      }
+    };
+
+    try {
+      if(needsCustomAudio){
+        await pumpVideo();
+        runAbort.signal.throwIfAborted();
+        if(sampleAudioSource && audioLayers.length){
+          const sr=48000;
+          let pcm:Float32Array[]=[new Float32Array(Math.ceil(duration*sr)),new Float32Array(Math.ceil(duration*sr))];
+          if(!clip?.muted){
+            using alternate=replacementAudio?new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS}):undefined;
+            await mixTrack(alternate??input,pcm,sr,0,0,duration,volume);
+            if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
+          }
+          for(const layer of audioLayers){
+            runAbort.signal.throwIfAborted();
+            const blob=clipperAssetMap.get(layer.id);
+            if(!blob) throw new Error('Could not find audio “'+layer.name+'”.');
+            using added=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
+            await mixTrack(added,pcm,sr,layer.offset,layer.start,Math.min(layer.end,duration)-layer.start,layer.volume??.6,layer.kind==='audio',layer.fadeIn??0,layer.fadeOut??0);
+          }
+          if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
+          await encodeMixedTrack(sampleAudioSource,pcm,sr);
+          sampleAudioSource.close();
+        } else if(sampleAudioSource){
+          let repInput:Input|undefined;
+          try {
+            const activeInput=replacementAudio?(repInput=new Input({source:new BlobSource(replacementAudio),formats:ALL_FORMATS})):input;
+            const activeTrack=await activeInput.getPrimaryAudioTrack();
+            if(activeTrack && (await activeTrack.canDecode())){
+              const sr=activeTrack.sampleRate || 48000;
+              const numCh=Math.max(1,Math.min(2,activeTrack.numberOfChannels || 1));
+              const aSink=new AudioSampleSink(activeTrack);
+              const chunks:Float32Array[][]=[];
+              for await (const aSample of aSink.samples(0,duration)){
+                try {
+                  runAbort.signal.throwIfAborted();
+                  const frames=aSample.numberOfFrames;
+                  const chCount=Math.min(numCh,aSample.numberOfChannels);
+                  const chBufs=Array.from({length:numCh},()=>new Float32Array(frames));
+                  for(let c=0;c<chCount;c++) aSample.copyTo(chBufs[c],{planeIndex:c,format:'f32-planar'});
+                  if(chCount===1 && numCh===2) chBufs[1].set(chBufs[0]);
+                  chunks.push(chBufs);
+                } finally {
+                  aSample.close();
+                }
+              }
+              let pcm=concatChannels(chunks,numCh);
+              chunks.length=0;
+              if(replacementAudio){
+                const targetLen=Math.max(1,Math.round(duration*sr));
+                pcm=pcm.map(buf=>{
+                  const fitted=new Float32Array(targetLen);
+                  fitted.set(buf.subarray(0,targetLen));
+                  return fitted;
+                });
+              }
+              if(settings.cleanAudio) cleanSpeechPcm(pcm,sr);
+              applyGain(pcm,volume);
+              if(Math.abs(speed-1)>.005) pcm=timeStretchPcm(pcm,sr,speed);
+              const total=pcm[0]?.length??0;
+              const block=1024;
+              for(let offset=0;offset<total;offset+=block){
+                runAbort.signal.throwIfAborted();
+                const count=Math.min(block,total-offset);
+                const aOut=new AudioSample({
+                  data:packPlanarF32(pcm,offset,count),
+                  format:'f32-planar',
+                  numberOfChannels:numCh,
+                  numberOfFrames:count,
+                  sampleRate:sr,
+                  timestamp:offset/sr,
+                });
+                try {await sampleAudioSource.add(aOut);}
+                finally {aOut.close();}
+              }
+            }
+            sampleAudioSource.close();
+          } finally {
+            repInput?.[Symbol.dispose]?.();
+          }
+        }
+      } else {
+        await Promise.all([pumpVideo(),pumpDirectAudio()]);
       }
       send({progress:{stage:'finalizing',percent:99}});
       await output.finalize();
-    } else {
-      // Opaque AVC frames with no active captions can go straight to the encoder at source size.
-      const passPlainFrames=!hasVisualEdits && width===sourceWidth && height===sourceHeight &&
-        needsComposition && await picture.getCodec()==='avc';
-      const processFrame=(sample:import('mediabunny').VideoSample)=>
-        passPlainFrames && !allCues.some(({caption})=>sample.timestamp>=caption.start && sample.timestamp<caption.end)
-          ? sample : renderFrame(sample);
-      const conversion=await Conversion.init({input,output,tracks:'primary',trim:{start:0},
-        video:{codec:'avc',quality:exportQuality[settings.quality],width,height,fit:'fill',frameRate,
-          keyFrameInterval:2,hardwareAcceleration:encoderOptions.hardwareAcceleration,
-          allowTransformationMetadata:false,
-          ...(needsComposition?{process:processFrame}:{}),
-        },audio:mute?{discard:true}:{codec:'aac'},showWarnings:false});
-      if(!conversion.isValid || conversion.discardedTracks.some(track=>track.reason!=='discarded_by_user')){
-        throw new Error('This browser cannot encode the requested MP4 resolution, frame rate or audio.');
-      }
-      let previous=-1;
-      conversion.onProgress=progress=>{
-        const percent=Math.floor(progress*100);
-        if(percent===previous) return;
-        previous=percent;
-        send({progress:{stage:percent>=100?'finalizing':'rendering',percent:Math.min(99,percent)}});
-      };
-      send({progress:{stage:'rendering',percent:0}});
-      await conversion.execute();
+    } finally {
+      signal.removeEventListener('abort',onAbort);
     }
     const file=await destination.getFile();
     if(!file.size) throw new Error('The browser produced no MP4 data.');
@@ -1152,7 +1622,9 @@ async function render(request:BrowserExportRequest){
   }
 }
 
-worker.onmessage=async({data}:MessageEvent<BrowserExportRequest>)=>{
-  try {send({video:await render(data)});}
+const controller=new AbortController();
+worker.onmessage=async({data}:MessageEvent<BrowserExportRequest | {kind:'cancel'}>)=>{
+  if(data.kind==='cancel'){controller.abort();return;}
+  try {send({video:await render(data,controller.signal)});}
   catch(error){send({error:error instanceof Error?error.message:'Browser media processing failed.'});}
 };

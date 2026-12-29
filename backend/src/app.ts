@@ -1,9 +1,7 @@
+import {Readable} from 'node:stream';
 import {clipperMediaLimits,clipperMonthlyMinutes} from '../../shared/clipper-plan.js';
-import {Readable, Transform} from 'node:stream';
-import {createWriteStream} from 'node:fs';
-import {mkdir,rm,stat} from 'node:fs/promises';
+import {rm,stat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {pipeline} from 'node:stream/promises';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -25,8 +23,8 @@ import { storageEnv, redisConnection } from '../../shared/config.js';
 import { storageClient } from '../../shared/storage.js';
 import {accountStorageUsage as usage,acquireAccountQuota,releaseAccountQuota} from '../../shared/account-storage.js';
 import {billingPlans,freeMonthlyGenerationMinutes} from '../../shared/billing.js';
-import {clipDurationError,exportAllowed,exportPolicies,mp4ExportPricePaise} from '../../shared/export-policy.js';
-import { captionSchema, defaultStyle, editorSchema, language, exportSettings, queues, styleSchema, type QueueName } from '../../shared/editor.js';
+import {clipDurationError,exportPolicies} from '../../shared/export-policy.js';
+import { captionSchema, defaultStyle, editorSchema, language, queues, styleSchema, type QueueName } from '../../shared/editor.js';
 import { subtitleFile } from '../../shared/subtitles.js';
 import {
   multipartPartSize, multipartThreshold, completionSchema, uploadTokenSchema, uploadFields,
@@ -124,13 +122,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   const webTier=async(user:string,account:PlanAccount,now=new Date())=>
     effectiveWebTier(account,account.role==='admin'||account.adminWebPlan==='web-studio'
       ?'free':await billing.webTier(user,now,env.NODE_ENV==='production'));
-  const exportFeeEnabled=!mockMode && (env.NODE_ENV==='production' || (env.NODE_ENV==='development' && billing.configured));
-  const exportCheckoutAvailable=billing.configured && (env.NODE_ENV!=='production' || billing.mode==='live');
   async function mediaLimits(user:string,account:PlanAccount){
     if(isAdmin(account)) return {tier:'web-studio' as const,clipSeconds:adminMaxClipSeconds};
     const tier=await webTier(user,account);
-    return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS),
-      ...(tier==='free' && exportFeeEnabled?{mp4PricePaise:mp4ExportPricePaise}:{})};
+    return {tier,clipSeconds:Math.min(exportPolicies[tier].clipSeconds,env.MAX_VIDEO_DURATION_SECONDS)};
   }
   function requireClipDuration(duration:number,limit:number){
     const error=clipDurationError(duration,limit);
@@ -583,7 +578,7 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     res.json({ok:true});
   });
   if(accountPreview) routes.use((req,_res,next)=>{
-    if(/^\/projects\/[^/]+\/(upload|transcribe|exports)(\/|$)|^\/jobs\/[^/]+\/cancel(\/|$)/.test(req.path))
+    if(/^\/projects\/[^/]+\/(upload|transcribe)(\/|$)|^\/jobs\/[^/]+\/cancel(\/|$)/.test(req.path))
       return fail(503,'Cloud video processing is unavailable in the local account preview');
     next();
   });
@@ -758,8 +753,9 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
   });
   if(browserFirst) routes.post([
     '/projects/:id/upload','/projects/:id/upload/complete','/projects/:id/transcribe',
-    '/projects/:id/export-checkout','/projects/:id/exports',
   ],()=>fail(410,'Open the project and choose a local video to generate subtitles or export in your browser.'));
+  routes.post(['/projects/:id/export-checkout','/projects/:id/exports','/projects/:id/local-exports'],
+    ()=>fail(410,'Open the project and export the MP4 in your browser.'));
   routes.post('/projects/:id/upload',async(req,res)=>{
     requireVerifiedEmail(res);
     const p=await findProject(req,res);
@@ -906,122 +902,6 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!isAdmin(res.locals.user)) requireClipDuration(p.duration,(await mediaLimits(owner(res),res.locals.user)).clipSeconds);
     res.status(202).json(await enqueue(res,String(p._id),'transcription',{...language.parse(req.body),revision:p.revision},Math.ceil(p.duration)));
   });
-  async function requireExportPayment(ownerId:string,price:number|undefined,purchaseId:string|undefined){
-    if(!price) return;
-    if(!purchaseId || !await ExportPurchase.exists({_id:purchaseId,owner:ownerId,mode:billing.mode,open:true,paidAt:{$type:'date'}}))
-      return fail(402,'Pay ₹9 to export an MP4 on Free.');
-    if(await Processing.exists({exportPurchase:purchaseId})) return fail(409,'This payment already has an export.');
-    return purchaseId;
-  }
-  routes.post('/projects/:id/export-checkout',billingLimit,async(req,res)=>{
-    const project=await findProject(req,res);
-    const ownerId=owner(res);
-    const {mp4PricePaise,clipSeconds}=await mediaLimits(ownerId,res.locals.user);
-    if(!mp4PricePaise) return res.json({required:false});
-    if(!exportCheckoutAvailable) return fail(503,'MP4 checkout is unavailable. Try again later.');
-    if(!accountPreview && (!project.source || !project.duration)) return fail(409,'Video is still processing');
-    if(project.duration) requireClipDuration(project.duration,clipSeconds);
-    const {bytes,pendingBytes}=await usage(ownerId);
-    if(bytes+pendingBytes>=res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
-    const {purchaseId}=z.object({purchaseId:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.body);
-    const result=await withQuota(res,async()=>{
-      const filter={owner:ownerId,mode:billing.mode,open:true};
-      const open=await ExportPurchase.findOne(purchaseId?{...filter,_id:purchaseId}:filter);
-      if(purchaseId && !open) return fail(409,'This export payment is no longer available. Start a new export.');
-      if(open){
-        const job=await Processing.findOne({exportPurchase:open._id}).select('status active');
-        if(job && (job.active || !['failed','cancelled'].includes(job.status))){
-          if(job.active || purchaseId) return fail(409,'This payment already has an export. Check Export history.');
-          await ExportPurchase.updateOne({_id:open._id},{$set:{open:false}});
-        } else {
-          if(job) await Processing.updateOne({_id:job._id,active:false,status:{$in:['failed','cancelled']}},
-            {$unset:{exportPurchase:1}});
-          const paid=open.paidAt || await billing.readExportOrder(open.orderId,String(open._id))
-            .catch(()=>fail(503,'Could not confirm the Razorpay payment. Try again.'));
-          if(paid){
-            if(!open.paidAt) await ExportPurchase.updateOne({_id:open._id},{$set:{paidAt:new Date()}});
-            return {required:true,paid:true,id:String(open._id)};
-          }
-          return {required:true,paid:false,id:String(open._id),orderId:open.orderId,key:billing.publicKey};
-        }
-      }
-      const purchase=new Types.ObjectId();
-      const orderId=await billing.createExportOrder(String(purchase)).catch(()=>fail(503,'Could not open Razorpay checkout. Try again.'));
-      await ExportPurchase.create({_id:purchase,...filter,orderId});
-      return {required:true,paid:false,id:String(purchase),orderId,key:billing.publicKey};
-    });
-    res.json(result);
-  });
-  routes.post('/projects/:id/exports',async(req,res)=>{
-    const p=await findProject(req,res);
-    if(!p.duration || !p.source) return fail(409,'Video is still processing');
-    const {revision,purchaseId,...settings}=exportSettings.extend({revision:z.number().int().nonnegative(),
-      purchaseId:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.body);
-    const {tier,clipSeconds,mp4PricePaise}=await mediaLimits(owner(res),res.locals.user);
-    if(!isAdmin(res.locals.user)) requireClipDuration(p.duration,clipSeconds);
-    if(!exportAllowed(tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
-    if(p.revision!==revision) return fail(409,'Project changed before export. Reload and try again.');
-    const {bytes,pendingBytes}=await usage(owner(res));
-    if(!isAdmin(res.locals.user) && bytes+pendingBytes >= res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
-    const purchase=await requireExportPayment(owner(res),mp4PricePaise,purchaseId);
-    res.status(202).json(await enqueue(res,String(p._id),'render',{...settings,tier,editor:p.editor,source:p.source,width:p.width,height:p.height,duration:p.duration,fpsSource:p.fps},undefined,purchase));
-  });
-  if(accountPreview) routes.post('/projects/:id/local-exports',async(req,res)=>{
-    const project=await findProject(req,res);
-    const contentType=req.get('Content-Type');
-    if(!contentType || !req.is('multipart/form-data')) return fail(415,'Send video and render settings as multipart form data');
-    const renderId=z.uuid().parse(req.get('X-Render-Id'));
-    const ownerId=owner(res);
-    const {tier,clipSeconds,mp4PricePaise}=await mediaLimits(ownerId,res.locals.user);
-    const purchase=await requireExportPayment(ownerId,mp4PricePaise,req.query.purchaseId===undefined?undefined:id(req.query.purchaseId));
-    const filename=z.string().min(1).max(180).parse(req.query.name)
-      .replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_');
-    const jobId=new Types.ObjectId();
-    await mkdir(localExportDirectory,{recursive:true});
-    const path=join(localExportDirectory,jobId+'.mp4');
-    const abort=new AbortController();
-    const stop=()=>abort.abort();
-    res.once('close',stop);
-    let saved=false;
-    try{
-      const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT ?? 5001);
-      const renderAccess=await readLocalRenderAccess(port).catch(()=>fail(503,'Local render service is unavailable'));
-      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(730_000)]);
-      const options:RequestInit & {duplex:'half'}={
-        method:'POST',duplex:'half',body:Readable.toWeb(req) as ReadableStream,
-        headers:{'Content-Type':contentType,'X-Render-Id':renderId,Origin:req.get('Origin')!,
-          [localRenderAccessHeader]:renderAccess,'X-Export-Tier':tier,'X-Clip-Limit-Seconds':String(clipSeconds)},
-        signal,
-      };
-      const upstream=await fetch('http://127.0.0.1:'+port+'/api/local-preview/render',options)
-        .catch(()=>fail(503,'Local render service is unavailable'));
-      if(!upstream.ok || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/mp4')){
-        const failure=await upstream.json().catch(()=>null);
-        return fail(upstream.ok?502:upstream.status,typeof failure?.error==='string'?failure.error:'Local export failed');
-      }
-      let bytes=0;
-      const limit=new Transform({transform(chunk,_encoding,done){
-        bytes+=chunk.length;
-        if(bytes>1024**3) done(new HttpError(413,'The rendered video exceeds the local export limit'));
-        else done(null,chunk);
-      }});
-      await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream),limit,
-        createWriteStream(path,{flags:'wx'}),{signal});
-      if(!bytes) return fail(502,'The renderer returned an empty video');
-      await withQuota(res,async()=>{
-        if(!await Project.exists({_id:project._id,owner:ownerId,deleted:false})) return fail(404,'Project unavailable');
-        const {bytes:used,pendingBytes}=await usage(ownerId);
-        if(used+pendingBytes+bytes>res.locals.user.storageLimit) return fail(413,'Storage allowance exceeded');
-        await Processing.create({_id:jobId,project:project._id,owner:ownerId,kind:'render',status:'completed',
-          active:false,progress:100,bytes,localExportName:filename,exportPurchase:purchase});
-      });
-      saved=true;
-      res.download(path,filename);
-    }finally{
-      res.off('close',stop);
-      if(!saved) await rm(path,{force:true}).catch(()=>log.warn('Could not clean up a temporary local export'));
-    }
-  });
   routes.get('/projects/:id/subtitles/:format',async(req,res)=>{
     const p=await findProject(req,res);
     if (!p.width || !p.height) return fail(409,'Video is still processing');
@@ -1166,10 +1046,10 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
     if(!queue) return fail(503,'Cloud video processing is unavailable');
     const {reason}=z.object({reason:auditReason}).parse(req.body);
     const original=id(req.params.id);
-    const job=await Processing.findOne({_id:original,kind:{$in:['metadata','render']},status:'failed',active:false}).lean()
-      ?? fail(404,'Failed upload processing or export job unavailable');
+    const job=await Processing.findOne({_id:original,kind:'metadata',status:'failed',active:false}).lean()
+      ?? fail(404,'Failed upload processing job unavailable');
     const target=String(job.owner);
-    const kind=job.kind as 'metadata'|'render';
+    const kind='metadata';
     const retry=await withQuota(res,async()=>{
       const existing=await Processing.findOne({retryOf:original}).select('_id').lean();
       if(existing) return {record:existing,created:false};
@@ -1179,11 +1059,6 @@ export function createApp(env:Env,{accountPreview=false,mockMode=false}={}) {
       if(await Processing.countDocuments({owner:target,active:true,kind:{$ne:'cleanup'}})>=(user.jobLimit ?? 2))
         return fail(409,'The account is using all its processing slots');
       const limits=await mediaLimits(target,user);
-      if(kind==='render'){
-        const settings=exportSettings.parse(job.snapshot);
-        requireClipDuration(Number(job.snapshot.duration),limits.clipSeconds);
-        if(!exportAllowed(limits.tier,settings)) return fail(403,'These MP4 export settings require a higher plan');
-      }
       try {
         const record=await Processing.create({owner:job.owner,project:job.project,kind,snapshot:{...job.snapshot,...limits},retryOf:original,
           adminChange:{actor:owner(res),action:'Job retried',reason,before:{job:original},after:{kind},at:new Date()}});

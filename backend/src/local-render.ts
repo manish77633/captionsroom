@@ -5,40 +5,28 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, exportSettings, language, splitCaption } from '../../shared/editor.js';
-import {clipDurationError,exportAllowed,exportPolicies,renderFrameRate} from '../../shared/export-policy.js';
+import { captionWordSchema, defaultStyle, editorSchema, estimateWordTimings, language, splitCaption } from '../../shared/editor.js';
+import {clipDurationError} from '../../shared/export-policy.js';
 import { randomUUID,timingSafeEqual } from 'node:crypto';
 import {localRenderAccessHeader,startLocalRenderAccess} from './local-render-access.js';
 import { localPreviewAudioMaxBytes, localPreviewAudioMaxMiB, localPreviewMaxBytes as maxVideoBytes, localPreviewMaxMiB } from '../../shared/local-preview.js';
 import { createTranscriber, SubtitleTranslationError, transcriptionEnv } from '../../worker/src/transcription-provider.js';
-import { aspectDimensions, emojiOverlays, hasBehindSubjectCaptions, outputDimensions } from '../../shared/subtitles.js';
-import { parseCustomFont } from '../../shared/custom-font.js';
-import { audioInputOptions, renderArguments, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions, writeCaptionRenderFiles, type ExtraOverlay } from '../../worker/src/media.js';
-import { copyCaptionFonts } from '../../worker/src/caption-fonts.js';
+import { audioInputOptions, runMedia, speechCleanupFilter, transcriptionAudio, videoInputOptions } from '../../worker/src/media.js';
 import { localGeminiQuota } from './local-gemini-quota.js';
 import { maxSpeechWavBytes, readSpeechWav } from '../../shared/browser-speech.js';
 import { BufferSource, Input, OGG } from 'mediabunny';
 
-const metadataSchema=exportSettings.extend({
-  omitAudio:z.boolean().optional(),
-  cleanAudio:z.boolean().optional(),
-  speed:z.number().min(.5).max(2).default(1),
-  editor:editorSchema,
-});
 const ffmpeg=process.env.FFMPEG_PATH || 'ffmpeg';
 let renderAccess:Buffer|undefined;
-let nvencAvailable:Promise<boolean>|undefined;
 const ffprobe=process.env.FFPROBE_PATH || 'ffprobe';
 const alignmentPython=resolve(process.env.LOCAL_ALIGNMENT_PYTHON || (process.platform==='win32'?'.venv-whisperx/Scripts/python.exe':'.venv-whisperx/bin/python'));
 const alignmentScript=resolve('worker/align-local.py');
-const emojiScript=resolve('worker/render-emojis.py');
 const maskScript=resolve('worker/mask-subject.py');
 const port=z.coerce.number().int().min(1).max(65535).parse(process.env.LOCAL_PREVIEW_PORT || 5001);
 const origins=new Set((process.env.LOCAL_PREVIEW_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000').split(',').map(v=>v.trim()));
 const app=express();
 app.disable('x-powered-by');
 let rendering=false;
-let renderProgress:{id:string;stage:'preparing'|'rendering'|'finalizing';percent?:number}|undefined;
 const transcription=transcriptionEnv.parse(process.env);
 const useDeepgram=transcription.TRANSCRIPTION_PROVIDER==='deepgram';
 const mockTranscription=process.env.CAPTIONROOM_ADAPTER_MODE==='mock';
@@ -204,12 +192,6 @@ app.post('/api/local-preview/transcribe',requireLocalOrigin,requireEditorAccess,
     if(directory) await rm(directory,{recursive:true,force:true}).catch(()=>console.error('Could not clean up temporary transcription media.'));
   }
 });
-app.get('/api/local-preview/render-progress/:id',(req,res)=>{
-  res.set('Cache-Control','no-store');
-  if(!renderProgress || req.params.id!==renderProgress.id){res.sendStatus(404);return;}
-  res.json(renderProgress);
-});
-
 app.post('/api/local-preview/align',requireLocalOrigin,allowLocalRequest,async(_req,res,next)=>{
   if(!await access(alignmentPython).then(()=>true,()=>false)){
     res.status(503).json({error:'Audio sync is currently unavailable.'});return;
@@ -436,156 +418,6 @@ app.post('/api/local-preview/subject-mask',requireLocalOrigin,allowLocalRequest,
   }
 });
 
-app.post('/api/local-preview/render',requireLocalOrigin,requireEditorAccess,allowLocalRequest,
-  express.raw({type:'multipart/form-data',limit:maxVideoBytes+64*1024**2,inflate:false}),async(req,res)=>{
-    const abort=new AbortController();
-    const id=req.get('X-Render-Id');
-    const report=(stage:'preparing'|'rendering'|'finalizing',percent?:number)=>{
-      if(id && z.uuid().safeParse(id).success && !abort.signal.aborted) renderProgress={id,stage,percent};
-    };
-    const timer=setTimeout(()=>abort.abort(),5*60_000);
-    res.once('close',()=>abort.abort());
-    report('preparing');
-    let directory:string|undefined;
-    try {
-      const contentType=req.headers['content-type'];
-      if(!Buffer.isBuffer(req.body) || !contentType) {
-        res.status(400).json({error:'Send a multipart request with a video and caption settings.'});
-        return;
-      }
-      const form=await new Request('http://localhost',{method:'POST',headers:{'Content-Type':contentType},
-        body:new Uint8Array(req.body.buffer,req.body.byteOffset,req.body.byteLength) as Uint8Array<ArrayBuffer>}).formData();
-      const video=form.get('video'), metadata=form.get('settings'), audio=form.get('audio');
-      if(!(video instanceof File) || video.size===0 || video.size>maxVideoBytes || typeof metadata!=='string' || metadata.length>1_000_000) {
-        res.status(400).json({error:`Choose a video up to ${localPreviewMaxMiB} MiB and valid caption settings.`});
-        return;
-      }
-      if(audio!==null && (!(audio instanceof File) || !audio.size || audio.size>localPreviewAudioMaxBytes || video.size+audio.size>maxVideoBytes)){
-        res.status(400).json({error:`Choose an audio file up to ${localPreviewAudioMaxMiB} MiB and keep the combined upload under ${localPreviewMaxMiB} MiB.`});
-        return;
-      }
-      const parsed=metadataSchema.parse(JSON.parse(metadata));
-      const tier=z.enum(['free','web-creator','web-studio']).optional().parse(req.get('X-Export-Tier'));
-      const policy=tier?exportPolicies[tier]:undefined;
-      if(tier && !exportAllowed(tier,parsed)){
-        res.status(403).json({error:'These MP4 export settings require a higher plan'});return;
-      }
-      directory=await mkdtemp(join(tmpdir(),'captionroom-local-'));
-      await writeFile(join(directory,'source.media'),new Uint8Array(await video.arrayBuffer()),{signal:abort.signal});
-      const info=JSON.parse(await runMedia(ffprobe,[
-        '-v','error',...videoInputOptions,'-select_streams','V:0','-show_streams','-show_format','-of','json','source.media',
-      ],directory,abort.signal)) as {streams?:{width:number;height:number;avg_frame_rate?:string;side_data_list?:{rotation?:number}[];tags?:{rotate?:string}}[];format?:{duration?:string}};
-      const videoStream=info.streams?.[0], duration=Number(info.format?.duration);
-      if(!videoStream || !Number.isFinite(duration) || duration<=0 || duration>900 ||
-        videoStream.width<2 || videoStream.height<2 || videoStream.width*videoStream.height>4096*2160 ||
-        parsed.editor.captions.some(caption=>caption.end>duration+.05)) {
-        res.status(400).json({error:'Choose a supported video up to 15 minutes and keep captions inside its duration.'});
-        return;
-      }
-      const rotation=videoStream.side_data_list?.[0]?.rotation ?? Number(videoStream.tags?.rotate || 0);
-      const clipLimit=Number(req.get('X-Clip-Limit-Seconds')??900);
-      const durationError=clipDurationError(Math.max(duration,duration/parsed.speed),clipLimit);
-      if(durationError){res.status(422).json({error:durationError});return;}
-      const [rate, divisor]=videoStream.avg_frame_rate?.split('/').map(Number)??[];
-      const outputFps=renderFrameRate(parsed.fps,divisor?rate/divisor:0,policy?.maxFps,parsed.speed);
-      const portraitTurn=Math.abs(rotation)%180===90;
-      const frame=aspectDimensions(portraitTurn?videoStream.height:videoStream.width,
-        portraitTurn?videoStream.width:videoStream.height,parsed.editor.aspectRatio);
-      const [width,height]=outputDimensions(...frame,parsed.resolution,policy?.maxShortEdge);
-      const replacementAudio=audio instanceof File?{file:'audio.media',duration}:undefined;
-      if(replacementAudio && audio instanceof File)
-        await writeFile(join(directory,replacementAudio.file),new Uint8Array(await audio.arrayBuffer()),{signal:abort.signal});
-      const glassBlurLevels=await writeCaptionRenderFiles(directory,parsed.editor,width,height);
-      await copyCaptionFonts(directory);
-      const workDir=directory;
-      const customFonts=form.getAll('customFont');
-      for(const fontFile of customFonts){
-        if(!(fontFile instanceof File) || !fontFile.size || fontFile.size>5*1024**2) continue;
-        const bytes=new Uint8Array(await fontFile.arrayBuffer());
-        let meta;
-        try {meta=parseCustomFont(bytes,fontFile.name);}
-        catch(err){res.status(400).json({error:err instanceof Error?err.message:'Invalid custom font file.'});return;}
-        const safeName=`custom-${randomUUID().slice(0,8)}.${meta.ext}`;
-        await writeFile(join(workDir,'caption-fonts',safeName),bytes,{signal:abort.signal});
-      }
-      let subjectMask:string|undefined;
-      const maskUpload=form.get('subjectMask');
-      const hasBehind=hasBehindSubjectCaptions(parsed.editor);
-      if(maskUpload instanceof File && maskUpload.size>0 && maskUpload.size<=maxVideoBytes && hasBehind){
-        subjectMask='subject-mask.mp4';
-        await writeFile(join(workDir,subjectMask),new Uint8Array(await maskUpload.arrayBuffer()),{signal:abort.signal});
-      }
-      const overlays:ExtraOverlay[]=[];
-      const emojis=emojiOverlays(parsed.editor,width,height);
-      if(emojis.length && await access(alignmentPython).then(()=>true,()=>false)){
-        const manifest=emojis.map((item,idx)=>({emoji:item.emoji,size:item.size,file:join(workDir,`emoji-${idx}.png`)}));
-        await writeFile(join(workDir,'emojis.json'),JSON.stringify(manifest),'utf8');
-        await runMedia(alignmentPython,[emojiScript,'emojis.json'],workDir,abort.signal,undefined,{killWindowsTree:true});
-        emojis.forEach((item,idx)=>overlays.push({
-          file:`emoji-${idx}.png`,start:item.start,end:item.end,
-          x:item.x-item.size/2,y:item.y-item.size/2,width:item.size,height:item.size,kind:'emoji',
-        }));
-      }
-      for(const cue of parsed.editor.captions){
-        if(!cue.broll) continue;
-        const asset=form.get(`broll:${cue.broll.id}`);
-        if(!(asset instanceof File) || !asset.size || asset.size>60*1024**2) continue;
-        const rawExt=asset.name.split('.').pop()?.toLowerCase()??'';
-        const allowedExt=cue.broll.kind==='video'
-          ? (['mp4','mov','webm','m4v','mkv'].includes(rawExt)?rawExt:'mp4')
-          : (['png','jpg','jpeg','webp','gif'].includes(rawExt)?rawExt:'png');
-        const fileName=`broll-${cue.broll.id.replace(/[^A-Za-z0-9_-]/g,'')}.${allowedExt}`;
-        await writeFile(join(workDir,fileName),new Uint8Array(await asset.arrayBuffer()),{signal:abort.signal});
-        if(cue.broll.mode==='cutaway'){
-          overlays.push({file:fileName,start:cue.broll.start,end:cue.broll.end,x:0,y:0,width,height,kind:cue.broll.kind});
-        } else {
-          const w=Math.max(48,Math.round(width*(cue.broll.scale??.38)));
-          const h=Math.max(48,Math.round(height*(cue.broll.scale??.38)));
-          const cx=width*(cue.broll.x??.5),cy=height*(cue.broll.y??.3);
-          overlays.push({
-            file:fileName,start:cue.broll.start,end:cue.broll.end,
-            x:Math.max(0,Math.min(width-w,cx-w/2)),y:Math.max(0,Math.min(height-h,cy-h/2)),
-            width:w,height:h,kind:cue.broll.kind,
-          });
-        }
-      }
-      report('rendering',0);
-      const renderDirectory=directory;
-      const extras={subjectMask,hasBehind,overlays,reframe:Boolean(parsed.editor.aspectRatio)};
-      const render=(gpu:boolean)=>runMedia(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-y',...videoInputOptions,
-        ...renderArguments('source.media',width,height,parsed.quality,true,parsed.omitAudio,parsed.cleanAudio,parsed.editor.video,parsed.speed,glassBlurLevels,replacementAudio,outputFps,gpu,extras)],renderDirectory,abort.signal,
-        seconds=>report('rendering',Math.max(0,Math.min(99,Math.floor(seconds*parsed.speed/duration*100)))));
-      const eligible=parsed.quality!=='maximum' && width>=256 && height>=256 && Math.max(width,height)<=4096;
-      if(eligible) nvencAvailable??=runMedia(ffmpeg,['-nostdin','-v','error','-f','lavfi','-i','color=s=256x256',
-        '-frames:v','1','-c:v','h264_nvenc','-f','null','-'],directory,AbortSignal.timeout(5000)).then(()=>true,()=>false);
-      const gpu=eligible && await nvencAvailable===true;
-      try {await render(gpu);}
-      catch(error){
-        if(!gpu || abort.signal.aborted || !(error instanceof Error) || !/nvenc|cuda/i.test(error.message)) throw error;
-        report('rendering',0);
-        await render(false);
-      }
-      report('finalizing');
-      const result=join(directory,'render.mp4');
-      await access(result,constants.R_OK);
-      const {size}=await stat(result);
-      res.attachment('captionroom-export.mp4').type('video/mp4').set('Cache-Control','no-store').set('Content-Length',String(size));
-      await pipeline(createReadStream(result),res);
-    } catch(error) {
-      if(!res.headersSent && !res.destroyed) {
-        const invalid=error instanceof SyntaxError || error instanceof z.ZodError;
-        console.error('Preview render failed',error instanceof Error?error.message:'Unknown error');
-        res.status(abort.signal.aborted?504:invalid?400:422).json({error:abort.signal.aborted?
-          'Export exceeded five minutes. Try 720p at Standard quality or a shorter clip.':
-          invalid?'Caption settings are invalid.':'The editor could not render this video. Try 720p at Standard quality or an H.264 MP4 source.'});
-      }
-    } finally {
-      clearTimeout(timer);
-      if(renderProgress?.id===id) renderProgress=undefined;
-      if(directory) await rm(directory,{recursive:true,force:true}).catch(error=>console.error('Failed to clean up preview media',error));
-    }
-  });
-
 app.use((error:unknown,_req:express.Request,res:express.Response,next:express.NextFunction)=>{
   if(res.headersSent) {next(error);return;}
   const oversized=(error as {status?:number}).status===413;
@@ -594,7 +426,7 @@ app.use((error:unknown,_req:express.Request,res:express.Response,next:express.Ne
 const server=app.listen(port,'127.0.0.1',()=>{
   void startLocalRenderAccess(port).then(token=>{
     renderAccess=Buffer.from(token);
-    console.info('Local FFmpeg renderer listening on 127.0.0.1:'+port);
+    console.info('Local media service listening on 127.0.0.1:'+port);
   }).catch(()=>{
     console.error('Could not initialize local renderer access.');
     server.close();

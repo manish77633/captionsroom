@@ -11,7 +11,6 @@ import Link from 'next/link';
 import { ThemeToggle } from '../theme';
 import surfaces from '../landing-elevation.module.css';
 import { CaptionLanguagePicker } from './caption-language-picker';
-import {openRazorpay} from '../razorpay-checkout';
 import { useRouter } from 'next/navigation';
 import { AccountMenu } from '../studio-ui/account-menu';
 import type { StudioAccount } from '../studio-ui/account-studio';
@@ -20,7 +19,7 @@ import { ExportProgressCard, GenerationProgressCard } from './export-progress';
 import { advancedMotionTemplates, videoRatios, captionAppearances, captionEmphasisAt, captionSchema, defaultStyle, editorSchema, estimateWordTimings, splitCaption, splitCaptionAt, styleSchema, templates, tokenizeCaption, untimedWordStyles, writeCaptionEmphasis, type BrollOverlay, type BuiltInTemplate, type Caption, type CaptionWord, type CustomFontMeta, type Editor, type Style, type WordEmphasis } from '../../../shared/editor';
 import { autoApplyEmojis, clearAllEmojis } from '../../../shared/caption-emoji';
 import { MAX_CUSTOM_FONT_BYTES, parseCustomFont } from '../../../shared/custom-font';
-import { aspectDimensions, activeWordIndex, captionPresentation, captionRenderBlocks, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
+import { aspectDimensions, activeWordIndex, captionPresentation, captionRenderBlocks, outputDimensions, resolveCaptionStyle, subjectAccentCue, subtitleFile, templateDisplayCues, templateMotionAt } from '../../../shared/subtitles';
 import { transcriptionLanguageOptions } from '../../../shared/transcription-languages';
 import {notifyGenerationUsage} from '../generation-notify';
 import { Brand } from '../brand';
@@ -66,11 +65,12 @@ import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
 import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
 import {readVideoMetadata} from '../preview/video-metadata';
 import {BrowserCaptionExportError} from '../preview/browser-export/compatible-captions';
+import {checkMainThreadExportPreflight} from '../preview/browser-export/preflight';
 
 type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;browserProject?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
 export type PreviewMedia={id:string;name:string;video:string;duration:number;width:number;height:number;audio?:boolean};
-export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;purchaseId?:string;simpleCaptions?:boolean};
+export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:boolean;speed?:number;simpleCaptions?:boolean};
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
@@ -267,18 +267,16 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper,onApplyClipperTemplate}:{
+export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
   browserOnly?:boolean;
   browserBeta?:boolean;
   proxyVideo?:string;
-  rendererLink?:{href:string;label:string};
   embedded?:boolean;
   onReturnToClipper?:()=>Promise<void>;
   onApplyClipperTemplate?:(source:Pick<Editor,'style'|'builtInTemplate'>)=>Promise<{count:number;undo:()=>Promise<void>}>;
-  exportProjectId?:string;
   onAlign?:PreviewAligner;
   onGenerateMask?:PreviewMaskGenerator;
   onCleanAudio?:PreviewAudioCleaner;
@@ -296,17 +294,15 @@ export function StudioPreview({media,mediaLimits,exportProjectId,onExport,onTran
   const project:Project=media ? {...media,revision:0,uploaded:true,editor:initialEditor ?? {style:defaultStyle,captions:[]}} :
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
-    preview={media ?? demoMedia} exportProjectId={exportProjectId} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
+    preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
-    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} rendererLink={rendererLink} embedded={embedded} onReturnToClipper={onReturnToClipper} onApplyClipperTemplate={onApplyClipperTemplate}/>;
+    loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} embedded={embedded} onReturnToClipper={onReturnToClipper} onApplyClipperTemplate={onApplyClipperTemplate}/>;
 }
 
-function Workspace({project,reload,preview,exportProjectId,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,rendererLink,embedded,onReturnToClipper,onApplyClipperTemplate}:{
-  exportProjectId?:string;
+function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
   project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
   browserOnly?:boolean;browserBeta?:boolean;proxyVideo?:string;
-  rendererLink?:{href:string;label:string};
   embedded?:boolean;
   onReturnToClipper?:()=>Promise<void>;
   onApplyClipperTemplate?:(source:Pick<Editor,'style'|'builtInTemplate'>)=>Promise<{count:number;undo:()=>Promise<void>}>;
@@ -362,6 +358,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [cleaning,setCleaning]=useState(false);
   const cleanController=useRef<AbortController|undefined>(undefined);
   const restorePlayhead=useRef<number|undefined>(undefined);
+  const keepPreviewPaused=useRef(false);
   const [templateEffect,setTemplateEffect]=useState('');
   const [templateSearch,setTemplateSearch]=useState('');
   const [activePreset,setActivePreset]=useState<{name:string;source:'built-in'|'saved';cue?:string}>();
@@ -442,8 +439,11 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [alignmentNotice,setAlignmentNotice]=useState('');
   const [alignmentSeconds,setAlignmentSeconds]=useState(0);
   const [localExportProgress,setLocalExportProgress]=useState<PreviewExportProgress>();
+  const suspendPreview=Boolean(localExportProgress);
+  useLayoutEffect(()=>{
+    if(suspendPreview) video.current?.load();
+  },[suspendPreview]);
   const [localExported,setLocalExported]=useState(false);
-  const [exportJobId,setExportJobId]=useState<string>();
   const [spoken,setSpoken]=useState('auto'), [script,setScript]=useState('original');
   const [target,setTarget]=useState('');
   const generationOutput=target==='Hindi'?(script==='Roman Hindi'?(spoken==='mixed Hindi-English'?'hinglish':'roman-hindi'):'hindi-devanagari')
@@ -459,20 +459,21 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   const [requestedQuality,setQuality]=useState<ExportOptions['quality']>();
   const [requestedResolution,setResolution]=useState<ExportOptions['resolution']>('original');
   const [requestedFps,setFps]=useState<ExportOptions['fps']>('source');
-  const [pendingPurchase,setPendingPurchase]=useState<string>();
   const exportPrice=project.mediaLimits?.mp4PricePaise;
   const browserPlanBlocked=Boolean(browserOnly && (exportPrice || project.mediaLimits?.tier==='free'));
   const [previewProxy,setPreviewProxy]=useState<string>();
   const proxyCanSwitch=!localExportProgress && !transcribing && !aligning;
   useEffect(()=>{
     if(!proxyVideo || previewProxy===proxyVideo || !proxyCanSwitch) return;
-    restorePlayhead.current=video.current?.currentTime;
+    if(video.current && video.current.readyState>=1) restorePlayhead.current=video.current.currentTime;
     setPreviewProxy(proxyVideo);
   },[previewProxy,proxyCanSwitch,proxyVideo]);
   const [exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
-  const quality=requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:qualities[qualities.length-1];
+  const defaultQuality=qualities.includes('high')?'high':qualities[qualities.length-1];
+  const quality=requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:defaultQuality;
   const resolution=resolutions.includes(requestedResolution)?requestedResolution:'original';
   const fps=frameRates.includes(requestedFps)?requestedFps:'source';
+  const [exportPreflight,setExportPreflight]=useState<{key:string;error?:string;warning?:string}>();
   const [editorDialog,setEditorDialog]=useState<
     {title:string;description:string;submit:string;discard?:()=>void;keepSubtitles?:()=>void} & (
       {confirm:()=>void} | {name:string;confirm:(name:string)=>void}
@@ -492,9 +493,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     previousGeneration.current=generationState;
   },[generationState,queryClient]);
   const activeJobs=currentJobs.filter(pending);
-  const exportJob=currentJobs.find(job=>job.id===exportJobId);
-  const cloudExporting=Boolean(exportJobId && (!exportJob || pending(exportJob)));
-  const exportProgress=localExportProgress ?? (cloudExporting ? {stage:exportJob?.status==='running'?'rendering' as const:'preparing' as const,percent:exportJob?.status==='running'?exportJob.progress:undefined} : undefined);
+  const exportProgress=localExportProgress;
   const lastSuccess=currentJobs.find(j=>j.status==='completed' && (j.kind==='transcription' || j.kind==='metadata'));
   const seen=useRef<string|undefined>(undefined);
   const account=useQuery({queryKey:['account'],queryFn:()=>api<StudioAccount & {templates:PersonalPreset[]}>('/account'),enabled:!browserBeta,retry:false});
@@ -516,6 +515,38 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
   useEffect(()=>{if(video.current) video.current.volume=playbackVolume;},[playbackVolume]);
   const mediaProcessing=cleaning || importingAudio;
   const hasAudio=Boolean(audioReplacement) || (project.audio ?? Boolean(preview && project.video));
+  const exportSpeed=exportAtPreviewSpeed?playbackRate:1;
+  const preflightKey=exportOpen && preview && browserOnly && !browserPlanBlocked
+    ? `${preview.id}:${preview.width}x${preview.height}:${duration}:${editor.aspectRatio??''}:${resolution}:${quality}:${fps}:${omitAudio}:${hasAudio}:${exportSpeed}`
+    : '';
+  useEffect(()=>{
+    if(!preflightKey || !preview) return;
+    let active=true;
+    let outW:number|undefined;
+    let outH:number|undefined;
+    if(preview.width>0 && preview.height>0){
+      const [frameW,frameH]=aspectDimensions(preview.width,preview.height,editor.aspectRatio);
+      [outW,outH]=outputDimensions(frameW,frameH,resolution,policy?.maxShortEdge);
+    }
+    void checkMainThreadExportPreflight({
+      width:outW,
+      height:outH,
+      duration:duration>0?duration:undefined,
+      speed:exportSpeed,
+      quality,
+      hasAudio:!omitAudio && hasAudio,
+    }).then(result=>{
+      if(!active) return;
+      setExportPreflight({
+        key:preflightKey,
+        error:result.ok?undefined:result.message,
+        warning:result.ok?result.warning:undefined,
+      });
+    });
+    return ()=>{active=false;};
+  },[preflightKey,preview,editor.aspectRatio,resolution,policy?.maxShortEdge,duration,exportSpeed,quality,omitAudio,hasAudio]);
+  const preflightError=preflightKey && exportPreflight?.key===preflightKey?exportPreflight.error:undefined;
+  const preflightWarning=preflightKey && exportPreflight?.key===preflightKey?exportPreflight.warning:undefined;
   const modifiedAudioSource=useCleanAudio?cleanedVideo:audioReplacement?.url;
   const readActiveAudioMedia=useCallback(async(signal:AbortSignal)=>{
     if(!useCleanAudio || !cleanedVideo) return audioReplacement?.blob;
@@ -1698,40 +1729,16 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
     anchor.href=url;anchor.download='captionroom-subtitles.'+format;anchor.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  async function startExport(){
-    let purchaseId:string|undefined;
-    if(exportPrice){
-      const checkoutPath='/projects/'+(exportProjectId??project.id)+'/export-checkout';
-      type Checkout={required:boolean;paid?:boolean;id?:string;orderId?:string;key?:string};
-      let checkout=await api<Checkout>(checkoutPath,'POST',{purchaseId:pendingPurchase});
-      if(checkout.required && !checkout.paid){
-        if(!checkout.key || !checkout.orderId || !checkout.id) throw new Error('Razorpay checkout is unavailable.');
-        setPendingPurchase(checkout.id);
-        const finished=await openRazorpay({key:checkout.key,order_id:checkout.orderId,amount:exportPrice,currency:'INR',
-          description:'One captioned MP4 export'});
-        if(!finished) return;
-        checkout=await api<Checkout>(checkoutPath,'POST',{purchaseId:checkout.id});
-        if(checkout.required && !checkout.paid) throw new Error('Waiting for Razorpay confirmation. Check payment again before starting a new payment.');
-      }
-      if(checkout.paid) purchaseId=checkout.id;
-      setPendingPurchase(undefined);
-    }
-    if(preview){await renderPreview(purchaseId);return;}
-    if(!previewExporter && store.getState().editor.clipperMedia?.length){
-      setProblem('B-roll and added audio export only in the browser exporter. Remove media layers or use the local editor to export.');
-      return;
-    }
-    await persist();
-    const job=await api<{id:string}>(path+'/exports','POST',{resolution,quality,fps,revision:revision.current,purchaseId});
-    setExportJobId(job.id);
-  }
-  function renderPreview(purchaseId?:string,simpleCaptions=false){
+  function renderPreview(simpleCaptions=false){
     if(!preview || !previewExporter || exportController.current) return;
     const controller=new AbortController();
     exportController.current=controller;
     setOfferSimpleExport(false);
+    const player=video.current;
+    if(player && player.readyState>=1) restorePlayhead.current=player.currentTime;
+    keepPreviewPaused.current=true;
+    player?.pause();
     setLocalExported(false);setLocalExportProgress({stage:'preparing'});
-    video.current?.pause();
     return action(async()=>{
       try {
         await persist();
@@ -1757,7 +1764,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           ...(brollFiles.size?{brollFiles}:{}),
         };
         await previewExporter(exportEditor,preview,
-          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,purchaseId,simpleCaptions},
+          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,simpleCaptions},
           setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
         setLocalExported(true);
       } catch(error) {
@@ -2026,7 +2033,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           <MediaTimeline duration={duration} timecode={timecode} zoom={zoom} onZoom={setZoom} trackHeight={trackHeight} onTrackHeight={setTrackHeight} video={project.video}
             topTracks={clipperEditor?renderClipperLanes(false):undefined} extraTracks={clipperEditor?renderClipperLanes(true):undefined}
             audio={!omitAudio && hasAudio} audioSource={modifiedAudioSource}
-            mediaKey={project.id} onSeek={jump} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
+            mediaKey={project.id} onSeek={jump} suspendMedia={suspendPreview} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
             onRemoveAudio={previewExporter && !busy && !mediaProcessing?()=>changeAudio({omitAudio:true}):undefined}
             onRemoveVideo={project.video && !busy && !mediaBusy && !mediaProcessing && !transcribing && !aligning?onRemoveVideo:undefined}>
             {timelineMode==='word' ? timelineWords.map(({word,caption,index,key})=>{
@@ -2075,9 +2082,9 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         {project.video ? <div className="frame" ref={stage} data-reframed={Boolean(selectedRatio) || undefined} style={{aspectRatio:videoWidth+'/'+videoHeight,
           width:'min(100%, calc(var(--frame-height-limit, 450px) * '+(videoWidth/videoHeight)+'))'}}>
           <div className="video-picture" style={pictureStyle}>
-          <video ref={video} src={useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} poster={embedded?'/videos/finance-0.webp':undefined} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback} loop={repeatPlayback}
+          <video ref={video} src={suspendPreview?undefined:useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} poster={embedded?'/videos/finance-0.webp':undefined} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback && !keepPreviewPaused.current} loop={repeatPlayback}
             onClick={togglePlayback} style={{cursor:'pointer'}}
-            onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
+            onPlay={()=>{keepPreviewPaused.current=false;setPlaying(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
             onLoadedMetadata={event=>{
               const player=event.currentTarget;
               player.playbackRate=playbackRate;
@@ -2086,7 +2093,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                 player.currentTime=Math.min(restorePlayhead.current,player.duration);
                 restorePlayhead.current=undefined;
               }
-              if(!embedded && repeatPlayback && player.paused) void player.play().catch(error=>{
+              if(!embedded && repeatPlayback && !keepPreviewPaused.current && player.paused) void player.play().catch(error=>{
                 if(error?.name!=='NotAllowedError' || player!==video.current || player.muted) return;
                 player.muted=true;
                 setMonitorMuted(true);
@@ -2096,7 +2103,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             muted={monitorMuted || omitAudio || clip.muted}
             onSeeked={e=>setTime(e.currentTarget.currentTime)}/>
           </div>
-          {clipperEditor && mediaItems.length>0 && <>
+          {!suspendPreview && clipperEditor && mediaItems.length>0 && <>
             <ClipperTrackLayers items={mediaItems} urls={mediaLibrary.urls} time={timecode} playing={playing} rate={playbackRate} volume={0} kind="visual"
               frameW={stageSize.width || project.width || 640} frameH={stageSize.height || project.height || 360} onAssetDimensions={handleAssetDimensions}/>
             <ClipperTrackLayers items={mediaItems} urls={mediaLibrary.urls} time={timecode} playing={playing} rate={playbackRate}
@@ -2128,7 +2135,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
             const visibleAccent=accent && accent.start<=captionTime && captionTime<accent.end?accent:undefined;
             const grouped=(!stageStyle?.displayLayout || stageStyle.displayLayout==='template') && Boolean(stageStyle?.risingWords || stageStyle?.glass);
             return <>
-              {brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
+              {!suspendPreview && brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
               {stageCaption && (block || !grouped || curvePreview || wordPreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped && !wordPreview?block:undefined} style={editor.style} timecode={wordPreviewTime}
               width={stageSize.width} height={stageSize.height} liveMotion={playing} paused={!playing}
               editing={Boolean(curvePreview || wordPreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
@@ -2160,7 +2167,7 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
                   writeStyle({size:clamp(current.size+(e.key==='ArrowLeft'?-.5:.5),2,14)},true,stageCaption.id);
                 }} />}
             </CaptionOverlay>}
-              {(behindSubject || visibleAccent || stageStyle?.layer==='subjectAccent') && maskState.url && <SubjectMaskCanvas sourceVideo={video} maskUrl={maskState.url} playing={playing} timecode={captionTime} accent={visibleAccent} accentOnly={!behindSubject}/>}
+              {!suspendPreview && (behindSubject || visibleAccent || stageStyle?.layer==='subjectAccent') && maskState.url && <SubjectMaskCanvas sourceVideo={video} maskUrl={maskState.url} playing={playing} timecode={captionTime} accent={visibleAccent} accentOnly={!behindSubject}/>}
               {visibleAccent?.style && stageCaption && <button type="button" className="masked-text-hit-target"
                 aria-label={'Edit masked text: '+visibleAccent.text} title="Pause and edit masked text"
                 style={{left:(visibleAccent.style.x??.5)*100+'%',top:(visibleAccent.style.y??.24)*100+'%',
@@ -2587,14 +2594,10 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
           <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(exportProgress)} onClick={()=>{setExportOpen(false);setProblem('');}}><X size={17}/></button></header>
           <div className="pane-body export-side-body">
             {!exportProgress && <>
-            {(localExported || exportJob?.status==='completed') && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong>
-              {localExported ? <span>Your download started.</span> : <button type="button" onClick={()=>void action(async()=>{
-                await openAccountDownload('/jobs/'+exportJobId+'/download');
-              },false)}><Download size={15}/> Download MP4</button>}
-            </div>}
-            {exportJob?.status==='failed' && <p className="error" role="alert">{exportJob.error || 'MP4 export failed. Try again.'}</p>}
-            <p className="hint">{preview && !previewExporter?'Download subtitle files or sign in to render a project.':'For a faster export, choose High or Standard quality and a lower resolution or frame rate.'}</p>
-            {preview && !previewExporter ? <Link href="/signup" className="button accent">Create an account</Link> : <>
+            {localExported && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong><span>Your download started.</span></div>}
+            {!previewExporter ? (preview ? <Link href="/signup" className="button accent">Create an account</Link>
+              : <p className="hint">Open a local video in Studio to export a captioned MP4.</p>) : <>
+            <p className="hint">For a faster export, choose Standard quality and a lower resolution or frame rate.</p>
             <label>Resolution<EditorSelect disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
               {resolutions.map(value=><option key={value} value={value}>{value==='original'?(policy?`Match source (up to ${policy.maxShortEdge===2160?'4K':policy.maxShortEdge+'p'})`:'Original'):value==='4k'?'4K':value+'p'}</option>)}
             </EditorSelect></label>
@@ -2605,31 +2608,21 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
               {qualities.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
             </EditorSelect></label>
             {clipError&&<p role="status">{clipError}</p>}
-            {preview && previewExporter && playbackRate!==1 && <label>
+            {preview && playbackRate!==1 && <label>
               <input type="checkbox" checked={exportAtPreviewSpeed} onChange={e=>setExportAtPreviewSpeed(e.target.checked)} disabled={busy}/>
               Export MP4 at {playbackRate}× playback speed
             </label>}
             {browserPlanBlocked && <p className="hint">Browser MP4 export requires Creator or Studio.</p>}
-            {exportPrice && !browserOnly && <div className="export-fee">
-              <strong>₹{exportPrice/100} for one MP4 export</strong>
-              <p className="hint">Creator and Studio include MP4 exports. <Link href="/subscription?tab=web">Compare plans</Link></p>
-            </div>}
-            <button className="accent" disabled={browserPlanBlocked || busy || mediaProcessing || Boolean(clipError) || activeJobs.some(j=>j.kind==='render')} onClick={()=>{
-              if(preview && !exportPrice){renderPreview();return;}
-              void action(startExport,!preview);
-            }}>{localExportProgress?'Export in progress…':exportPrice && !browserOnly
-              ?pendingPurchase?'Check payment / resume checkout':'Pay ₹'+exportPrice/100+' and export MP4'
-              :preview?'Download captioned MP4':'Render MP4'}</button>
+            {preflightWarning && !preflightError && <p className="hint" role="status">{preflightWarning}</p>}
+            {preflightError && <p className="error" role="alert">{preflightError}</p>}
+            <button className="accent" disabled={browserPlanBlocked || busy || mediaProcessing || Boolean(clipError) || Boolean(preflightError)}
+              onClick={()=>void renderPreview()}>Download captioned MP4</button>
             </>}
             <div className="row wrap-row">{(['srt','vtt','ass','json'] as const).map(format=><button key={format} disabled={busy} onClick={()=>void action(()=>downloadSubtitles(format),false)}>{format.toUpperCase()}</button>)}</div>
-            {rendererLink && <button type="button" disabled={busy} onClick={()=>void action(async()=>{
-              await persist();
-              window.location.assign(rendererLink.href);
-            },false)}>{rendererLink.label}</button>}
             {problem && <p className="error" role="alert">{problem}</p>}
             {problem && offerSimpleExport && <div className="stack">
               <p className="hint">Download this MP4 with basic caption styling. The export keeps your text and timing, and skips advanced caption effects, custom fonts, B-roll and subject masks.</p>
-              <button type="button" disabled={busy||mediaProcessing} onClick={()=>void renderPreview(undefined,true)}>Download MP4 with basic captions</button>
+              <button type="button" disabled={busy||mediaProcessing} onClick={()=>void renderPreview(true)}>Download MP4 with basic captions</button>
             </div>}
             </>}
           </div>
@@ -2642,11 +2635,8 @@ function Workspace({project,reload,preview,exportProjectId,previewExporter,previ
         <Dialog.Content className="panel modal media-progress-modal" onEscapeKeyDown={event=>event.preventDefault()}
           onPointerDownOutside={event=>event.preventDefault()}>
           <Dialog.Title>Exporting video</Dialog.Title>
-          <Dialog.Description className="media-progress-description">{localExportProgress && browserOnly?'Rendering on this device.':'Preparing your MP4.'}</Dialog.Description>
-          <ExportProgressCard progress={exportProgress} onCancel={()=>{
-            if(localExportProgress) exportController.current?.abort();
-            else if(exportJob && exportJob.status!=='cancelling') void action(()=>api('/jobs/'+exportJob.id+'/cancel','POST'));
-          }} cancelling={exportJob?.status==='cancelling' || (cloudExporting && !exportJob)} />
+          <Dialog.Description className="media-progress-description">Rendering on this device.</Dialog.Description>
+          <ExportProgressCard progress={exportProgress} onCancel={()=>exportController.current?.abort()} />
           {problem && <p className="error" role="alert">{problem}</p>}
         </Dialog.Content>
       </Dialog.Portal>}

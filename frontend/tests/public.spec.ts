@@ -1,9 +1,8 @@
-import {readFileSync} from 'node:fs';
 import { expect,test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import {fixtureProjectId,openAccountPreview} from './account-preview-fixture';
+import {openAccountPreview} from './account-preview-fixture';
 
 const probe=process.env.TEST_FFPROBE_PATH;
 const ffmpeg=process.env.TEST_FFMPEG_PATH;
@@ -148,14 +147,8 @@ for(const action of ['Replace video','Generate']){
 
 test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   test.setTimeout(60_000);
-  test.skip(!process.env.PLAYWRIGHT_EXISTING_URL || !probe || !ffmpeg,'Requires the local FFmpeg renderer and FFprobe.');
-  await page.route('**/api/tab/*/projects/'+fixtureProjectId+'/local-exports?*',async route=>{
-    const port=process.env.LOCAL_PREVIEW_PORT??'5001';
-    const token=readFileSync(new URL('../../storage/local-render-access-'+port,import.meta.url),'utf8');
-    const response=await route.fetch({url:new URL('/api/local-preview/render',route.request().url()).href,
-      headers:{...route.request().headers(),'x-captionroom-render-access':token}});
-    await route.fulfill({response});
-  });
+  test.skip(!probe || !ffmpeg,'Requires media fixture and inspection tools.');
+  await page.route('**/api/account',route=>route.fulfill({json:{mediaLimits:{tier:'web-studio',clipSeconds:900}}}));
   await openAccountPreview(page);
   await page.getByLabel('Choose local video').setInputFiles(speechSample);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
