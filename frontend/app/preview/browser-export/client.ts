@@ -3,8 +3,38 @@ import { exportAllowed, exportPolicies, type MediaLimits } from '../../../../sha
 import { aspectDimensions, outputDimensions, subjectAccentCue } from '../../../../shared/subtitles';
 import type { PreviewExportExtras, PreviewExportProgress, PreviewExportSettings } from '../../editor/studio';
 import { checkMainThreadExportPreflight, detectBrowserExportFeatures, type PreflightResult } from './preflight';
+import {
+  AUTO_QUALITY_PRESETS,
+  BENCHMARK_TIMEOUT_MS,
+  detectBrowserVersion,
+  estimatePresetSeconds,
+  formatApproxEta,
+  matchSettingsToPreset,
+  readCachedPresetFps,
+  recommendAutoQualityPreset,
+  recordActualExportPerformance,
+  resolveAutoQualityPreset,
+  writeCachedBenchmark,
+  type AutoQualityPreset,
+  type BrowserBenchmarkResult,
+  type ExportRenderStats,
+} from './auto-quality';
 
-export { checkMainThreadExportPreflight, detectBrowserExportFeatures, type PreflightResult };
+export {
+  AUTO_QUALITY_PRESETS,
+  checkMainThreadExportPreflight,
+  detectBrowserExportFeatures,
+  estimatePresetSeconds,
+  formatApproxEta,
+  matchSettingsToPreset,
+  readCachedPresetFps,
+  recommendAutoQualityPreset,
+  resolveAutoQualityPreset,
+  type AutoQualityPreset,
+  type BrowserBenchmarkResult,
+  type ExportRenderStats,
+  type PreflightResult,
+};
 
 export function browserExportIssue(editor:Editor,settings:PreviewExportSettings,limits?:MediaLimits,
   _replacementAudio?:File,extras?:PreviewExportExtras){
@@ -31,11 +61,12 @@ export type BrowserExportMediaHint={width:number;height:number;duration:number;h
 type ExportRequest={kind:'export';file:Blob;editor:Editor;settings:PreviewExportSettings;maxSeconds:number;tier:MediaLimits['tier'];
   customFonts?:BrowserCustomFont[];subjectMask?:Blob;brollAssets?:BrowserBrollAsset[];clipperAssets?:BrowserClipperAsset[];replacementAudio?:Blob;
   mediaHint?:BrowserExportMediaHint};
-type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number;framing?:import('../../../../shared/clipper-framing').ClipperFraming}|{kind:'analyze';file:Blob;binSeconds?:number};
+type BenchmarkRequest={kind:'benchmark';file:Blob;editor:Editor;tier:MediaLimits['tier']};
+type MediaRequest={kind:'proxy'|'speech'|'transcription';file:Blob}|{kind:'trim';file:Blob;start:number;end:number;framing?:import('../../../../shared/clipper-framing').ClipperFraming}|{kind:'analyze';file:Blob;binSeconds?:number}|BenchmarkRequest;
 export type BrowserExportRequest = (ExportRequest & {destination:FileSystemFileHandle}) | MediaRequest;
-export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob} | {error:string};
+export type BrowserExportResult = {progress:PreviewExportProgress} | {video:Blob;stats?:ExportRenderStats} | {error:string};
 
-function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(progress:PreviewExportProgress)=>void):Promise<Blob>{
+function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(progress:PreviewExportProgress)=>void):Promise<{video:Blob;stats?:ExportRenderStats}>{
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     const worker=new Worker(new URL('./render.worker.ts',import.meta.url),{type:'module'});
@@ -47,16 +78,16 @@ function runWorker(request:BrowserExportRequest,signal:AbortSignal,report?:(prog
     };
     const finishAbort=()=>{cleanup();reject(signal.reason);};
     const abort=()=>{
-      if(request.kind!=='export'){finishAbort();return;}
+      if(request.kind!=='export' && request.kind!=='benchmark'){finishAbort();return;}
       worker.postMessage({kind:'cancel'});
-      cancelTimeout=setTimeout(finishAbort,3000);
+      cancelTimeout=setTimeout(finishAbort,request.kind==='benchmark'?1200:3000);
     };
     signal.addEventListener('abort',abort,{once:true});
     worker.onmessage=({data}:MessageEvent<BrowserExportResult>)=>{
       if('progress' in data){if(!signal.aborted) report?.(data.progress);return;}
       if(signal.aborted){finishAbort();return;}
       cleanup();
-      if('video' in data) resolve(data.video);
+      if('video' in data) resolve({video:data.video,stats:data.stats});
       else reject(new Error(data.error));
     };
     const workerFailed=()=>{
@@ -163,14 +194,47 @@ export async function browserExport(request:ExportRequest,report:(progress:Previ
   try {
     const workerRequest={...request};
     delete workerRequest.mediaHint;
-    const video=await runWorker({...workerRequest,destination},signal,report);
+    const {video,stats}=await runWorker({...workerRequest,destination},signal,report);
     signal.throwIfAborted();
+    if(stats){
+      const matched=matchSettingsToPreset(request.settings,{
+        sourceWidth:stats.sourceWidth,
+        sourceHeight:stats.sourceHeight,
+        tier:request.tier,
+      });
+      if(matched){
+        recordActualExportPerformance({preset:matched,stats});
+      }
+    }
     dropRecentRender();
     recentRender={key,video,remove,users:0};
-    return useRenderedFile(recentRender);
+    return {...useRenderedFile(recentRender),stats};
   } catch(error){
     setTimeout(remove,500);
     throw error;
+  }
+}
+
+/**
+ * Runs a 2-3s real-pipeline decode+caption+encode benchmark in the export worker with a hard 10s timeout.
+ * Caches FPS per preset/codec/resolution/browser version. Never blocks export: returns undefined on timeout or error.
+ */
+export async function browserBenchmarkExport(
+  request:Omit<BenchmarkRequest,'kind'>,
+  signal:AbortSignal,
+):Promise<BrowserBenchmarkResult|undefined>{
+  signal.throwIfAborted();
+  const timeout=AbortSignal.timeout(BENCHMARK_TIMEOUT_MS);
+  const combined=AbortSignal.any([signal,timeout]);
+  try {
+    const {video}=await runWorker({kind:'benchmark',...request},combined);
+    const parsed=JSON.parse(await video.text()) as BrowserBenchmarkResult;
+    parsed.browserVersion=detectBrowserVersion();
+    writeCachedBenchmark(parsed);
+    return parsed;
+  } catch(error){
+    if(signal.aborted) throw error;
+    return undefined;
   }
 }
 
@@ -182,7 +246,7 @@ async function cachedSpeech(file:Blob,signal:AbortSignal){
   let entry=speechCache.get(file);
   if(!entry){
     const controller=new AbortController();
-    const created:SpeechEntry={controller,users:0,complete:false,promise:runWorker({kind:'speech',file},controller.signal)};
+    const created:SpeechEntry={controller,users:0,complete:false,promise:runWorker({kind:'speech',file},controller.signal).then(r=>r.video)};
     created.promise=created.promise.then(wav=>{created.complete=true;return wav;},error=>{
       if(speechCache.get(file)===created) speechCache.delete(file);
       throw error;
@@ -209,10 +273,10 @@ async function cachedSpeech(file:Blob,signal:AbortSignal){
 }
 
 export async function browserMedia(kind:'proxy'|'speech'|'transcription',file:Blob,signal:AbortSignal){
-  if(kind==='proxy') return runWorker({kind,file},signal);
+  if(kind==='proxy') return (await runWorker({kind,file},signal)).video;
   const wav=await cachedSpeech(file,signal);
   if(kind==='speech') return wav;
-  return runWorker({kind:'transcription',file:wav},signal);
+  return (await runWorker({kind:'transcription',file:wav},signal)).video;
 }
 
 let recentTrim:{source:Blob;key:string;clip:Blob}|undefined;
@@ -233,7 +297,7 @@ export async function browserTrimClip(
   const key=JSON.stringify([start,end,framing]);
   const clip=recentTrim?.source===file && recentTrim.key===key
     ? recentTrim.clip
-    : await runWorker({kind:'trim',file,start,end,framing},signal,report);
+    : (await runWorker({kind:'trim',file,start,end,framing},signal,report)).video;
   signal.throwIfAborted();
   recentTrim={source:file,key,clip};
   clearTimeout(trimExpiry);
@@ -246,6 +310,6 @@ export async function browserAnalyzeAudioEnergy(
   signal:AbortSignal,
   binSeconds=0.5,
 ):Promise<{binSeconds:number;duration:number;bins:number[]}>{
-  const blob=await runWorker({kind:'analyze',file,binSeconds},signal);
+  const {video:blob}=await runWorker({kind:'analyze',file,binSeconds},signal);
   return JSON.parse(await blob.text()) as {binSeconds:number;duration:number;bins:number[]};
 }

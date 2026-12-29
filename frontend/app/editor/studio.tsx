@@ -62,10 +62,22 @@ import { MediaTransformOverlay } from './media-transform-overlay';
 import { MediaInspector } from './media-inspector';
 import { MediaInOutDialog } from './media-inout-dialog';
 import { observeCaptionTiming, syncDebugEnabled } from './timing-diagnostics';
-import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type MediaLimits} from '../../../shared/export-policy';
+import {clipDurationError,exportFrameRates,exportPolicies,exportQualities,exportResolutions,type ExportOptions,type ExportTier,type MediaLimits} from '../../../shared/export-policy';
 import {readVideoMetadata} from '../preview/video-metadata';
 import {BrowserCaptionExportError} from '../preview/browser-export/compatible-captions';
 import {checkMainThreadExportPreflight} from '../preview/browser-export/preflight';
+import {
+  AUTO_QUALITY_PRESETS,
+  estimatePresetSeconds,
+  formatApproxEta,
+  isFastPresetClearlyFaster,
+  matchSettingsToPreset,
+  readCachedPresetFps,
+  recommendAutoQualityPreset,
+  resolveAutoQualityPreset,
+  type AutoQualityPreset,
+  type BrowserBenchmarkResult,
+} from '../preview/browser-export/auto-quality';
 
 type Project={id:string;name:string;editor:Editor;revision:number;uploaded:boolean;video:string|null;duration?:number;width?:number;height?:number;audio?:boolean;accountPreview?:boolean;browserProject?:boolean;previewOwner?:string;localMediaKey?:string;mediaLimits?:MediaLimits};
 type Job={id:string;kind:string;status:string;progress:number;error?:string};
@@ -74,6 +86,7 @@ export type PreviewExportSettings=ExportOptions&{omitAudio?:boolean;cleanAudio?:
 export type PreviewExportProgress={stage:'preparing'|'uploading'|'rendering'|'finalizing'|'downloading';percent?:number;detail?:string};
 export type PreviewExportExtras={customFontFiles?:File[];subjectMask?:Blob;brollFiles?:Map<string,File>};
 export type PreviewExporter=(editor:Editor,media:PreviewMedia,settings:PreviewExportSettings,onProgress:(progress:PreviewExportProgress)=>void,signal:AbortSignal,replacementAudio?:File,extras?:PreviewExportExtras)=>Promise<void>;
+export type PreviewBenchmarker=(editor:Editor,signal:AbortSignal)=>Promise<BrowserBenchmarkResult|undefined>;
 export type PreviewMaskGenerator=(signal:AbortSignal,source?:Blob)=>Promise<Blob>;
 export type PreviewTranscriber=(preferences:{spoken:string;script:string;target?:string},signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
 export type PreviewAligner=(editor:Editor,spoken:string,signal:AbortSignal,source?:Blob)=>Promise<Caption[]>;
@@ -267,8 +280,8 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
-export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
-  media?:PreviewMedia;onExport?:PreviewExporter;onTranscribe?:PreviewTranscriber;
+export function StudioPreview({media,mediaLimits,onExport,onBenchmark,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
+  media?:PreviewMedia;onExport?:PreviewExporter;onBenchmark?:PreviewBenchmarker;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
   mediaLimits?:MediaLimits;
   browserOnly?:boolean;
@@ -294,14 +307,14 @@ export function StudioPreview({media,mediaLimits,onExport,onTranscribe,onRequest
   const project:Project=media ? {...media,revision:0,uploaded:true,editor:initialEditor ?? {style:defaultStyle,captions:[]}} :
     empty ? {id:'empty-preview',name:'Untitled project',video:null,revision:0,uploaded:false,editor:{style:defaultStyle,captions:[]}} : sample;
   return <Workspace key={project.id} project={{...project,mediaLimits}} reload={async()=>project}
-    preview={media ?? demoMedia} previewExporter={onExport} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
+    preview={media ?? demoMedia} previewExporter={onExport} previewBenchmark={onBenchmark} previewTranscriber={onTranscribe} onRequestGeneration={onRequestGeneration} onAlign={onAlign}
     onGenerateMask={onGenerateMask} onCleanAudio={onCleanAudio} onImportAudio={onImportAudio} onChooseVideo={onChooseVideo} onFinishProject={onFinishProject} onRemoveVideo={onRemoveVideo}
     onLoadDemo={onLoadDemo} mediaBusy={mediaBusy} mediaProblem={mediaProblem}
     loadWaveform={loadWaveform} onSave={onSave} saveRef={saveRef} browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={proxyVideo} embedded={embedded} onReturnToClipper={onReturnToClipper} onApplyClipperTemplate={onApplyClipperTemplate}/>;
 }
 
-function Workspace({project,reload,preview,previewExporter,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
-  project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewTranscriber?:PreviewTranscriber;
+function Workspace({project,reload,preview,previewExporter,previewBenchmark,previewTranscriber,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,loadWaveform,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
+  project:Project;reload:()=>Promise<Project>;preview?:PreviewMedia;previewExporter?:PreviewExporter;previewBenchmark?:PreviewBenchmarker;previewTranscriber?:PreviewTranscriber;
   browserOnly?:boolean;browserBeta?:boolean;proxyVideo?:string;
   embedded?:boolean;
   onReturnToClipper?:()=>Promise<void>;
@@ -469,10 +482,64 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
     setPreviewProxy(proxyVideo);
   },[previewProxy,proxyCanSwitch,proxyVideo]);
   const [exportOpen,setExportOpen]=useState(()=>typeof window!=='undefined' && window.location.hash==='#export');
+  const [userOverrodeExport,setUserOverrodeExport]=useState(false);
+  const [perfState,setPerfState]=useState<{version:number;sourceCodec?:string;sourceFps?:number;checking?:boolean}>({version:0});
+  const activeTier:ExportTier=project.mediaLimits?.tier??'web-studio';
+  const autoSourceParams=useMemo(()=>browserOnly && preview && preview.width>0 && preview.height>0
+    ? {sourceWidth:preview.width,sourceHeight:preview.height,sourceFps:perfState.sourceFps,tier:activeTier}
+    : undefined,[browserOnly,preview,perfState.sourceFps,activeTier]);
+  const cachedPresetFps=useMemo(()=>{
+    if(!autoSourceParams || perfState.version<0) return {};
+    return readCachedPresetFps({
+      sourceWidth:autoSourceParams.sourceWidth,
+      sourceHeight:autoSourceParams.sourceHeight,
+      sourceCodec:perfState.sourceCodec,
+    });
+  },[autoSourceParams,perfState.sourceCodec,perfState.version]);
+  const hasCachedPerf=Object.keys(cachedPresetFps).length>0;
+  const recommendedPreset:AutoQualityPreset=autoSourceParams
+    ? recommendAutoQualityPreset({
+      ...autoSourceParams,
+      fpsByPreset:cachedPresetFps,
+      duration:project.duration || 0,
+      speed:exportAtPreviewSpeed?playbackRate:1,
+    })
+    : 'balanced';
+  const autoResolved=autoSourceParams?resolveAutoQualityPreset(recommendedPreset,autoSourceParams):undefined;
   const defaultQuality=qualities.includes('high')?'high':qualities[qualities.length-1];
-  const quality=requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:defaultQuality;
-  const resolution=resolutions.includes(requestedResolution)?requestedResolution:'original';
-  const fps=frameRates.includes(requestedFps)?requestedFps:'source';
+  const quality=userOverrodeExport
+    ? (requestedQuality&&qualities.includes(requestedQuality)?requestedQuality:defaultQuality)
+    : (autoResolved && qualities.includes(autoResolved.options.quality)?autoResolved.options.quality:defaultQuality);
+  const resolution=userOverrodeExport
+    ? (resolutions.includes(requestedResolution)?requestedResolution:'original')
+    : (autoResolved && resolutions.includes(autoResolved.options.resolution)?autoResolved.options.resolution:'original');
+  const fps=userOverrodeExport
+    ? (frameRates.includes(requestedFps)?requestedFps:'source')
+    : (autoResolved && frameRates.includes(autoResolved.options.fps)?autoResolved.options.fps:'source');
+  const activeAutoPreset=autoSourceParams?matchSettingsToPreset({resolution,fps,quality},autoSourceParams):undefined;
+  const selectAutoPreset=(preset:AutoQualityPreset)=>{
+    if(!autoSourceParams) return;
+    const resolved=resolveAutoQualityPreset(preset,autoSourceParams);
+    setUserOverrodeExport(true);
+    setResolution(resolved.options.resolution);
+    setFps(resolved.options.fps);
+    setQuality(resolved.options.quality);
+  };
+  const runManualSpeedCheck=async()=>{
+    if(!previewBenchmark || perfState.checking || busy || Boolean(exportProgress)) return;
+    const controller=new AbortController();
+    setPerfState(prev=>({...prev,checking:true}));
+    try {
+      const bench=await previewBenchmark(store.getState().editor,controller.signal);
+      if(bench){
+        setPerfState(prev=>({version:prev.version+1,sourceCodec:bench.sourceCodec,sourceFps:bench.sourceFps,checking:false}));
+      } else {
+        setPerfState(prev=>({...prev,checking:false}));
+      }
+    } catch {
+      setPerfState(prev=>({...prev,checking:false}));
+    }
+  };
   const [exportPreflight,setExportPreflight]=useState<{key:string;error?:string;warning?:string}>();
   const [editorDialog,setEditorDialog]=useState<
     {title:string;description:string;submit:string;discard?:()=>void;keepSubtitles?:()=>void} & (
@@ -1763,9 +1830,49 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
           ...(maskState.blob?{subjectMask:maskState.blob}:{}),
           ...(brollFiles.size?{brollFiles}:{}),
         };
+        let targetResolution=resolution;
+        let targetFps=fps;
+        let targetQuality=quality;
+        // Step 2: on first uncached browser export (when the user hasn't manually overridden settings),
+        // run a 2-3s real-pipeline speed benchmark in the worker (10s timeout -> Balanced fallback; never blocks export).
+        if(browserOnly && previewBenchmark && autoSourceParams && !userOverrodeExport && !hasCachedPerf){
+          setLocalExportProgress({stage:'preparing',detail:'Testing device export speed (2–3s)…'});
+          const bench=await previewBenchmark(exportEditor,controller.signal);
+          if(controller.signal.aborted) return;
+          if(bench){
+            const measured:Partial<Record<AutoQualityPreset,number>>={};
+            for(const p of AUTO_QUALITY_PRESETS){
+              if(bench.presets[p]?.fps) measured[p]=bench.presets[p]!.fps;
+            }
+            const benchParams={
+              sourceWidth:bench.sourceWidth,
+              sourceHeight:bench.sourceHeight,
+              sourceFps:bench.sourceFps,
+              tier:activeTier,
+            };
+            const picked=recommendAutoQualityPreset({
+              ...benchParams,
+              fpsByPreset:measured,
+              duration,
+              speed:exportAtPreviewSpeed?playbackRate:1,
+            });
+            const resolved=resolveAutoQualityPreset(picked,benchParams);
+            targetResolution=resolutions.includes(resolved.options.resolution)?resolved.options.resolution:targetResolution;
+            targetFps=frameRates.includes(resolved.options.fps)?resolved.options.fps:targetFps;
+            targetQuality=qualities.includes(resolved.options.quality)?resolved.options.quality:targetQuality;
+            setPerfState(prev=>({version:prev.version+1,sourceCodec:bench.sourceCodec,sourceFps:bench.sourceFps,checking:false}));
+          } else {
+            const fallback=resolveAutoQualityPreset('balanced',autoSourceParams);
+            targetResolution=resolutions.includes(fallback.options.resolution)?fallback.options.resolution:targetResolution;
+            targetFps=frameRates.includes(fallback.options.fps)?fallback.options.fps:targetFps;
+            targetQuality=qualities.includes(fallback.options.quality)?fallback.options.quality:targetQuality;
+          }
+          setLocalExportProgress({stage:'preparing'});
+        }
         await previewExporter(exportEditor,preview,
-          {resolution,quality,fps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,simpleCaptions},
+          {resolution:targetResolution,quality:targetQuality,fps:targetFps,omitAudio,cleanAudio:useCleanAudio,speed:exportAtPreviewSpeed?playbackRate:undefined,simpleCaptions},
           setLocalExportProgress,controller.signal,audioReplacement?.file,extras);
+        setPerfState(prev=>({...prev,version:prev.version+1}));
         setLocalExported(true);
       } catch(error) {
         if(error instanceof BrowserCaptionExportError) setOfferSimpleExport(true);
@@ -2597,14 +2704,44 @@ function Workspace({project,reload,preview,previewExporter,previewTranscriber,on
             {localExported && <div className="export-complete" role="status"><Check size={22}/><strong>MP4 ready</strong><span>Your download started.</span></div>}
             {!previewExporter ? (preview ? <Link href="/signup" className="button accent">Create an account</Link>
               : <p className="hint">Open a local video in Studio to export a captioned MP4.</p>) : <>
-            <p className="hint">For a faster export, choose Standard quality and a lower resolution or frame rate.</p>
-            <label>Resolution<EditorSelect disabled={busy} value={resolution} onChange={e=>setResolution(e.target.value as ExportOptions['resolution'])}>
+            {browserOnly && autoSourceParams ? <div className="export-presets-wrap">
+              <div className="export-presets-head">
+                <span className="export-presets-title">Quality preset</span>
+                {previewBenchmark && !hasCachedPerf && <button type="button" className="export-speed-check" disabled={busy || perfState.checking}
+                  onClick={()=>void runManualSpeedCheck()}>{perfState.checking?'Testing speed…':'Check speed'}</button>}
+              </div>
+              <div className="export-presets" role="group" aria-label="Export quality presets">
+                {AUTO_QUALITY_PRESETS.map(preset=>{
+                  const resolved=resolveAutoQualityPreset(preset,autoSourceParams);
+                  const eta=formatApproxEta(estimatePresetSeconds(preset,cachedPresetFps[preset],{
+                    ...autoSourceParams,duration,speed:exportSpeed,
+                  }));
+                  const fastClearlyFaster=isFastPresetClearlyFaster(cachedPresetFps);
+                  const title=preset==='fast'?(hasCachedPerf && !fastClearlyFaster?'Smaller file':'Fast'):preset==='balanced'?'Balanced':'High';
+                  const isRecommended=hasCachedPerf && recommendedPreset===preset;
+                  return <button key={preset} type="button" className="export-preset-btn" aria-pressed={activeAutoPreset===preset}
+                    disabled={busy} onClick={()=>selectAutoPreset(preset)}>
+                    <span className="export-preset-name">{title}{isRecommended?<small> Auto</small>:null}</span>
+                    <span className="export-preset-meta">{resolved.shortLabel}</span>
+                    {eta && <span className="export-preset-eta">{eta}</span>}
+                  </button>;
+                })}
+              </div>
+              {(()=>{
+                const eta=activeAutoPreset?formatApproxEta(estimatePresetSeconds(activeAutoPreset,cachedPresetFps[activeAutoPreset],{
+                  ...autoSourceParams,duration,speed:exportSpeed,
+                })):undefined;
+                if(eta) return <p className="hint" role="status">Estimated export time: <strong>{eta}</strong> (approximate)</p>;
+                return <p className="hint">First export runs a ~2–3s speed check to pick the best preset (or override below).</p>;
+              })()}
+            </div> : <p className="hint">For a faster export, choose Standard quality and a lower resolution or frame rate.</p>}
+            <label>Resolution<EditorSelect disabled={busy} value={resolution} onChange={e=>{setUserOverrodeExport(true);setResolution(e.target.value as ExportOptions['resolution']);}}>
               {resolutions.map(value=><option key={value} value={value}>{value==='original'?(policy?`Match source (up to ${policy.maxShortEdge===2160?'4K':policy.maxShortEdge+'p'})`:'Original'):value==='4k'?'4K':value+'p'}</option>)}
             </EditorSelect></label>
-            <label>Frame rate<EditorSelect disabled={busy} value={fps} onChange={e=>setFps(e.target.value as ExportOptions['fps'])}>
+            <label>Frame rate<EditorSelect disabled={busy} value={fps} onChange={e=>{setUserOverrodeExport(true);setFps(e.target.value as ExportOptions['fps']);}}>
               {frameRates.map(value=><option key={value} value={value}>{value==='source'?(policy?`Match source (up to ${policy.maxFps} fps)`:'Match source'):value+' fps'}</option>)}
             </EditorSelect></label>
-            <label>Quality<EditorSelect disabled={busy} value={quality} onChange={e=>setQuality(e.target.value as ExportOptions['quality'])}>
+            <label>Quality<EditorSelect disabled={busy} value={quality} onChange={e=>{setUserOverrodeExport(true);setQuality(e.target.value as ExportOptions['quality']);}}>
               {qualities.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
             </EditorSelect></label>
             {clipError&&<p role="status">{clipError}</p>}

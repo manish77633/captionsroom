@@ -86,6 +86,14 @@ import {
   probeVideoDecoderSupport,
   probeVideoEncoderSupport,
 } from './preflight';
+import {
+  detectBrowserVersion,
+  resolveAutoQualityPreset,
+  type AutoQualityPreset,
+  type BrowserBenchmarkPresetResult,
+  type BrowserBenchmarkResult,
+  type ExportRenderStats,
+} from './auto-quality';
 
 const worker=self as DedicatedWorkerGlobalScope;
 const send=(result:BrowserExportResult)=>worker.postMessage(result);
@@ -209,7 +217,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
       }
     }
     const bins=Array.from({length:binCount},(_,i)=>counts[i]>0?Number(Math.sqrt(sumSq[i]/counts[i]).toFixed(5)):0);
-    return new Blob([JSON.stringify({binSeconds,duration,bins})],{type:'application/json'});
+    return {video:new Blob([JSON.stringify({binSeconds,duration,bins})],{type:'application/json'})};
   }
   if(request.kind==='trim'){
     if(!picture || !(await picture.canDecode()) || typeof VideoEncoder==='undefined'){
@@ -291,7 +299,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     try {await trimmed.execute();}
     finally {signal.removeEventListener('abort',cancelTrim);}
     if(!target.buffer) throw new Error('The browser produced no trimmed MP4 data.');
-    return new Blob([target.buffer],{type:'video/mp4'});
+    return {video:new Blob([target.buffer],{type:'video/mp4'})};
   }
   if(duration>maxBrowserMediaSeconds+.001){
     throw new Error('Choose media up to 15 minutes long.');
@@ -299,7 +307,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
   if(request.kind==='speech' || request.kind==='transcription'){
     if(!audio || !(await audio.canDecode())) throw new Error('This browser cannot read an audio track from this file.');
     const wav=request.kind==='transcription' && request.file.type==='audio/wav'?request.file:await extractSpeech(input,duration);
-    if(request.kind==='speech') return wav;
+    if(request.kind==='speech') return {video:wav};
     using speech=new Input({source:new BlobSource(wav),formats:[WAVE]});
     const target=new BufferTarget();
     const output=new Output({format:new OggOutputFormat(),target});
@@ -307,7 +315,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     if(!encode.isValid || encode.discardedTracks.length) throw new Error('This browser cannot compress speech into Opus audio.');
     await encode.execute();
     if(!target.buffer) throw new Error('The browser produced no compressed speech audio.');
-    return new Blob([target.buffer],{type:'audio/ogg'});
+    return {video:new Blob([target.buffer],{type:'audio/ogg'})};
   }
   if(!picture || !(await picture.canDecode()) || typeof VideoEncoder==='undefined' || typeof OffscreenCanvas==='undefined'){
     throw new Error('This browser cannot decode or encode the selected video with WebCodecs.');
@@ -324,7 +332,163 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
       audio:{codec:'aac'},showWarnings:false});
     if(!proxy.isValid || proxy.discardedTracks.length) throw new Error('A lower-resolution preview is unavailable for this clip.');
     await proxy.execute();
-    return new Blob([target.buffer!],{type:'video/mp4'});
+    return {video:new Blob([target.buffer!],{type:'video/mp4'})};
+  }
+  if(request.kind==='benchmark'){
+    // Step 2: 2-3s real-pipeline benchmark (decode user video + caption canvas + encode) into NullTarget.
+    const benchStart=performance.now();
+    const [sourceCodecRaw,stats,decCheck]=await Promise.all([
+      picture.getCodec(),
+      picture.computePacketStats(120).catch(()=>undefined),
+      probeVideoDecoderSupport(await picture.getDecoderConfig()),
+    ]);
+    if(!decCheck.supported) throw new Error(decCheck.message);
+    const sourceCodec=(sourceCodecRaw || 'unknown').toLowerCase();
+    const sourceFps=stats?.averagePacketRate && Number.isFinite(stats.averagePacketRate)?stats.averagePacketRate:30;
+    const [frameW,frameH]=aspectDimensions(sourceWidth,sourceHeight,request.editor.aspectRatio);
+    const sampleText=(request.editor.captions.find(c=>c.text.trim())?.text.trim() || 'Captionroom export speed test').slice(0,48);
+    const sampleStyle=request.editor.style;
+    const presets:Partial<Record<AutoQualityPreset,BrowserBenchmarkPresetResult>>={};
+    const measuredBySig=new Map<string,{fps:number;frames:number;elapsedMs:number}>();
+    const sampleWindow=Math.min(duration,4);
+
+    // Measure balanced first, then fast, then high so if time is tight Balanced is always available.
+    for(const preset of ['balanced','fast','high'] as const){
+      signal.throwIfAborted();
+      const resolved=resolveAutoQualityPreset(preset,{
+        sourceWidth:frameW,
+        sourceHeight:frameH,
+        sourceFps,
+        tier:request.tier,
+      });
+      const sig=`${resolved.width}x${resolved.height}@${Math.round(resolved.outputFps)}:${resolved.options.quality}`;
+      const existing=measuredBySig.get(sig);
+      if(existing){
+        presets[preset]={
+          preset,
+          fps:existing.fps,
+          width:resolved.width,
+          height:resolved.height,
+          outputFps:resolved.outputFps,
+          frames:existing.frames,
+          elapsedMs:existing.elapsedMs,
+        };
+        continue;
+      }
+      const encCheck=await probeVideoEncoderSupport({
+        width:resolved.width,
+        height:resolved.height,
+        fps:resolved.outputFps,
+        quality:resolved.options.quality,
+      });
+      if(!encCheck.supported) continue;
+
+      const benchCanvas=new OffscreenCanvas(resolved.width,resolved.height);
+      const benchCtx=benchCanvas.getContext('2d',{alpha:false});
+      if(!benchCtx) continue;
+      const drawW=resolved.width*sourceWidth/frameW;
+      const drawH=resolved.height*sourceHeight/frameH;
+      const drawX=(resolved.width-drawW)/2;
+      const drawY=(resolved.height-drawH)/2;
+      const fontSize=Math.max(16,Math.round(resolved.height*(sampleStyle.size||5.5)/100));
+      const strokeW=Math.max(0,(sampleStyle.outline||0)*resolved.height/720);
+      const capX=resolved.width*(sampleStyle.x??.5);
+      const capY=resolved.height*(sampleStyle.y??.82);
+
+      const benchOutput=new Output({format:new Mp4OutputFormat({fastStart:false}),target:new NullTarget()});
+      const benchVideo=new VideoSampleSource({
+        codec:'avc',
+        quality:exportQuality[resolved.options.quality],
+        keyFrameInterval:2,
+        latencyMode:'quality',
+        hardwareAcceleration:encCheck.hardwareAcceleration,
+        ...(encCheck.fullCodecString?{fullCodecString:encCheck.fullCodecString}:{}),
+        ...(encCheck.omitEncoderFramerate?{onEncoderConfig(config){delete config.framerate;}}:{}),
+      });
+      benchOutput.addVideoTrack(benchVideo,{frameRate:resolved.outputFps});
+      await benchOutput.start();
+
+      const sink=new VideoSampleSink(picture,{hardwareAcceleration:decCheck.hardwareAcceleration});
+      const iter=sink.samples(0,sampleWindow);
+      let frames=0;
+      let t0=0;
+      const maxWallMs=550;
+      const maxFrames=36;
+      const minFrames=6;
+      const step=1/Math.max(1,resolved.outputFps);
+      try {
+        for await(const sample of iter){
+          try {
+            signal.throwIfAborted();
+            if(t0===0) t0=performance.now();
+            if(drawX>0 || drawY>0){
+              benchCtx.fillStyle='#000';
+              benchCtx.fillRect(0,0,resolved.width,resolved.height);
+            }
+            sample.draw(benchCtx,drawX,drawY,drawW,drawH);
+            benchCtx.save();
+            benchCtx.font=`${sampleStyle.bold?700:500} ${fontSize}px sans-serif`;
+            benchCtx.textAlign='center';
+            benchCtx.textBaseline='middle';
+            if(sampleStyle.backgroundOpacity>0){
+              const tw=benchCtx.measureText(sampleText).width;
+              benchCtx.fillStyle=sampleStyle.background;
+              benchCtx.globalAlpha=sampleStyle.backgroundOpacity;
+              benchCtx.fillRect(capX-tw/2-fontSize*.25,capY-fontSize*.65,tw+fontSize*.5,fontSize*1.3);
+              benchCtx.globalAlpha=1;
+            }
+            if(strokeW>0){
+              benchCtx.strokeStyle=sampleStyle.outlineColor||'#000';
+              benchCtx.lineWidth=strokeW*2;
+              benchCtx.lineJoin='round';
+              benchCtx.strokeText(sampleText,capX,capY);
+            }
+            benchCtx.fillStyle=sampleStyle.color||'#fff';
+            benchCtx.fillText(sampleText,capX,capY);
+            benchCtx.restore();
+
+            const outSample=new VideoSample(benchCanvas,{timestamp:frames*step,duration:step});
+            try {await benchVideo.add(outSample);}
+            finally {outSample.close();}
+            frames++;
+            if(frames>=maxFrames || (frames>=minFrames && performance.now()-t0>=maxWallMs)) break;
+          } finally {
+            sample.close();
+          }
+        }
+        benchVideo.close();
+        await benchOutput.finalize();
+      } catch(err){
+        await benchOutput.cancel().catch(()=>{});
+        throw err;
+      } finally {
+        await iter.return?.(undefined).catch(()=>{});
+      }
+      const elapsedMs=Math.max(1,t0>0?performance.now()-t0:1);
+      if(frames>=2){
+        const fps=frames/(elapsedMs/1000);
+        measuredBySig.set(sig,{fps,frames,elapsedMs});
+        presets[preset]={
+          preset,
+          fps,
+          width:resolved.width,
+          height:resolved.height,
+          outputFps:resolved.outputFps,
+          frames,
+          elapsedMs,
+        };
+      }
+    }
+    const payload:BrowserBenchmarkResult={
+      sourceCodec,
+      sourceWidth,
+      sourceHeight,
+      sourceFps,
+      browserVersion:detectBrowserVersion(),
+      presets,
+      totalMs:Math.round(performance.now()-benchStart),
+    };
+    return {video:new Blob([JSON.stringify(payload)],{type:'application/json'})};
   }
   if(request.kind!=='export') throw new Error('Unknown browser media operation.');
   const {settings,editor,maxSeconds,tier,destination,customFonts=[],subjectMask,brollAssets=[],clipperAssets=[],replacementAudio}=request;
@@ -1208,6 +1372,10 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     return true;
   };
 
+  const exportStartMs=performance.now();
+  const sourceCodecName=((await picture.getCodec().catch(()=>null)) || 'unknown').toLowerCase();
+  let encodedVideoFrames=0;
+
   try {
     signal.throwIfAborted();
     let copyVideoSource:EncodedVideoPacketSource|undefined;
@@ -1421,6 +1589,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
                   finally {composedSample.close();}
                 }
               }
+              encodedVideoFrames++;
               reportVideoProgress(outTime);
             }
           }
@@ -1450,6 +1619,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
                 try {await videoSource.add(composedSample);}
                 finally {composedSample.close();}
               }
+              encodedVideoFrames++;
               reportVideoProgress(outTime);
             } finally {
               sample.close();
@@ -1608,7 +1778,15 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
     }
     const file=await destination.getFile();
     if(!file.size) throw new Error('The browser produced no MP4 data.');
-    return file;
+    const stats:ExportRenderStats={
+      sourceCodec:sourceCodecName,
+      sourceWidth,
+      sourceHeight,
+      encodedFrames:encodedVideoFrames,
+      elapsedMs:Math.round(performance.now()-exportStartMs),
+      isPassthrough:Boolean(copyVideoSource),
+    };
+    return {video:file,stats};
   } catch(error){
     await output.cancel().catch(()=>{});
     throw error;
@@ -1625,6 +1803,6 @@ async function render(request:BrowserExportRequest,signal:AbortSignal){
 const controller=new AbortController();
 worker.onmessage=async({data}:MessageEvent<BrowserExportRequest | {kind:'cancel'}>)=>{
   if(data.kind==='cancel'){controller.abort();return;}
-  try {send({video:await render(data,controller.signal)});}
+  try {send(await render(data,controller.signal));}
   catch(error){send({error:error instanceof Error?error.message:'Browser media processing failed.'});}
 };

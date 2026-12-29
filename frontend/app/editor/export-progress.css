@@ -2,6 +2,18 @@
 .export-side-panel > header {display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.85rem 1rem; border-bottom:1px solid var(--border);}
 .export-side-panel h2,.export-side-panel h3,.export-side-panel p {margin:0;}
 .export-side-body {display:grid; gap:.85rem; overflow:auto; padding:1rem;}
+.export-presets-wrap {display:grid; gap:.45rem;}
+.export-presets-head {display:flex; align-items:center; justify-content:space-between; gap:.5rem;}
+.export-presets-title {font-size:.82rem; font-weight:600; color:var(--text);}
+.export-speed-check {padding:.22rem .5rem; font-size:.72rem; border-radius:.4rem; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer;}
+.export-speed-check:hover:not(:disabled) {color:var(--text); border-color:var(--accent);}
+.export-presets {display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:.4rem;}
+.export-preset-btn {display:grid; gap:.12rem; padding:.5rem .45rem; border-radius:.55rem; border:1px solid var(--border); background:var(--panel-2, var(--panel)); text-align:left; cursor:pointer; transition:border-color .15s, background .15s;}
+.export-preset-btn[aria-pressed="true"] {border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent);}
+.export-preset-name {font-size:.8rem; font-weight:600; color:var(--text); display:flex; align-items:center; gap:.25rem; flex-wrap:wrap;}
+.export-preset-name small {font-size:.64rem; font-weight:600; color:var(--accent);}
+.export-preset-meta {font-size:.68rem; color:var(--muted);}
+.export-preset-eta {font-size:.72rem; font-weight:600; color:var(--accent);}
 .media-progress-overlay {
   z-index: 100;
   background: #0b0e15db;

@@ -3,7 +3,7 @@
 import {clipperMediaLimits} from '../../../shared/clipper-plan';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewExporter, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
+import { StudioPreview, type PreviewAligner, type PreviewAudioCleaner, type PreviewAudioImporter, type PreviewBenchmarker, type PreviewExporter, type PreviewMedia, type PreviewTranscriber } from '../editor/studio';
 import { useQueryClient } from '@tanstack/react-query';
 import {useRouter} from 'next/navigation';
 import {loginLink} from '../../../shared/auth-destination';
@@ -260,6 +260,14 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedde
     } finally {setRendering(false);}
   };
 
+  const benchmarkVideo:PreviewBenchmarker=async(editor,signal)=>{
+    const selectedFile=selection?.file;
+    if(!selectedFile) return undefined;
+    const {browserBenchmarkExport}=await import('./browser-export/client');
+    const tier=clipperClipId?clipperMediaLimits.tier:(limits?.tier??'web-studio');
+    return browserBenchmarkExport({file:selectedFile,editor,tier},signal);
+  };
+
   const transcribeVideo:PreviewTranscriber=async({spoken,script,target},signal,source)=>{
     if(!scope && !clipperClipId) throw new Error('Sign in to generate subtitles.');
     setTranscribing(true);
@@ -406,6 +414,7 @@ export function PreviewWorkspace({scope,snapshot,mediaLimits,browserBeta,embedde
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file) void useVideo(file);}}/>}
     {restoring ? <p className="hint preview-restore" role="status">Opening editor…</p> :
       <StudioPreview key={pendingPreview?.id || selection?.media.id || (showSample?'sample':'empty')} media={pendingPreview??selection?.media??(embedded?landingDemoMedia:undefined)} embedded={embedded} mediaLimits={limits} empty={!pendingPreview && !selection && !showSample} onExport={!pendingPreview && (browserBeta || scope)?exportVideo:undefined}
+        onBenchmark={!pendingPreview && browserOnly && selection?benchmarkVideo:undefined}
         browserOnly={browserOnly} browserBeta={browserBeta} proxyVideo={!pendingPreview && browserOnly && proxy && proxy.id===selection?.media.id?proxy.url:undefined}
         onTranscribe={!pendingPreview && (scope || clipperClipId) && (localPreview || browserBeta)?transcribeVideo:undefined} onRequestGeneration={storageScope?undefined:openStudio}
         onAlign={!pendingPreview && localPreview && !browserBeta?alignVideo:undefined}
