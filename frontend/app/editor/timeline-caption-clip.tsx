@@ -17,8 +17,9 @@ function snapRange(next:Range,mode:ClipMode,threshold:number,duration:number,sna
       if(d<bestEndDist){bestEndDist=d;bestEnd=p;snappedEnd=true;}
     }
   }
-  if(mode==='start' && snappedStart) return {start:Math.min(next.end-.05,Math.max(0,bestStart)),end:next.end};
-  if(mode==='end' && snappedEnd) return {start:next.start,end:Math.max(next.start+.05,Math.min(duration,bestEnd))};
+  const minLength=Math.min(.05,next.end-next.start);
+  if(mode==='start' && snappedStart) return {start:Math.min(next.end-minLength,Math.max(0,bestStart)),end:next.end};
+  if(mode==='end' && snappedEnd) return {start:next.start,end:Math.max(next.start+minLength,Math.min(duration,bestEnd))};
   if(mode==='move'){
     const len=next.end-next.start;
     if(snappedStart && (!snappedEnd || bestDist<=bestEndDist)){

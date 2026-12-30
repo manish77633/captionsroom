@@ -41,10 +41,10 @@ import { planSubjectAccents } from './subject-accents';
 import { AccentCommand } from './accent-command';
 import { WordPopover } from './word-popover';
 import { WordMotionInspector } from './word-motion-inspector';
-import { Clock3, LayoutGrid, Spline } from 'lucide-react';
+import { Clock3, Crop, LayoutGrid, Magnet, Spline } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
-import { TextInspector } from './text-inspector';
+import { FontInspector, TextInspector } from './text-inspector';
 import { RisingWordsControls } from './rising-words-controls';
 import { LiquidGlassControls } from './liquid-glass-controls';
 import { HeroStackControls } from './hero-stack-controls';
@@ -364,7 +364,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const [guideOpacity,setGuideOpacity]=useState(80);
   const [timelineMode,setTimelineMode]=useState<'line'|'word'>('line');
   const [timelineExpanded,setTimelineExpanded]=useState(false);
-  const [trackHeight,setTrackHeight]=useState(42);
+  const [trackHeight,setTrackHeight]=useState(34);
+  const [snapPlayhead,setSnapPlayhead]=useState(false);
   const editorGrid=useRef<HTMLDivElement>(null);
   const mobilePanePicker=useRef<HTMLDivElement>(null);
   const [mobilePaneSpace,setMobilePaneSpace]=useState(0);
@@ -372,12 +373,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const [compactPane,setCompactPane]=useState<'captions'|'timeline'|'inspector'>('timeline');
   const [importingAudio,setImportingAudio]=useState(false);
   const audioInput=useRef<HTMLInputElement>(null);
+  const timelineBrollInput=useRef<HTMLInputElement>(null);
   const [cleaning,setCleaning]=useState(false);
   const cleanController=useRef<AbortController|undefined>(undefined);
   const restorePlayhead=useRef<number|undefined>(undefined);
   const keepPreviewPaused=useRef(false);
   const [templateEffect,setTemplateEffect]=useState('');
   const [templateSearch,setTemplateSearch]=useState('');
+  const [templateCardSize,setTemplateCardSize]=useState(108);
   const [activePreset,setActivePreset]=useState<{name:string;source:'built-in'|'saved';cue?:string}>();
   const presetImport=useRef<HTMLInputElement>(null);
   const [localPresets,setLocalPresets]=useState<PersonalPreset[]>([]);
@@ -409,9 +412,11 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const [editorWidth,setEditorWidth]=useState(1200);
   const minInspectorWidth=190;
   const minCaptionsWidth=260;
-  const maxInspectorWidth=Math.max(minInspectorWidth,editorWidth-minCaptionsWidth-190);
+  const previewWidthWithDividers=352;
+  const maxInspectorWidth=Math.max(minInspectorWidth,editorWidth-minCaptionsWidth-previewWidthWithDividers);
   const effectiveInspectorWidth=clamp(inspectorWidth??Math.round(editorWidth*.23),minInspectorWidth,maxInspectorWidth);
-  const maxCaptionsWidth=Math.max(minCaptionsWidth,editorWidth-effectiveInspectorWidth-(embedded?100:190));
+  const maxCaptionsWidth=Math.max(minCaptionsWidth,editorWidth-effectiveInspectorWidth-previewWidthWithDividers);
+  const maxExpandedCaptionsWidth=maxCaptionsWidth;
   const effectiveCaptionsWidth=clamp(captionsWidth??Math.round(editorWidth*(embedded ? .72 : .52)),minCaptionsWidth,maxCaptionsWidth);
   const [embeddedTimelineReserve,setEmbeddedTimelineReserve]=useState<number>();
   const timelineReserve=embedded ? embeddedTimelineReserve??120+trackHeight*3 : 170;
@@ -661,7 +666,15 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const galleryOrder:TemplateOrder=templateOrder.data??defaultTemplateOrder;
   const gallerySections=resolveGallerySections(galleryOrder);
   const removedTemplates=new Set(galleryOrder.removed);
-  const visibleMotion=galleryOrder.motion.filter(id=>!removedTemplates.has(`motion:${id}`));
+  const templateQuery=templateSearch.trim().toLowerCase();
+  const visibleMotion=galleryOrder.motion.filter(id=>{
+    const template=getTemplate(id);
+    if(!template || removedTemplates.has(`motion:${id}`) || !template.name.toLowerCase().includes(templateQuery)) return false;
+    if(templateEffect==='box') return template.box.kind!=='none';
+    if(templateEffect==='word') return template.phraseMode==='single'||['color','sweep','pill','reveal','scale'].includes(template.active);
+    if(templateEffect==='light') return template.active==='glow'||template.active==='stroke';
+    return templateEffect!=='curve';
+  });
   const visiblePresets:PersonalPreset[]=(templateSource==='saved'?personalPresets:galleryOrder.presets.filter(name=>!removedTemplates.has(`preset:${name}`)).map(name=>({name,style:templates[name]})))
     .filter(t=>templateSource!=='built-in' || !advancedOnly || Object.hasOwn(advancedMotionTemplates,t.name))
     .filter(({style:s})=>{
@@ -673,7 +686,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
         default:return true;
       }
     })
-    .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateSearch.trim().toLowerCase()));
+    .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateQuery));
   const activeBuiltIn=scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate;
   const activePersonalPreset=activePreset?.source==='saved' && activePreset.cue===scopedCaption?.id
     ?personalPresets.find(preset=>preset.name===activePreset.name):undefined;
@@ -687,6 +700,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   },[editor.captions,search,searchOpen]);
   const timelineWords=useMemo(()=>timelineMode==='word'?editor.captions.flatMap(caption=>
     (caption.words ?? estimateWordTimings(caption)).map((word,index)=>({word,caption,index,key:caption.id+'-'+index}))):[],[editor.captions,timelineMode]);
+  const timelinePlayhead=useRef(timecode);
+  timelinePlayhead.current=timecode;
   const jump=(seconds:number)=>{
     const target=Math.max(0,Math.min(duration,seconds));
     if(video.current) video.current.currentTime=target;
@@ -1604,6 +1619,22 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     }else writeCaptions(editor.captions.filter(item=>item.id!==cue.id));
     setSelectedWord(undefined);
   }
+  function addTimelineWord(){
+    const cue=picked??active;
+    if(!cue){add();return;}
+    const words=cue.words??estimateWordTimings(cue);
+    const index=wordCue?.id===cue.id && selectedWord ? selectedWord.index : Math.max(0,activeWordIndex({...cue,words},timecode));
+    const word=words[index];
+    if(!word || words.length>=250 || cue.text.length>495 || word.end-word.start<.04){setProblem('Select a word with room for another word.');return;}
+    const start=(word.start+word.end)/2;
+    const next=[...words.slice(0,index),{...word,end:start},{text:'Word',start,end:word.end},...words.slice(index+1)];
+    const updated:Caption={...cue,text:next.map(item=>item.text).join(' '),words:next,timingSource:'manual',
+      heroWord:typeof cue.heroWord==='number' && cue.heroWord>index?cue.heroWord+1:cue.heroWord,
+      heroSplit:cue.heroSplit!=null && cue.heroSplit>index?Math.min(12,cue.heroSplit+1):cue.heroSplit,
+      subjectAccent:cue.subjectAccent?.word!=null && cue.subjectAccent.word>index?{...cue.subjectAccent,word:cue.subjectAccent.word+1}:cue.subjectAccent};
+    writeCaptions(editor.captions.map(item=>item.id===cue.id?updated:item));
+    setSelected(cue.id);setSelectedWord({captionId:cue.id,index:index+1});jump(start);
+  }
   function moveWordToAdjacent(cue:Caption,index:number,direction:-1|1){
     const at=editor.captions.indexOf(cue),neighbor=editor.captions[at+direction];
     const words=cue.words??estimateWordTimings(cue);
@@ -2023,6 +2054,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
 
   const StudioRoot=embedded ? 'div' : 'main';
+  const StyleScopePanel=panel==='templates'?'details':'div';
   return <StudioRoot className={`studio ${surfaces.elevation}`} data-editor-workspace
     data-editor-standalone={!embedded || undefined} data-clipper-editor={clipperEditor || undefined}>
     <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" aria-label="Back to Clipper" title="Back to Clipper" onClick={()=>void onReturnToClipper()}><ArrowLeft size={15}/><span>Back to Clipper</span></button>}<span className="project-name">{project.name}</span></div>
@@ -2043,7 +2075,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
       '--mobile-preview-height':mobilePaneSpace?mobilePreviewHeight+'px':undefined,
       '--expanded-height':expandedHeight===undefined?undefined:expandedHeight+'px',
-      '--expanded-captions-width':expandedCaptionsWidth===undefined?undefined:clamp(expandedCaptionsWidth,minCaptionsWidth,maxCaptionsWidth)+'px',
+      '--expanded-captions-width':clamp(expandedCaptionsWidth??350,minCaptionsWidth,maxExpandedCaptionsWidth)+'px',
       '--captions-min-width':minCaptionsWidth+'px','--timeline-reserve':timelineReserve+'px'} as CSSProperties}>
       <div className="editing-rail">
       <aside className="panel captions" ref={captionPane}>
@@ -2154,11 +2186,24 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           onResize={timelineExpanded?setExpandedHeight:setCaptionHeight}/>
         <div className="panel timeline">
           <div className="timeline-toolbar" role="group" aria-label="Timeline controls">
-            <div className="timeline-view" role="group" aria-label="Timeline view">
-              <button type="button" aria-label="Line" title="Caption lines" aria-pressed={timelineMode==='line'} onClick={()=>setTimelineMode('line')}><Captions size={16}/></button>
-              <button type="button" aria-label="Word" title="Individual words" aria-pressed={timelineMode==='word'} onClick={()=>setTimelineMode('word')}><TextCursorInput size={16}/></button>
+            <div className="timeline-command-group" role="group" aria-label="Timeline editing">
+              <button type="button" aria-label="Undo timeline edit" title="Undo" disabled={!past.length || mediaProcessing} onClick={()=>restoreHistory('undo')}><Undo2 size={15}/></button>
+              <button type="button" aria-label="Redo timeline edit" title="Redo" disabled={!future.length || mediaProcessing} onClick={()=>restoreHistory('redo')}><Redo2 size={15}/></button>
+              <button type="button" aria-label="Delete selected caption or word" title="Delete selection" disabled={!picked}
+                onClick={()=>{if(picked && timelineMode==='word' && inspectorWord && selectedWord) deleteWord(picked,selectedWord.index);
+                  else if(picked){writeCaptions(editor.captions.filter(cue=>cue.id!==picked.id));setSelected('');setSelectedWord(undefined);}}}><Trash2 size={15}/></button>
+              <button type="button" aria-label="Split caption at playhead" title="Split caption" disabled={!picked} onClick={split}><Scissors size={15}/></button>
+              <button type="button" aria-label="Video framing" title="Video framing" disabled={!project.video} onClick={()=>{setExportOpen(false);setPanel('edit');setCompactPane('inspector');}}><Crop size={15}/></button>
+              <button type="button" aria-label="Snap clips to playhead" title="Snap clips to playhead" aria-pressed={snapPlayhead} onClick={()=>setSnapPlayhead(value=>!value)}><Magnet size={15}/></button>
+              <button type="button" aria-label="Show captions in preview" title="Caption visibility" aria-pressed={showCaptions} onClick={()=>setShowCaptions(value=>!value)}><Captions size={15}/></button>
             </div>
-            <button type="button" title="Add caption at playhead" disabled={!duration} onClick={add} aria-label="Add caption at playhead"><Plus size={16}/></button>
+            <div className="timeline-view" role="group" aria-label="Timeline view">
+              <button type="button" aria-label="Word" title="Individual words" aria-pressed={timelineMode==='word'} onClick={()=>setTimelineMode('word')}>Word</button>
+              <button type="button" aria-label="Line" title="Caption lines" aria-pressed={timelineMode==='line'} onClick={()=>setTimelineMode('line')}>Line</button>
+            </div>
+            <span className="timeline-count">{timelineMode==='word'?`${timelineWords.length} words`:`${editor.captions.length} lines`}</span>
+            <button type="button" className="timeline-text-action" title={timelineMode==='word'?'Add word':'Add caption at playhead'} disabled={!duration}
+              onClick={timelineMode==='word'?addTimelineWord:add} aria-label={timelineMode==='word'?'Add word':'Add caption at playhead'}><Plus size={14}/>{timelineMode==='word'?'Word':'Line'}</button>
             {onImportAudio && project.video && <>
               <button type="button" aria-label="Add audio" title="Add audio" disabled={busy || mediaProcessing || transcribing || aligning} onClick={()=>audioInput.current?.click()}><AudioLines size={16}/></button>
               <input ref={audioInput} type="file" aria-label="Choose audio track" accept="audio/*,.m4a,.ogg,.flac" hidden onChange={event=>{
@@ -2173,11 +2218,29 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {previewExporter && hasAudio && omitAudio && <button type="button" aria-label="Restore audio" title="Restore audio"
               disabled={busy} onClick={()=>changeAudio({omitAudio:false})}><AudioLines size={16}/></button>}
             <details className="timeline-track-size">
-              <summary aria-label="Track height controls" title="Track height"><Rows3 size={16}/></summary>
-              <label className="track-height-control">Track height <input aria-label="Track height" type="range" min={28} max={112}
-                value={Math.round(trackHeight)} onChange={event=>setTrackHeight(event.currentTarget.valueAsNumber)}/></label>
+              <summary aria-label="Track height controls" title="Arrange tracks"><Rows3 size={15}/></summary>
+              <div className="timeline-track-size-menu">
+                <div className="timeline-command-group" role="group" aria-label="Track size presets">
+                  {([['S',28],['M',34],['L',48],['XL',64]] as const).map(([label,height])=><button key={label} type="button"
+                    title={`Track height ${height} pixels`} aria-pressed={trackHeight===height} onClick={()=>setTrackHeight(height)}>{label}</button>)}
+                </div>
+                <label className="track-height-control">Track height <input aria-label="Track height" type="range" min={28} max={112}
+                  value={Math.round(trackHeight)} onChange={event=>setTrackHeight(event.currentTarget.valueAsNumber)}/></label>
+              </div>
             </details>
+            {!clipperEditor&&<input type="file" ref={timelineBrollInput} accept="image/png,image/jpeg,image/webp,video/*" hidden
+              aria-label="Choose a video or image overlay" onChange={event=>{
+                const file=event.currentTarget.files?.[0];event.currentTarget.value='';
+                const cue=picked??active;
+                if(file&&cue) attachBroll(cue,file);
+              }}/>}
+            {previewExporter&&<div className="timeline-command-group" role="group" aria-label="Timeline export frame rate">
+              {(['30','60'] as const).filter(rate=>frameRates.includes(rate)).map(rate=><button key={rate}
+                type="button" aria-label={rate+' fps export'} title={rate+' fps export'} aria-pressed={fps===rate}
+                disabled={busy||Boolean(exportProgress)} onClick={()=>{setUserOverrodeExport(true);setFps(rate);}}>{rate} fps</button>)}
+            </div>}
             <div className="timeline-zoom-tools">
+              <button type="button" aria-label="Fit timeline" title="Fit timeline" disabled={!duration} onClick={()=>setZoom(1)}>Fit</button>
               <button type="button" aria-label="Zoom timeline out" title="Zoom out" disabled={zoom<=1 || !duration} onClick={()=>setZoom(current=>Math.max(1,current-.5))}><ZoomOut size={16}/></button>
               <Slider.Root className="slider timeline-zoom-slider" value={[zoom]} min={1} max={12} step={.05}
                 disabled={!duration} onValueChange={([value])=>setZoom(value)}>
@@ -2186,6 +2249,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               </Slider.Root>
               <button type="button" aria-label="Zoom timeline in" title="Zoom in" disabled={zoom>=12 || !duration} onClick={()=>setZoom(current=>Math.min(12,current+.5))}><ZoomIn size={16}/></button>
             </div>
+            <button type="button" className="timeline-text-action" aria-label="Timeline export settings" title="Export settings" disabled={!duration}
+              onClick={()=>{setCompactPane('inspector');setLocalExported(false);setExportOpen(true);}}><Download size={14}/> Export</button>
             {clipperEditor && mediaSelection && <div className="timeline-media-tools" role="group" aria-label="Selected media actions">
               <button type="button" aria-label="Split media at playhead" title="Split at playhead"
                 disabled={timecode<=mediaSelection.start+.05 || timecode>=mediaSelection.end-.05} onClick={splitSelectedMedia}><Scissors size={15}/></button>
@@ -2202,6 +2267,19 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           </div>
             {audioReplacement && <span className="sr-only" role="status">{audioReplacement.file.name}</span>}
           <MediaTimeline duration={duration} timecode={timecode} zoom={zoom} onZoom={setZoom} trackHeight={trackHeight} onTrackHeight={setTrackHeight} video={project.video}
+            trackActions={<details className="timeline-add-track"><summary aria-label="Add track"><Plus size={13}/> Track</summary><div onClick={event=>{
+              if(event.target instanceof Element && event.target.closest('button')) event.currentTarget.closest('details')?.removeAttribute('open');
+            }}>
+              <button type="button" disabled={!duration} onClick={add}>Caption</button>
+              <button type="button" disabled={!duration} onClick={()=>{setPanel('transitions');setCompactPane('inspector');}}>Caption effects</button>
+              {clipperEditor ? <>
+                <button type="button" onClick={()=>{setClipperRail('broll');setCompactPane('captions');}}>Video or image</button>
+                <button type="button" onClick={()=>{setClipperRail('audio');setCompactPane('captions');}}>Music or audio</button>
+              </> : <>
+                <button type="button" disabled={!picked&&!active} onClick={()=>timelineBrollInput.current?.click()}>Video or image overlay</button>
+                {onImportAudio && project.video && <button type="button" onClick={()=>audioInput.current?.click()}>Replace audio</button>}
+              </>}
+            </div></details>}
             topTracks={clipperEditor?renderClipperLanes(false):undefined} extraTracks={clipperEditor?renderClipperLanes(true):undefined}
             audio={!omitAudio && hasAudio} audioSource={modifiedAudioSource}
             mediaKey={project.id} onSeek={jump} suspendMedia={suspendPreview} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
@@ -2210,6 +2288,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {timelineMode==='word' ? timelineWords.map(({word,caption,index,key})=>{
               const words=caption.words??estimateWordTimings(caption);
               return <TimelineCaptionClip key={key} text={word.text} range={word} duration={duration}
+                playheadRef={snapPlayhead?timelinePlayhead:undefined}
                 selected={timecode>=word.start && timecode<word.end}
                 onSelect={()=>{setSelected(caption.id);setSelectedWord({captionId:caption.id,index});jump(word.start);}}
                 onAdjust={(mode,delta)=>adjustInterval(word,mode,delta,words[index-1]?.end??caption.start,words[index+1]?.start??caption.end,Math.min(.02,word.end-word.start))}
@@ -2219,6 +2298,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                   setSelected(caption.id);jump(range.start);
                 }}/>;
             }) : editor.captions.map((cue,index)=><TimelineCaptionClip key={cue.id} text={cue.text} range={cue} duration={duration}
+              playheadRef={snapPlayhead?timelinePlayhead:undefined}
               selected={selected===cue.id} current={active?.id===cue.id}
               onSelect={()=>{setSelected(cue.id);jump(cue.start);}}
               onAdjust={(mode,delta)=>adjustInterval(cue,mode,delta,editor.captions[index-1]?.end??0,editor.captions[index+1]?.start??duration,.05)}
@@ -2227,7 +2307,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
         </div>
       </div>
       <PaneDivider label="Resize editing rail" axis="x"
-        value={timelineExpanded?clamp(measuredCaptionsWidth,minCaptionsWidth,maxCaptionsWidth):effectiveCaptionsWidth} min={minCaptionsWidth} max={maxCaptionsWidth}
+        value={timelineExpanded?clamp(measuredCaptionsWidth,minCaptionsWidth,maxExpandedCaptionsWidth):effectiveCaptionsWidth} min={minCaptionsWidth} max={timelineExpanded?maxExpandedCaptionsWidth:maxCaptionsWidth}
         onResize={timelineExpanded?setExpandedCaptionsWidth:setCaptionsWidth}/>
       <section className="panel monitor" ref={monitor} data-theater={theater || undefined}>
         {project.video && <div className="preview-toolbar" role="group" aria-label="Preview options">
@@ -2435,8 +2515,21 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               <button type="button" key={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
           </div>
         </div>
-        <div className="stack pane-body inspector-body">
-          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope">
+        <div className="stack pane-body inspector-body" data-template-browser={panel==='templates'||undefined}
+          style={panel==='templates'?{'--template-card-min':templateCardSize+'px'} as CSSProperties:undefined}>
+          {panel==='templates' && <div className="template-category-strip" role="group" aria-label="Template library">
+            {([['','All'],['advanced','Advanced'],['box','Glass'],['word','Word focus'],['light','Glow'],['curve','Curved'],['saved','My presets']] as const).map(([key,label])=>
+              <button key={key} type="button" aria-pressed={templateSource==='saved'?key==='saved':advancedOnly?key==='advanced':key===templateEffect}
+                onClick={()=>{setTemplateSource(key==='saved'?'saved':'built-in');setAdvancedOnly(key==='advanced');setTemplateEffect(key==='saved'||key==='advanced'?'':key);}}>{label}</button>)}
+          </div>}
+          {panel==='templates' && <div className="template-search-row">
+            <label><Search size={14} aria-hidden="true"/><input type="search" aria-label="Find a template" placeholder="Find a template"
+              value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)}/></label>
+            <input type="range" aria-label="Template card size" title="Template card size" min={84} max={150}
+              value={templateCardSize} onChange={event=>setTemplateCardSize(event.currentTarget.valueAsNumber)}/>
+          </div>}
+          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <StyleScopePanel className="caption-style-scope">
+            {panel==='templates'&&<summary>Apply styles to</summary>}
             <label>Apply styles to<EditorSelect value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
@@ -2464,7 +2557,10 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             </label>}
             {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
               onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
-          </div>}
+          </StyleScopePanel>}
+          {panel==='style' && inspectorStyle.appearance!=='heroStack' && <FontInspector style={inspectorStyle}
+            fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
+            onChange={writeStyle} customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}/>}
           {panel==='style' && <section className="inspector-caption-copy">
             {inspectorCue ? <label>Caption wording<textarea key={inspectorCue.id} rows={2} maxLength={500} value={inspectorCue.text}
               onFocus={()=>{video.current?.pause();setSelected(inspectorCue.id);if(active?.id!==inspectorCue.id)jump(inspectorCue.start);}}
@@ -2510,9 +2606,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                   title:'Save preset',description:`Save the current ${heroStackPresetName(inspectorStyle.heroStack)} style to My presets.`,submit:'Save preset',name:'',
                   confirm:(name:string)=>void action(()=>savePreset(name,inspectorStyle),false),
                 }):undefined}/>
-            : <TextInspector style={inspectorStyle} fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
-                onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
-                customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
+            : <TextInspector style={inspectorStyle} onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
+                customFonts={customFonts}
                 hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>)}
 
           {panel==='caption-tools' && captionTool==='mask' && !picked &&
@@ -2670,19 +2765,9 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 setClipperTemplateBatch(undefined);
               },false)}>Undo batch apply</button>}
             </div>}
-            <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Customize in Text</button>
-            <div className="text-segment" role="group" aria-label="Template library">
-              <button aria-pressed={templateSource==='built-in' && !advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(false);}}>Built-in</button>
-              <button aria-pressed={templateSource==='built-in' && advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(true);}}>Advanced</button>
-              <button aria-pressed={templateSource==='saved'} onClick={()=>setTemplateSource('saved')}>My presets</button>
-            </div>
-            <label>Filter by effect<EditorSelect value={templateEffect} onChange={e=>setTemplateEffect(e.target.value)}>
-              <option value="">All effects</option><option value="box">Glass &amp; backgrounds</option>
-              <option value="word">Word focus</option><option value="light">Glow &amp; depth</option>
-              <option value="curve">Curved text</option>
-            </EditorSelect></label>
-            <label>Find a template<input type="search" value={templateSearch} onChange={e=>setTemplateSearch(e.target.value)} /></label>
+            <details className="template-library-actions"><summary>Preset actions</summary>
             <div className="inspector-preset-actions">
+              <button type="button" onClick={()=>setPanel('style')}><Type size={14}/> Edit font &amp; style</button>
               <button disabled={busy || (!preview && !account.data)} onClick={()=>{
                 showEditorDialog({title:'Save preset',description:'Save the current caption style to My presets.',submit:'Save preset',name:'',
                   confirm:(name:string)=>void action(()=>savePreset(name,style),false)});
@@ -2694,7 +2779,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 const file=event.target.files?.[0];event.currentTarget.value='';
                 if(file) void action(()=>importPreset(file),false);
               }}/>
-            </div>
+            </div></details>
             {(()=>{
               const filtering=Boolean(advancedOnly || templateEffect || templateSearch.trim());
               const renderPresetGrid=(items:PersonalPreset[])=>items.length ? <div className="live-template-grid" aria-label="Caption presets">
@@ -2703,12 +2788,13 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                   return <TemplateCard key={preset.name} name={preset.name} selected={selected} style={selected?style:preset.style}
                     onSelect={()=>applyPreset(preset.name,preset.style)}/>;
                 })}
-              </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>;
+              </div> : templateSource==='built-in'&&!advancedOnly&&visibleMotion.length ? null :
+                <p className="hint" role="status">{templateSource==='saved'&&!templateQuery?'No saved presets yet.':'No matching templates.'}</p>;
 
               if(templateSource==='saved' || filtering){
                 return <>
                   {renderPresetGrid(visiblePresets)}
-                  {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
+                  {templateSource==='built-in'&&!advancedOnly&&visibleMotion.length>0&&<TemplateGallery style={style}
                     order={visibleMotion} active={style.templateId} onSelect={applyMotionPreset}/>}
                 </>;
               }
@@ -2732,7 +2818,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                       {isMotionSection && <button type="button" aria-pressed={!style.templateId} onClick={()=>applyMotionPreset(null)}>Original grouping</button>}
                     </div>
                     <div className="live-template-grid">
-                      {entries.map((entry,index)=>{
+                      {entries.map(entry=>{
                         const isSelected=entry.kind==='preset'?activeBuiltIn===entry.id:style.templateId===entry.id;
                         const motionSpec=entry.kind==='motion'?getTemplate(entry.id):undefined;
                         const cardName=entry.kind==='preset'?entry.id:motionSpec?.name??entry.id;

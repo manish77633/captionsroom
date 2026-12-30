@@ -1,5 +1,17 @@
 # Progress
 
+## Compact editor library and timeline
+
+- Kept Export and Delete on the same preview toolbar row at the resize limit. Edge verified the icon-only Export control with no overflow at 330 px of toolbar width.
+
+- Moved the expanded desktop preview to the right of the captions panel. Edge verified the full-width timeline below it and the hidden template category scrollbar.
+- Aligned the expanded captions column with its resize handle limits. Edge verified the preview could shrink from 729 px to 190 px at a 1440 px viewport.
+
+- Put regular font controls at the top of Text and surfaced Hero Stack's two font selectors. Hero Stack dropdowns now receive option elements that the shared picker can read, including installed custom fonts.
+- Replaced the template filter block with category chips, search across built-in and motion templates, adaptive thumbnail sizing and collapsible preset actions. Existing Admin ordering, scope, import and sharing remain available.
+- Added compact timeline editing, fit and track size controls, playhead snapping and supported export frame-rate shortcuts. The expanded timeline spans the full editor width beneath preview and side panels. The track menu uses the existing caption, effects, audio and video/image tools.
+- Brave verified font changes, category search, word insertion and undo, full-width geometry and SRT export at 1440 and 390 px. A signed-in 8-second project generated real browser-audio captions and downloaded a captioned AVC/AAC MP4 without FFmpeg.
+
 ## Gold Stack caption template (2026-12-30)
 
 - Added **Gold Stack** on the shared Hero Stack engine ([hero-stack.ts](file:///d:/kalakar/shared/hero-stack.ts), [editor.ts](file:///d:/kalakar/shared/editor.ts), [hero-stack-controls.tsx](file:///d:/kalakar/frontend/app/editor/hero-stack-controls.tsx)) without duplicating code or changing other templates.

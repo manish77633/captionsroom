@@ -133,27 +133,18 @@ export function TextBoxControls({style,onChange,compact=false}:{
   </div>;
 }
 
-export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,customFonts=[],onUploadFont,onRemoveFont,hasMask=false,maskBusy=false,onGenerateMask}:{
-  style:Style;fontSizeBasis:number;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
+type FontInspectorProps={
+  style:Style;fontSizeBasis:number;onChange:(style:Partial<Style>)=>void;
   customFonts?:CustomFontMeta[];onUploadFont?:(file:File)=>void;onRemoveFont?:(id:string)=>void;
-  hasMask?:boolean;maskBusy?:boolean;onGenerateMask?:()=>void;
-}){
+};
+
+export function FontInspector({style,fontSizeBasis,onChange,customFonts=[],onUploadFont,onRemoveFont}:FontInspectorProps){
   const [fontSearch,setFontSearch]=useState('');
   const fontInput=useRef<HTMLInputElement>(null);
   const query=fontSearch.trim().toLowerCase();
   const matching=fonts.filter(font=>font.toLowerCase().includes(query));
   const matchingCustom=customFonts.filter(font=>font.family.toLowerCase().includes(query));
-  type Effect=NonNullable<Style['effectControls']>[number];
-  const effectEnabled=(effect:Effect)=>Boolean(style[effect]) || Boolean(style.effectControls?.includes(effect));
-  const toggleEffect=(effect:Effect,enabled:boolean,initial:number)=>{
-    const effects=(style.effectControls??[]).filter(key=>key!==effect);
-    onChange({[effect]:enabled?initial:0,effectControls:enabled?[...effects,effect]:effects});
-  };
-  const setEffectValue=(effect:Effect,value:number)=>onChange({[effect]:value,
-    effectControls:[...new Set([...(style.effectControls??[]),effect])]});
-  const emphasisFont=style.emphasisFont??style.font;
-  const spotlight=style.appearance==='wordSpotlight';
-  return <div className="text-inspector">
+  return <div className="text-inspector editor-typography">
     <Section title="Fonts">
       <label className="text-control">Find a font<input type="search" value={fontSearch} onChange={event=>setFontSearch(event.target.value)}/></label>
       <div className="text-with-reset">
@@ -194,6 +185,24 @@ export function TextInspector({style,fontSizeBasis,onChange,onReset,scoped,custo
       <Measurement label="Font size" unit="px" value={style.size*fontSizeBasis/100} min={fontSizeBasis*.02} max={fontSizeBasis*.14}
         onChange={value=>onChange({size:value/fontSizeBasis*100})} onReset={()=>onChange({size:defaultStyle.size})}/>
     </Section>
+  </div>;
+}
+
+export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasMask=false,maskBusy=false,onGenerateMask}:{
+  style:Style;onChange:(style:Partial<Style>)=>void;onReset:()=>void;scoped:boolean;
+  customFonts?:CustomFontMeta[];hasMask?:boolean;maskBusy?:boolean;onGenerateMask?:()=>void;
+}){
+  type Effect=NonNullable<Style['effectControls']>[number];
+  const effectEnabled=(effect:Effect)=>Boolean(style[effect]) || Boolean(style.effectControls?.includes(effect));
+  const toggleEffect=(effect:Effect,enabled:boolean,initial:number)=>{
+    const effects=(style.effectControls??[]).filter(key=>key!==effect);
+    onChange({[effect]:enabled?initial:0,effectControls:enabled?[...effects,effect]:effects});
+  };
+  const setEffectValue=(effect:Effect,value:number)=>onChange({[effect]:value,
+    effectControls:[...new Set([...(style.effectControls??[]),effect])]});
+  const emphasisFont=style.emphasisFont??style.font;
+  const spotlight=style.appearance==='wordSpotlight';
+  return <div className="text-inspector">
     <Section title="Format">
       <div className="text-control"><span>Styles</span><div className="text-segment" role="group" aria-label="Letter case">
         {([['sentence','Capitalize first letter',CaseSensitive],['uppercase','Uppercase',CaseUpper],['lowercase','Lowercase',CaseLower]] as const).map(([value,label,Icon])=>

@@ -102,23 +102,21 @@ function ColorRow({
   );
 }
 
-function FontOptions({ customFonts }: { customFonts: readonly CustomFontMeta[] }) {
-  return (
-    <>
-      <optgroup label="Built-in fonts">
+function fontOptions(customFonts: readonly CustomFontMeta[]) {
+  return [
+      <optgroup key="built-in" label="Built-in fonts">
         {fonts.map(font => (
           <option key={font} value={font}>{font}</option>
         ))}
-      </optgroup>
-      {customFonts.length > 0 && (
-        <optgroup label="My fonts">
+      </optgroup>,
+      customFonts.length > 0 ? (
+        <optgroup key="custom" label="My fonts">
           {customFonts.map(font => (
             <option key={font.id} value={font.family}>{font.family}</option>
           ))}
         </optgroup>
-      )}
-    </>
-  );
+      ) : null,
+  ];
 }
 
 function Choice<T extends string>({label,value,options,onChange}: {
@@ -237,6 +235,56 @@ export function HeroStackControls({
   return (
     <div className="text-inspector hero-stack-controls" aria-label={`${presetName} ${animationOnly?'animation':'settings'}`}>
       {!animationOnly && <>
+      <Section title="Fonts">
+        <label className="text-control">
+          Hero font
+          <EditorSelect
+            value={settings.heroFont}
+            style={{ fontFamily: settings.heroFont }}
+            onChange={event => {
+              const heroFont = event.target.value;
+              patchHeroStack({ heroFont, heroWeight: resolveHeroStackWeight(heroFont, settings.heroWeight, Boolean(settings.design)) });
+            }}
+          >
+            {fontOptions(customFonts)}
+          </EditorSelect>
+        </label>
+        <label className="text-control">
+          Hero weight
+          <EditorSelect
+            value={resolveHeroStackWeight(settings.heroFont, settings.heroWeight)}
+            onChange={event => patchHeroStack({ heroWeight: Number(event.target.value) as HeroStackWeight })}
+          >
+            {heroStackAvailableWeights(settings.heroFont, Boolean(settings.design)).map(weight => (
+              <option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>
+            ))}
+          </EditorSelect>
+        </label>
+        <label className="text-control">
+          Small font
+          <EditorSelect
+            value={settings.smallFont}
+            style={{ fontFamily: settings.smallFont }}
+            onChange={event => {
+              const smallFont = event.target.value;
+              patchHeroStack({ smallFont, smallWeight: resolveHeroStackWeight(smallFont, settings.smallWeight, Boolean(settings.design)) });
+            }}
+          >
+            {fontOptions(customFonts)}
+          </EditorSelect>
+        </label>
+        <label className="text-control">
+          Small weight
+          <EditorSelect
+            value={resolveHeroStackWeight(settings.smallFont, settings.smallWeight)}
+            onChange={event => patchHeroStack({ smallWeight: Number(event.target.value) as HeroStackWeight })}
+          >
+            {heroStackAvailableWeights(settings.smallFont, Boolean(settings.design)).map(weight => (
+              <option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>
+            ))}
+          </EditorSelect>
+        </label>
+      </Section>
       {tiers ? <Section title="Tier split" onReset={()=>{
         if (caption) onChangeSplit?.(caption.id,undefined);
         patchDesign({tiers:designDefaults.tiers});
@@ -343,30 +391,6 @@ export function HeroStackControls({
           heroShadowBlur: defaults.heroShadowBlur,
         })}
       >
-        <label className="text-control">
-          Hero font
-          <EditorSelect
-            value={settings.heroFont}
-            style={{ fontFamily: settings.heroFont }}
-            onChange={event => {
-              const heroFont = event.target.value;
-              patchHeroStack({ heroFont, heroWeight: resolveHeroStackWeight(heroFont, settings.heroWeight, Boolean(settings.design)) });
-            }}
-          >
-            <FontOptions customFonts={customFonts} />
-          </EditorSelect>
-        </label>
-        <label className="text-control">
-          Hero weight
-          <EditorSelect
-            value={resolveHeroStackWeight(settings.heroFont, settings.heroWeight)}
-            onChange={event => patchHeroStack({ heroWeight: Number(event.target.value) as HeroStackWeight })}
-          >
-            {heroStackAvailableWeights(settings.heroFont, Boolean(settings.design)).map(weight => (
-              <option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>
-            ))}
-          </EditorSelect>
-        </label>
         <Measurement
           label="Hero size"
           unit={design.sizeBasis==='width'?'% width':'% short edge'}
@@ -567,30 +591,6 @@ export function HeroStackControls({
           smallShadowBlur: defaults.smallShadowBlur,
         })}
       >
-        <label className="text-control">
-          Small font
-          <EditorSelect
-            value={settings.smallFont}
-            style={{ fontFamily: settings.smallFont }}
-            onChange={event => {
-              const smallFont = event.target.value;
-              patchHeroStack({ smallFont, smallWeight: resolveHeroStackWeight(smallFont, settings.smallWeight, Boolean(settings.design)) });
-            }}
-          >
-            <FontOptions customFonts={customFonts} />
-          </EditorSelect>
-        </label>
-        <label className="text-control">
-          Small weight
-          <EditorSelect
-            value={resolveHeroStackWeight(settings.smallFont, settings.smallWeight)}
-            onChange={event => patchHeroStack({ smallWeight: Number(event.target.value) as HeroStackWeight })}
-          >
-            {heroStackAvailableWeights(settings.smallFont, Boolean(settings.design)).map(weight => (
-              <option key={weight} value={weight}>{fontFaces[weight]} · {weight}</option>
-            ))}
-          </EditorSelect>
-        </label>
         <Measurement
           label="Small size"
           unit={design.sizeBasis==='width'?'% width':'% short edge'}
@@ -1124,7 +1124,7 @@ export function HeroStackControls({
         </label>
         <label className="text-control">Font
           <EditorSelect value={override?.font??''} onChange={event=>patchWord({font:event.target.value||undefined})}>
-            <option value="">From template</option><FontOptions customFonts={customFonts}/>
+            <option value="">From template</option>{fontOptions(customFonts)}
           </EditorSelect>
         </label>
         <label className="text-control">Weight

@@ -175,7 +175,6 @@
 }
 @media (min-width: 761px) {
   .workspace :global(.studio .editgrid[data-timeline-expanded]) {
-    grid-template-columns: clamp(var(--captions-min-width), var(--expanded-captions-width, 55%), max(var(--captions-min-width), calc(100% - var(--inspector-width) - 190px))) 10px minmax(0, 1fr) 10px var(--inspector-width);
     grid-template-rows: clamp(145px, var(--expanded-height, 45%), max(145px, calc(100% - var(--timeline-reserve) - 12px))) 12px minmax(0, 1fr);
   }
 }
