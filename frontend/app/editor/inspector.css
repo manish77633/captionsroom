@@ -587,19 +587,21 @@
   }
   .studio .video-gallery-content { display:grid; gap:.45rem; min-width:0; }
   .studio .video-category-rail {
-    position:sticky; top:0; z-index:2; display:grid; gap:.15rem;
-    padding:.2rem; overflow:visible; border:1px solid var(--border);
-    border-radius:.6rem; background:var(--layer);
+    position:sticky; top:0; z-index:2; display:grid; gap:2px;
+    padding:.24rem .22rem .24rem 0; overflow:visible;
+    border-inline-end:1px solid var(--border); background:var(--layer);
   }
-  .studio .video-category-rail button {
-    display:grid; place-items:center; align-content:center; gap:.15rem;
-    min-width:0; min-height:38px; padding:.2rem .05rem;
-    background:transparent; color:var(--ink); box-shadow:none;
-    border:1px solid transparent; font-size:.64rem; font-weight:450;
+  .studio[data-editor-workspace] .inspector-body .video-category-rail button {
+    display:grid; grid-template-rows:16px auto; place-items:center; align-content:center; gap:3px;
+    min-width:0; min-height:46px; padding:.2rem .12rem;
+    border:0; background:transparent; box-shadow:none;
+    color:var(--ink); font-size:.62rem; font-weight:450; line-height:1.1;
   }
-  .studio .video-category-rail button[aria-pressed=true] {
-    color:var(--accent); background:var(--editor-control-selected,var(--raised));
-    border-color:color-mix(in srgb,var(--accent) 25%,transparent);
+  .studio[data-editor-workspace] .inspector-body .video-category-rail button[aria-pressed=true] {
+    background:transparent; color:var(--accent); box-shadow:none;
+  }
+  html[data-theme] .studio[data-editor-workspace] .inspector-body .video-filter-panel .video-category-rail button:hover {
+    background:transparent; color:var(--accent); box-shadow:none;
   }
   .studio .video-category-rail svg { display:block; }
 }

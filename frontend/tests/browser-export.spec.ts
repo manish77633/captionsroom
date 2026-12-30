@@ -282,6 +282,9 @@ test('Liquid Glass, stable thumbnails and timed video effects survive browser ex
     expect(galleryBox.x).toBeGreaterThan(firstBox.x+firstBox.width);
     await second.click();
     await expect(second).toHaveAttribute('aria-pressed','true');
+    await expect(second).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    await expect(second).toHaveCSS('box-shadow','none');
+    await expect(second).toHaveCSS('min-height','46px');
   }
 });
 

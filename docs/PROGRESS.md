@@ -2,7 +2,7 @@
 
 ## Mobile filter and effects categories
 
-- Moved the category buttons into an icon rail to the left of both galleries on mobile. Desktop keeps the horizontal category bar. Edge verified both rails at 390 px, category switching, and the desktop MP4 export. TypeScript and 245 unit tests passed.
+- Moved the category buttons into an icon rail to the left of both galleries on mobile. Desktop keeps the horizontal category bar. Edge verified both rails at 390 px, category switching, and the desktop MP4 export. Both mobile rails use flat icon labels and the bottom bar’s 46 px touch targets, verified in Edge. TypeScript and 245 unit tests passed.
 
 ## Timed video effects
 
