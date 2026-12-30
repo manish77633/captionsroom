@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, RotateCcw, Save, Sparkles } from 'lucide-react';
 import { EditorSelect } from './editor-select';
-import { Measurement, Section } from './text-inspector';
+import { Measurement, Section, TextGroup } from './text-inspector';
 import {
   estimateWordTimings,
   fontFaces,
@@ -235,7 +235,7 @@ export function HeroStackControls({
   return (
     <div className="text-inspector hero-stack-controls" aria-label={`${presetName} ${animationOnly?'animation':'settings'}`}>
       {!animationOnly && <>
-      <Section title="Fonts">
+      <Section tab="fonts" title={tiers ? heroLine+" typography" : "Hero typography"}>
         <label className="text-control">
           Hero font
           <EditorSelect
@@ -260,6 +260,29 @@ export function HeroStackControls({
             ))}
           </EditorSelect>
         </label>
+        <Measurement
+          label="Hero size"
+          unit={design.sizeBasis==='width'?'% width':'% short edge'}
+          value={settings.heroSize}
+          min={4}
+          max={30}
+          onChange={heroSize => patchHeroStack({ heroSize })}
+          onReset={() => patchHeroStack({ heroSize: defaults.heroSize })}
+        />
+        <label className="text-control">
+          Hero case
+          <EditorSelect
+            value={settings.heroCase}
+            onChange={event => patchHeroStack({ heroCase: event.target.value as HeroStackCase })}
+          >
+            <option value="uppercase">UPPERCASE</option>
+            <option value="original">Original</option>
+            <option value="title">Title Case</option>
+            <option value="lowercase">lowercase</option>
+          </EditorSelect>
+        </label>
+      </Section>
+      <Section tab="fonts" title={tiers ? smallLine+" typography" : "Small text typography"}>
         <label className="text-control">
           Small font
           <EditorSelect
@@ -284,8 +307,29 @@ export function HeroStackControls({
             ))}
           </EditorSelect>
         </label>
+        <Measurement
+          label="Small size"
+          unit={design.sizeBasis==='width'?'% width':'% short edge'}
+          value={settings.smallSize}
+          min={2}
+          max={12}
+          onChange={smallSize => patchHeroStack({ smallSize })}
+          onReset={() => patchHeroStack({ smallSize: defaults.smallSize })}
+        />
+        <label className="text-control">
+          Small case
+          <EditorSelect
+            value={settings.smallCase}
+            onChange={event => patchHeroStack({ smallCase: event.target.value as HeroStackCase })}
+          >
+            <option value="original">Original</option>
+            <option value="uppercase">UPPERCASE</option>
+            <option value="title">Title Case</option>
+            <option value="lowercase">lowercase</option>
+          </EditorSelect>
+        </label>
       </Section>
-      {tiers ? <Section title="Tier split" onReset={()=>{
+      {tiers ? <Section tab="layout" title="Tier split" onReset={()=>{
         if (caption) onChangeSplit?.(caption.id,undefined);
         patchDesign({tiers:designDefaults.tiers});
       }}>
@@ -305,7 +349,7 @@ export function HeroStackControls({
             {words.slice(0,tiers.topWords).map((word,index)=><option key={index} value={String(index+1)}>{index+1}. {word.text}</option>)}
           </EditorSelect>
         </label>}
-      </Section> : <Section
+      </Section> : <Section tab="words"
         title="Hero word"
         onReset={() => {
           patchHeroStack({ heroMode: defaults.heroMode });
@@ -372,7 +416,7 @@ export function HeroStackControls({
         )}
       </Section>}
 
-      <Section
+      <Section tab={['colors','effects']}
         title={tiers ? heroLine+" text" : "Hero text"}
         onReset={() => patchHeroStack({
           heroFont: defaults.heroFont,
@@ -391,27 +435,7 @@ export function HeroStackControls({
           heroShadowBlur: defaults.heroShadowBlur,
         })}
       >
-        <Measurement
-          label="Hero size"
-          unit={design.sizeBasis==='width'?'% width':'% short edge'}
-          value={settings.heroSize}
-          min={4}
-          max={30}
-          onChange={heroSize => patchHeroStack({ heroSize })}
-          onReset={() => patchHeroStack({ heroSize: defaults.heroSize })}
-        />
-        <label className="text-control">
-          Hero case
-          <EditorSelect
-            value={settings.heroCase}
-            onChange={event => patchHeroStack({ heroCase: event.target.value as HeroStackCase })}
-          >
-            <option value="uppercase">UPPERCASE</option>
-            <option value="original">Original</option>
-            <option value="title">Title Case</option>
-            <option value="lowercase">lowercase</option>
-          </EditorSelect>
-        </label>
+        <TextGroup tab="colors">
         <label className="text-control">
           Hero fill
           <EditorSelect
@@ -459,6 +483,8 @@ export function HeroStackControls({
             />
           </>
         )}
+        </TextGroup>
+        <TextGroup tab="effects">
         <Measurement
           label="Hero outline"
           unit="px"
@@ -513,9 +539,10 @@ export function HeroStackControls({
             />
           </>
         )}
+        </TextGroup>
       </Section>
 
-      <Section
+      <Section tab="effects"
         title={tiers ? heroLine+" glow" : "Hero glow"}
         onReset={() => patchHeroStack({
           glowEnabled: defaults.glowEnabled,
@@ -572,7 +599,7 @@ export function HeroStackControls({
         )}
       </Section>
 
-      <Section
+      <Section tab={['colors','effects']}
         title={tiers ? smallLine+" text" : "Small text"}
         onReset={() => patchHeroStack({
           smallFont: defaults.smallFont,
@@ -591,27 +618,7 @@ export function HeroStackControls({
           smallShadowBlur: defaults.smallShadowBlur,
         })}
       >
-        <Measurement
-          label="Small size"
-          unit={design.sizeBasis==='width'?'% width':'% short edge'}
-          value={settings.smallSize}
-          min={2}
-          max={12}
-          onChange={smallSize => patchHeroStack({ smallSize })}
-          onReset={() => patchHeroStack({ smallSize: defaults.smallSize })}
-        />
-        <label className="text-control">
-          Small case
-          <EditorSelect
-            value={settings.smallCase}
-            onChange={event => patchHeroStack({ smallCase: event.target.value as HeroStackCase })}
-          >
-            <option value="original">Original</option>
-            <option value="uppercase">UPPERCASE</option>
-            <option value="title">Title Case</option>
-            <option value="lowercase">lowercase</option>
-          </EditorSelect>
-        </label>
+        <TextGroup tab="colors">
         <label className="text-control">
           Small fill
           <EditorSelect
@@ -659,6 +666,8 @@ export function HeroStackControls({
             />
           </>
         )}
+        </TextGroup>
+        <TextGroup tab="effects">
         <Measurement
           label="Small outline"
           unit="px"
@@ -713,9 +722,10 @@ export function HeroStackControls({
             />
           </>
         )}
+        </TextGroup>
       </Section>
 
-      <Section
+      <Section tab="layout"
         title="Layout and position"
         onReset={() => {
           onChange({
@@ -817,7 +827,7 @@ export function HeroStackControls({
 
       </>}
       {type && !design.motion ? (
-        <Section title="Reveal" onReset={() => patchHeroStack({
+        <Section tab="motion" title="Reveal" onReset={() => patchHeroStack({
           heroType: typeDefaults, animationDuration: defaults.animationDuration,
         })}>
           <label className="text-control">
@@ -857,7 +867,7 @@ export function HeroStackControls({
             onChange={glossColor => patchHeroStack({ heroType: { ...type, glossColor } })} />
         </Section>
       ) : !design.motion && (
-        <Section
+        <Section tab="motion"
           title="Animation"
           onReset={() => patchHeroStack({
             animation: defaults.animation,
@@ -914,7 +924,7 @@ export function HeroStackControls({
       )}
 
       {!animationOnly && <>
-      <Section title="Composition" onReset={()=>patchDesign({
+      <Section tab="layout" title="Composition" onReset={()=>patchDesign({
         layout:designDefaults.layout,sizeBasis:designDefaults.sizeBasis,alignment:designDefaults.alignment,
         wordGap:designDefaults.wordGap,rotation:designDefaults.rotation,colorRule:designDefaults.colorRule,accent:designDefaults.accent,
       })}>
@@ -937,7 +947,7 @@ export function HeroStackControls({
         const look=design[tier];
         const fallback=designDefaults[tier];
         const change=(patch:Partial<HeroDesign[typeof tier]>)=>patchDesign({[tier]:{...look,...patch}});
-        return <Section key={tier} title={tier==='hero' ? tiers ? heroLine+' effects' : 'Hero effects' : tiers ? smallLine+' effects' : 'Small text effects'}
+        return <Section tab="effects" key={tier} title={tier==='hero' ? tiers ? heroLine+' effects' : 'Hero effects' : tiers ? smallLine+' effects' : 'Small text effects'}
           onReset={()=>patchDesign({[tier]:fallback})}>
           <label className="text-control">Italic<input type="checkbox" checked={look.italic}
             onChange={event=>change({italic:event.currentTarget.checked})}/></label>
@@ -973,7 +983,7 @@ export function HeroStackControls({
         const flicker: HeroFlicker = design.flicker ?? designDefaults.flicker ?? defaultHeroFlicker;
         const flickerDefaults: HeroFlicker = designDefaults.flicker ?? defaultHeroFlicker;
         const changeFlicker = (patch: Partial<HeroFlicker>) => patchDesign({ flicker: { ...flicker, ...patch } });
-        return <Section title="Neon flicker" onReset={() => patchDesign({ flicker: flickerDefaults })}>
+        return <Section tab="motion" title="Neon flicker" onReset={() => patchDesign({ flicker: flickerDefaults })}>
           <label className="text-control">
             Flicker
             <input type="checkbox" role="switch" aria-label="Neon flicker" checked={flicker.enabled}
@@ -994,7 +1004,7 @@ export function HeroStackControls({
         const halo: HeroHalo = design.halo ?? designDefaults.halo ?? defaultHeroHalo;
         const haloDefaults: HeroHalo = designDefaults.halo ?? defaultHeroHalo;
         const changeHalo = (patch: Partial<HeroHalo>) => patchDesign({ halo: { ...halo, ...patch } });
-        return <Section title="Halo" onReset={() => patchDesign({ halo: haloDefaults })}>
+        return <Section tab="effects" title="Halo" onReset={() => patchDesign({ halo: haloDefaults })}>
           <label className="text-control">
             Ambient halo
             <input type="checkbox" role="switch" aria-label="Ambient halo" checked={halo.enabled}
@@ -1019,7 +1029,9 @@ export function HeroStackControls({
       })()}
 
       </>}
-      <Section title="Gradient palettes" onReset={()=>patchDesign({gradientFlow:undefined})}>
+      <Section tab="colors" title="Gradient palettes" onReset={()=>patchDesign({gradientFlow:undefined})}>
+        {design.gradientFlow && <div className="caption-gradient-preview" aria-hidden="true"
+          style={{background:`linear-gradient(90deg,${design.gradientFlow.colors.join(',')})`}}/>}
         <div className="caption-palette-grid" role="group" aria-label="Gradient palettes">
           {([
             ['Amber','#ffdb79','#e58052','#ba4276'],
@@ -1043,7 +1055,7 @@ export function HeroStackControls({
         {design.gradientFlow && <button type="button" onClick={()=>patchDesign({gradientFlow:undefined})}>Remove gradient flow</button>}
       </Section>
 
-      {shimmer && <Section title="Shimmer" onReset={()=>patchDesign({shimmer:designDefaults.shimmer})}>
+      {shimmer && <Section tab="effects" title="Shimmer" onReset={()=>patchDesign({shimmer:designDefaults.shimmer})}>
         <label className="text-control">Shimmer <input type="checkbox" checked={shimmer.enabled}
           onChange={event=>patchDesign({shimmer:{...shimmer,enabled:event.target.checked}})}/></label>
         <ColorRow label="Band colour" value={shimmer.color} defaultValue={designDefaults.shimmer?.color??shimmer.color}
@@ -1056,7 +1068,7 @@ export function HeroStackControls({
           onReset={()=>patchDesign({shimmer:{...shimmer,[key]:designDefaults.shimmer?.[key]??shimmer[key]}})}/>)}
       </Section>}
 
-      {fire && <Section title="Fire and burn" onReset={()=>patchDesign({fire:designDefaults.fire})}>
+      {fire && <Section tab="effects" title="Fire and burn" onReset={()=>patchDesign({fire:designDefaults.fire})}>
         <label className="text-control">Fire texture <input type="checkbox" checked={fire.enabled}
           onChange={event=>patchDesign({fire:{...fire,enabled:event.target.checked}})}/></label>
         <Choice label="Cue exit" options={['burn','fade','cut']} value={fire.exit}
@@ -1081,7 +1093,7 @@ export function HeroStackControls({
           onReset={()=>patchDesign({fire:{...fire,[key]:designDefaults.fire?.[key]??fire[key]}})}/>)}
       </Section>}
 
-      {wave && <Section title="Wave and palettes" onReset={()=>patchDesign({wave:designDefaults.wave})}>
+      {wave && <Section tab="motion" title="Wave and palettes" onReset={()=>patchDesign({wave:designDefaults.wave})}>
         <label className="text-control">Float <input type="checkbox" checked={wave.enabled}
           onChange={event=>patchDesign({wave:{...wave,enabled:event.target.checked}})}/></label>
         <Choice label="Float per" options={['word','letter']} value={wave.unit} onChange={unit=>patchDesign({wave:{...wave,unit}})}/>
@@ -1107,16 +1119,16 @@ export function HeroStackControls({
         const motion=design.motion!;
         const baseline=(designDefaults.motion??defaultHeroMotion)[key];
         const change=(value:HeroMotion)=>patchDesign({motion:{...motion,[key]:value}});
-        return <Section key={key} title={key==='exit'?'Exit motion':tiers?(key==='hero'?`${heroLine} entrance`:`${smallLine} entrance`):key==='hero'?'Hero or top entrance':'Small or bottom entrance'}
+        return <Section tab="motion" key={key} title={key==='exit'?'Exit motion':tiers?(key==='hero'?`${heroLine} entrance`:`${smallLine} entrance`):key==='hero'?'Hero or top entrance':'Small or bottom entrance'}
           onReset={()=>change(baseline)}>
           <MotionControls motion={motion[key]} defaults={baseline} onChange={change}/>
         </Section>;
-      }) : <Section title="Detailed motion" onReset={()=>patchDesign({motion:undefined})}>
+      }) : <Section tab="motion" title="Detailed motion" onReset={()=>patchDesign({motion:undefined})}>
         <button type="button" onClick={()=>patchDesign({motion:defaultHeroMotion})}>Customize entrance and exit</button>
       </Section>}
 
       {!animationOnly && <>
-      {caption && selectedWord && onChangeWord && <Section title="Word override" onReset={()=>patchWord(undefined)}>
+      {caption && selectedWord && onChangeWord && <Section tab="words" title="Word override" onReset={()=>patchWord(undefined)}>
         <label className="text-control">Word
           <EditorSelect value={String(Math.min(wordIndex,words.length-1))} onChange={event=>setWordIndex(Number(event.target.value))}>
             {words.map((word,index)=><option key={index} value={String(index)}>{index+1}. {word.text}</option>)}
@@ -1149,7 +1161,7 @@ export function HeroStackControls({
           onChange={tilt=>patchWord({tilt})} onReset={()=>patchWord({tilt:undefined})}/>
       </Section>}
 
-      <div className="hero-stack-footer-actions">
+      <TextGroup tab="layout"><div className="hero-stack-footer-actions">
         {onSavePreset && (
           <button type="button" onClick={onSavePreset}>
             <Save size={14} /> Save as preset
@@ -1158,7 +1170,7 @@ export function HeroStackControls({
         <button type="button" className="text-reset-all" onClick={resetAll}>
           <RotateCcw size={14} /> Reset to default
         </button>
-      </div>
+      </div></TextGroup>
       </>}
     </div>
   );

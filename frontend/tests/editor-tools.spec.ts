@@ -177,6 +177,7 @@ test('on-video caption edits, safe areas, word timeline and template search work
   await page.getByRole('button',{name:'Words',exact:true}).click();
   await expect(page.getByLabel('Appearance')).toHaveValue('word');
   await page.getByRole('button',{name:'Text',exact:true}).click();
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Layout',exact:true}).click();
   await page.getByRole('button',{name:'Uppercase',exact:true}).click();
   await page.getByRole('button',{name:'Underline',exact:true}).click();
   await expect(overlay).toContainText('BETTER');
@@ -193,6 +194,7 @@ test('the inspector saves a custom preset and exports the selected transitions',
   await page.goto('/preview');
   await page.getByRole('button',{name:'Text',exact:true}).click();
   await page.getByRole('combobox',{name:'Font family',exact:true}).selectOption('Instrument Serif');
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Layout',exact:true}).click();
   const spacing=page.getByRole('spinbutton',{name:'Letter spacing (px)',exact:true});
   await spacing.fill('3');
   await spacing.press('Enter');
@@ -203,11 +205,13 @@ test('the inspector saves a custom preset and exports the selected transitions',
   await page.getByRole('button',{name:'Pulse',exact:true}).click();
   await page.getByRole('button',{name:/^Out/}).click();
   await page.getByRole('button',{name:'Fade',exact:true}).click();
-  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Text',exact:true}).click();
+  await page.getByLabel('Preset actions',{exact:true}).click();
   await page.getByRole('button',{name:'Save preset',exact:true}).click();
   const presetDialog=page.getByRole('dialog',{name:'Save preset'});
   await presetDialog.getByLabel('Preset name').fill('Studio test');
   await presetDialog.getByRole('button',{name:'Save preset',exact:true}).click();
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
   await expect(page.getByRole('button',{name:'Studio test',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Studio test',exact:true}).click();
   await expect(page.getByRole('button',{name:'Studio test',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -266,36 +270,41 @@ test('Rising Words exposes block layout, gradient and motion settings',async({pa
   const settings=page.locator('[aria-label="Rising Words settings"]');
   await expect(settings).toHaveCount(0);
   await page.getByRole('button',{name:'Text',exact:true}).click();
-  await expect(settings.getByRole('button',{name:'Lines per block'})).toHaveText('2');
-  await expect(settings.getByRole('button',{name:'Fill type'})).toHaveText('Gradient');
+  const categories=page.getByRole('group',{name:'Text categories'});
+  const selectTab=(name:string)=>categories.getByRole('button',{name,exact:true}).click();
+  await selectTab('Motion');
   await expect(settings.getByLabel('Word duration (ms)',{exact:true})).toHaveValue('380');
+  await expect(settings.getByRole('button',{name:'Fill type'})).toHaveCount(0);
+  await selectTab('Layout');
+  await expect(settings.getByRole('button',{name:'Lines per block'})).toHaveText('2');
   await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(2);
   await settings.getByRole('button',{name:'Lines per block'}).click();
   await page.locator('.editor-select-options').getByRole('button',{name:'1',exact:true}).click();
   await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(1);
+  await selectTab('Colors');
+  await expect(settings.getByRole('button',{name:'Fill type'})).toHaveText('Gradient');
   await settings.getByLabel('Spotlight').check();
   await settings.getByRole('button',{name:'Fill type'}).click();
   await page.locator('.editor-select-options').getByRole('button',{name:'Solid',exact:true}).click();
   await expect(settings.getByLabel('Colour 2')).toHaveCount(0);
-  const templateSettings=page.getByRole('region',{name:'Rising Words, 2 lines settings',exact:true});
-  await expect(templateSettings).toBeVisible();
   await expect(page.getByRole('button',{name:'Rising Words, 2 lines',exact:true})).toHaveCount(0);
-  await templateSettings.getByRole('button',{name:'Reset template settings'}).click();
-  await expect(settings.getByRole('button',{name:'Lines per block'})).toHaveText('2');
+  await page.getByLabel('Preset actions',{exact:true}).click();
+  await page.getByRole('button',{name:'Reset template settings'}).click();
   await expect(settings.getByRole('button',{name:'Fill type'})).toHaveText('Gradient');
   await expect(settings.getByLabel('Spotlight')).not.toBeChecked();
+  await selectTab('Layout');
+  await expect(settings.getByRole('button',{name:'Lines per block'})).toHaveText('2');
   await expect(page.locator('.monitor .caption-copy-line')).toHaveCount(2);
   await expect(captions).toHaveCount(count);
   await page.setViewportSize({width:390,height:740});
   await page.getByRole('group',{name:'Mobile editor tools'}).getByRole('button',{name:'Text',exact:true}).click();
-  const actions=templateSettings.locator('.template-settings-actions');
-  const buttons=await actions.getByRole('button').evaluateAll(items=>items.map(item=>{
-    const {top,width}=item.getBoundingClientRect();
-    return {top,width};
-  }));
-  expect(buttons).toHaveLength(2);
-  expect(new Set(buttons.map(button=>button.top)).size).toBe(1);
-  expect(buttons.every(button=>button.width<=36)).toBe(true);
+  await selectTab('Words');
+  const actions=page.locator('.text-caption-actions').getByRole('button');
+  await expect(actions).toHaveCount(3);
+  const rowPositions=await actions.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
+  expect(new Set(rowPositions).size).toBe(1);
+  await page.getByRole('group',{name:'Mobile editor tools'}).getByRole('button',{name:'Templates',exact:true}).click();
+  await expect(page.getByLabel('Preset actions',{exact:true})).toHaveCount(0);
 });
 
 test('Liquid Glass exposes the frosted box and editable word timing',async({page})=>{
@@ -417,8 +426,10 @@ test('zero-valued effects stay open and presets reset caption sizing and placeme
   const position=page.getByRole('spinbutton',{name:'X position (%)',exact:true});
   await size.fill('123');
   await size.press('Enter');
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Layout',exact:true}).click();
   await position.fill('62');
   await position.press('Enter');
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Effects',exact:true}).click();
   const background=page.getByRole('switch',{name:'Background',exact:true});
   await background.check();
   const opacity=page.getByRole('spinbutton',{name:'Background opacity (%)',exact:true});
@@ -429,7 +440,9 @@ test('zero-valued effects stay open and presets reset caption sizing and placeme
   await page.getByRole('button',{name:'Templates',exact:true}).click();
   await page.getByRole('button',{name:'Editorial',exact:true}).click();
   await page.getByRole('button',{name:'Text',exact:true}).click();
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Fonts',exact:true}).click();
   await expect(size).toHaveValue('96');
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Layout',exact:true}).click();
   await expect(position).toHaveValue('50');
 });
 
@@ -559,6 +572,7 @@ test('Ribbon Trace draws below the caption and keeps the ink in ASS',async({page
   const primary=page.getByLabel('Ink color',{exact:true});
   await expect(primary).toHaveCount(0);
   await page.getByRole('button',{name:'Text',exact:true}).click();
+  await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Colors',exact:true}).click();
   await primary.fill('#ffbd92');
   await expect(primary).toHaveValue('#ffbd92');
   await page.getByRole('button',{name:'Reset ink color',exact:true}).click();

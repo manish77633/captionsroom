@@ -30,6 +30,15 @@
 .clipper-extra-track { position: relative; background: var(--layer); border-block-end: 1px solid var(--border); }
 .clipper-extra-track .timeline-caption-clip { background: #263756; color: #F5F7FB; }
 .clipper-extra-track .timeline-caption-clip.selected { background: #76A8FF; color: #0D1016; }
+.clipper-extra-track[aria-label^="Effects "] .timeline-caption-clip {
+  background: #392756;
+  color: #f1eaff;
+  border: 1px solid #7253a8;
+}
+.clipper-extra-track[aria-label^="Effects "] .timeline-caption-clip.selected {
+  background: #7151ad;
+  color: white;
+}
 .clipper-extra-track .timeline-caption-clip.missing { background: #4a2323; color: #ffd9d9; border: 1px dashed #e06c6c; }
 .timeline-media-tools { display: inline-flex; align-items: center; gap: .2rem; padding-inline-start: .35rem; border-inline-start: 1px solid var(--border); }
 .media-inspector-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

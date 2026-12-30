@@ -1,9 +1,36 @@
 import { EditorSelect } from './editor-select';
-import { useId, useRef, useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Blend, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Italic, MoveHorizontal, MoveVertical, PaintBucket, RotateCcw, Square, SquareRoundCorner, Trash2, Type, Underline, Upload } from 'lucide-react';
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Blend, CaseLower, CaseSensitive, CaseUpper, ChevronDown, Clapperboard, Italic, LayoutGrid, MoveHorizontal, MoveVertical, PaintBucket, Palette, RotateCcw, Sparkles, Square, SquareRoundCorner, TextCursorInput, Trash2, Type, Underline, Upload } from 'lucide-react';
 import { captionFontFaces, captionFontWeight, defaultStyle, fontFaces, fonts, type CustomFontMeta, type Style } from '../../../shared/editor';
 
-export function Section({title,children,onReset}:{title:string;children:ReactNode;onReset?:()=>void}){
+export const textInspectorTabs = [
+  ['fonts','Fonts',Type], ['layout','Layout',LayoutGrid], ['colors','Colors',Palette],
+  ['effects','Effects',Sparkles], ['motion','Motion',Clapperboard], ['words','Words',TextCursorInput],
+] as const;
+export type TextInspectorTab = typeof textInspectorTabs[number][0];
+export const TextInspectorTabContext = createContext<TextInspectorTab | null>(null);
+
+export function TextInspectorWorkspace({active,tab,onChange,children}:{
+  active:boolean; tab:TextInspectorTab; onChange:(tab:TextInspectorTab)=>void; children:ReactNode;
+}){
+  if(!active) return <>{children}</>;
+  return <div className="text-inspector-workspace">
+    <div className="text-inspector-tabs" role="group" aria-label="Text categories">
+      {textInspectorTabs.map(([value,label,Icon])=><button key={value} type="button" aria-pressed={tab===value}
+        onClick={()=>onChange(value)}><Icon size={16} strokeWidth={1.65} aria-hidden="true"/><span>{label}</span></button>)}
+    </div>
+    <div className="text-inspector-content">{children}</div>
+  </div>;
+}
+
+export function TextGroup({tab,children}:{tab:TextInspectorTab;children:ReactNode}){
+  const active=useContext(TextInspectorTabContext);
+  return active && active!==tab ? null : <>{children}</>;
+}
+
+export function Section({title,children,onReset,tab}:{title:string;children:ReactNode;onReset?:()=>void;tab?:TextInspectorTab|readonly TextInspectorTab[]}){
+  const active=useContext(TextInspectorTabContext);
+  if(active && tab && !(typeof tab==='string'?active===tab:tab.includes(active))) return null;
   return <details className="text-section" open>
     <summary>{title}<span className="text-section-actions">
       {onReset && <button type="button" className="text-reset" aria-label={`Reset ${title.toLowerCase()} section`}
@@ -23,7 +50,7 @@ export function Measurement({label,unit,value,min,max,onChange,onReset,slider=tr
 }){
   const id=useId();
   const displayed=Number(value.toFixed(2));
-  return <div className="text-control">
+  return <div className="text-control" data-text-slider={slider||undefined}>
     <label htmlFor={id}>{label}</label>
     <div className="text-value">
       {slider && <input type="range" aria-label={`${label} slider`} min={min} max={max} step="any" value={value} onChange={event=>onChange(event.currentTarget.valueAsNumber)}/>}
@@ -145,7 +172,7 @@ export function FontInspector({style,fontSizeBasis,onChange,customFonts=[],onUpl
   const matching=fonts.filter(font=>font.toLowerCase().includes(query));
   const matchingCustom=customFonts.filter(font=>font.family.toLowerCase().includes(query));
   return <div className="text-inspector editor-typography">
-    <Section title="Fonts">
+    <Section tab="fonts" title="Fonts">
       <label className="text-control">Find a font<input type="search" value={fontSearch} onChange={event=>setFontSearch(event.target.value)}/></label>
       <div className="text-with-reset">
         <label className="text-control">Font family<EditorSelect value={style.font} style={{fontFamily:style.font}} onChange={event=>{
@@ -203,7 +230,7 @@ export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasM
   const emphasisFont=style.emphasisFont??style.font;
   const spotlight=style.appearance==='wordSpotlight';
   return <div className="text-inspector">
-    <Section title="Format">
+    <Section tab="layout" title="Format">
       <div className="text-control"><span>Styles</span><div className="text-segment" role="group" aria-label="Letter case">
         {([['sentence','Capitalize first letter',CaseSensitive],['uppercase','Uppercase',CaseUpper],['lowercase','Lowercase',CaseLower]] as const).map(([value,label,Icon])=>
           <button key={value} type="button" aria-label={label} title={label} aria-pressed={(style.textCase??'original')===value} onClick={()=>onChange({textCase:value})}><Icon size={16}/></button>)}
@@ -217,7 +244,7 @@ export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasM
           <button key={value} type="button" aria-label={`Align ${value}`} title={`Align ${value}`} aria-pressed={style.alignment===value} onClick={()=>onChange({alignment:value})}><Icon size={16}/></button>)}
       </div></div>
     </Section>
-    <Section title="Position">
+    <Section tab="layout" title="Position">
       <Measurement label="X position" unit="%" slider={false} value={style.x*100} min={5} max={95} onChange={value=>onChange({x:value/100})} onReset={()=>onChange({x:defaultStyle.x})}/>
       <Measurement label="Y position" unit="%" slider={false} value={style.y*100} min={5} max={95} onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:defaultStyle.y})}/>
       <label className="text-control">Caption layer<EditorSelect value={style.layer??'front'} onChange={event=>onChange({layer:event.target.value as Style['layer']})}>
@@ -229,11 +256,11 @@ export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasM
         {maskBusy?'Generating mask…':hasMask?'Regenerate subject mask':'Generate subject mask'}
       </button>}
     </Section>
-    <Section title="Color">
+    <Section tab="colors" title="Color">
       <ColorField label="Text color" value={style.color} onChange={color=>onChange({color})} onReset={()=>onChange({color:defaultStyle.color})}/>
       <Measurement label="Text opacity" unit="%" value={style.opacity*100} min={0} max={100} onChange={value=>onChange({opacity:value/100})} onReset={()=>onChange({opacity:defaultStyle.opacity})}/>
     </Section>
-    <Section title="Emphasis">
+    <Section tab="colors" title="Emphasis">
       <label className="text-control">Highlight current word<input type="checkbox" role="switch" checked={Boolean(style.highlightColor)} onChange={event=>onChange({highlightColor:event.target.checked?'#dcfa7b':null})}/></label>
       <div className="text-segment" role="group" aria-label="Emphasis mode">
         <button type="button" aria-pressed={!spotlight && Boolean(style.highlightColor)} onClick={()=>onChange({appearance:spotlight?'phrase':style.appearance??'phrase',highlightColor:style.highlightColor??'#dcfa7b'})}>Emphasize</button>
@@ -265,12 +292,12 @@ export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasM
         </div></div>
       </>}
     </Section>
-    <Section title="Spacing">
+    <Section tab="layout" title="Spacing">
       <Measurement label="Word spacing" unit="px" value={style.wordSpacing??0} min={0} max={24} onChange={wordSpacing=>onChange({wordSpacing})} onReset={()=>onChange({wordSpacing:0})}/>
       <Measurement label="Letter spacing" unit="px" value={style.letterSpacing??0} min={-8} max={20} onChange={letterSpacing=>onChange({letterSpacing})} onReset={()=>onChange({letterSpacing:0})}/>
       <Measurement label="Line spacing" unit="×" value={style.lineSpacing??1.08} min={.8} max={2} onChange={lineSpacing=>onChange({lineSpacing})} onReset={()=>onChange({lineSpacing:1.08})}/>
     </Section>
-    <Section title="Effects">
+    <Section tab="effects" title="Effects">
       <label className="text-control">Drop shadow<input type="checkbox" role="switch" checked={effectEnabled('shadow')} onChange={event=>toggleEffect('shadow',event.target.checked,defaultStyle.shadow)}/></label>
       {effectEnabled('shadow') && <>
         <ColorField label="Shadow color" value={style.shadowColor??'#000000'} onChange={shadowColor=>onChange({shadowColor})} onReset={()=>onChange({shadowColor:'#000000'})}/>
@@ -297,6 +324,6 @@ export function TextInspector({style,onChange,onReset,scoped,customFonts=[],hasM
       </>}
       <TextBoxControls style={style} onChange={onChange}/>
     </Section>
-    <button type="button" className="text-reset-all" onClick={onReset}>{scoped?'Use project style':'Reset text style'}</button>
+    <TextGroup tab="layout"><button type="button" className="text-reset-all" onClick={onReset}>{scoped?'Use project style':'Reset text style'}</button></TextGroup>
   </div>;
 }

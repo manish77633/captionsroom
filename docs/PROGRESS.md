@@ -1,5 +1,46 @@
 # Progress
 
+## Mobile filter and effects categories
+
+- Moved the category buttons into an icon rail to the left of both galleries on mobile. Desktop keeps the horizontal category bar. Edge verified both rails at 390 px, category switching, and the desktop MP4 export. TypeScript and 245 unit tests passed.
+
+## Timed video effects
+
+- Effect cards automatically loop their preset on the shared source thumbnail. Edge verified simultaneous looping in the Light category and the existing MP4 export.
+
+- Added 16 presets in an Effects tab on desktop and mobile. Effects apply to the source video at the playhead, appear in timeline tracks above the video, and support moving, trimming, intensity changes, and removal. Filter and effect cards share one captured source frame across seeks and tab changes.
+- Edge verified thumbnail reuse, the Effects track, persisted settings, and the Soft Dim timing in preview and decoded browser MP4 alongside an existing video grade and Liquid Glass captions.
+
+## Editor error notices
+
+- Updated the editor and export notices with a warning icon, clearer typography, and a compact dismiss control where available. Service-unavailable notices include retry guidance. TypeScript passed and Edge verified the dismissible notice at 1440 and 390 px.
+
+## Source-frame video filters
+
+- Replaced the mobile Animation shortcut with Filters. Caption motion and word edits remain available from Text, and desktop Animation remains available. Video retains transform, crop, and compositing controls.
+- Filters groups 54 distinct looks into five categories, with an All tab. Edge verified the full gallery and a newly added live grade on mobile. The cards reuse a frame captured from the current source video. Existing shared grading applies the selected look in preview and export.
+- TypeScript passed. Edge verified the mobile shortcuts, thumbnail, and Text Motion. A browser export test verified that two looks use the same uploaded frame and the selected monochrome grade appears in the decoded MP4.
+
+## Mobile-only Text rail
+
+- Scoped the vertical icon rail and card styling to mobile widths. Edge verified horizontal desktop tabs at 1440 px and the mobile icon rail at 390 px. Verified white labels and tab text in the mobile dark theme.
+
+## Text rail icons and styling
+
+- Added distinct icons, an active accent, and subtle section-header tints to the Text inspector. Edge verified the rail at 1440 and 390 px, with no horizontal overflow.
+
+## Compact template editing cards
+
+- Text categories sit in a compact left rail with light labels. Existing font, color, effect, and layout controls appear in the right column. Hero and small-text typography have separate cards, sliders use a full row, and Colors shows a preview of the selected gradient. Edge verified the layout and controls at 1440 and 390 px.
+
+## Text inspector categories
+
+- The Text inspector uses a compact top strip for Fonts, Layout, Colors, Effects, Motion, and Words. Existing controls retain their preview and export behavior. Edge verified Gold Stack tab visibility on desktop and mobile, and Rising Words controls and reset passed. Kept the category strip in the scrolling inspector so the desktop grid cannot stretch it. Edge measured a 40 px strip with visible controls at 1440 and 390 px.
+
+## Compact mobile caption actions
+
+- Text groups Add, Split, and Merge in one row and moves preset management into the menu beside Apply styles to. Templates opens directly into the gallery. Edge verified preset reset, a single action row, and the gallery without preset controls at 390 px.
+
 ## Compact editor library and timeline
 
 - Kept Export and Delete on the same preview toolbar row at the resize limit. Edge verified the icon-only Export control with no overflow at 330 px of toolbar width.

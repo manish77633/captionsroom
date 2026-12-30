@@ -249,6 +249,7 @@ test.describe('Hero Stack template live preview, export parity, and benchmark', 
     const controls = page.getByLabel('Hero Stack settings');
     await expect(controls).toBeVisible();
 
+    await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Words',exact:true}).click();
     await controls.getByRole('group', { name: 'Pick hero word' }).getByRole('button', { name: 'None', exact: true }).click();
     await expect(overlay).toHaveAttribute('data-hero-index', 'none');
     await expect.poll(() => getSaved().captions[0].heroWord).toBeNull();
@@ -257,6 +258,7 @@ test.describe('Hero Stack template live preview, export parity, and benchmark', 
     await expect(overlay).toHaveAttribute('data-hero-index', '1');
 
     // Customize a setting (Upper line alignment -> Center) and verify saved + reset to default.
+    await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Layout',exact:true}).click();
     await controls.getByRole('button', { name: 'Align upper line center' }).click();
     await expect.poll(() => getSaved().style.heroStack?.upperAlign).toBe('center');
 
@@ -372,6 +374,7 @@ test.describe('Hero Stack template live preview, export parity, and benchmark', 
     // so we compare warmed worker time apples-to-apples as well as cold time!
     await page.locator('.template-card', { hasText: 'Hero Stack' }).first().click();
     await page.getByRole('button', { name: 'Text', exact: true }).first().click();
+    await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Effects',exact:true}).click();
     await page.getByRole('spinbutton', { name: 'Hero outline (px)' }).fill('0.5');
     await page.getByRole('spinbutton', { name: 'Hero outline (px)' }).blur();
     const heroWarmMp4 = join(outDir, 'export-hero-stack-warm.mp4');

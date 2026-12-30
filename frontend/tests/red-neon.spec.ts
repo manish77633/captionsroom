@@ -170,6 +170,7 @@ test.describe('Red Neon preview, export parity, Hindi, red edge readability, and
     // Verify Red Neon controls (Neon flicker off by default + Glow layers).
     await page.getByRole('button', { name: 'Text', exact: true }).first().click();
     await expect(page.getByLabel('Red Neon settings')).toBeVisible();
+    await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Motion',exact:true}).click();
     await expect(page.getByRole('switch', { name: 'Neon flicker' })).not.toBeChecked();
 
     const samples = [

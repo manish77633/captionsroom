@@ -487,7 +487,7 @@ html[data-theme="dark"] .studio .editor-nav-actions .cr-theme-toggle button:is(:
   .studio .mobile-editor-tools {
     grid-area: 4 / 1;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     align-items: stretch;
     gap: 2px;
     padding: .26rem .24rem max(.26rem, env(safe-area-inset-bottom));
@@ -1032,3 +1032,22 @@ body:has(.studio:not(.landing-studio)) .editor-select-options button[aria-presse
   .studio .timeline-lane-labels > span:not(.ruler-label) { font-size: 0; }
   .studio .timeline-add-track summary { font-size: 0; }
 }
+
+.studio .editor-error-notice {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:start; gap:.5rem;
+  padding:.48rem .55rem; border:1px solid color-mix(in srgb,var(--danger) 28%,var(--border));
+  border-radius:.6rem; background:color-mix(in srgb,var(--danger) 8%,var(--layer)); color:var(--ink);
+}
+.studio .editor-error-notice.studio-alert { margin:.35rem .55rem 0; }
+.editor-error-icon {
+  display:grid; place-items:center; inline-size:1.65rem; block-size:1.65rem; border-radius:.4rem;
+  color:var(--danger); background:color-mix(in srgb,var(--danger) 14%,transparent);
+}
+.editor-error-content { align-self:center; min-width:0; font-size:.78rem; line-height:1.35; overflow-wrap:anywhere; }
+.studio .editor-error-content strong { font-weight:560; }
+.editor-error-content p { margin:.12rem 0 0; color:var(--muted); font-size:.72rem; }
+.studio .editor-error-dismiss {
+  align-self:center; display:grid; place-items:center; min-inline-size:1.85rem; min-block-size:1.85rem;
+  padding:0; color:var(--muted); background:transparent; border:0; box-shadow:none;
+}
+.studio .editor-error-dismiss:is(:hover,:focus-visible) { color:var(--ink); background:var(--raised); }

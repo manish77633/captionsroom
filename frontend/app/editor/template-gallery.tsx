@@ -4,7 +4,6 @@ import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {defaultStyle,type Caption,type Style} from '../../../shared/editor';
 import {captionRenderBlocks} from '../../../shared/subtitles';
 import {getTemplate,type CaptionTemplateId,type CaptionTemplate} from '../../../shared/templates';
-import {RotateCcw,Trash2} from 'lucide-react';
 import {CaptionOverlay} from './caption-tools';
 import './template-gallery.css';
 
@@ -22,18 +21,6 @@ const secondCue:Caption={
   words:[{text:'One',start:1.45,end:1.6},{text:'line',start:1.6,end:1.76},{text:'at',start:1.76,end:1.92},
     {text:'a',start:1.92,end:2.08},{text:'time',start:2.08,end:2.34}],
 };
-
-export function TemplateSettingsHeader({name,onReset,onRemove}:{
-  name:string;onReset:()=>void;onRemove?:()=>void;
-}){
-  return <header className="template-settings-header">
-    <h3>{name} settings</h3>
-    <div className="template-settings-actions">
-      <button type="button" title="Reset template settings" aria-label="Reset template settings" onClick={onReset}><RotateCcw size={15}/></button>
-      {onRemove && <button type="button" title="Remove style" aria-label="Remove style" onClick={onRemove}><Trash2 size={15}/></button>}
-    </div>
-  </header>;
-}
 
 export function TemplateGallery({style,order,active,onSelect}:Props){
   const catalog=order.map(getTemplate).filter((template):template is CaptionTemplate=>Boolean(template));

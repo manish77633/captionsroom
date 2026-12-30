@@ -13,7 +13,7 @@ export function RisingWordsControls({style,settings,onChange}:{
     <Measurement label={label} unit={unit} value={settings[key]*multiplier} min={min} max={max}
       onChange={value=>change({[key]:value/multiplier})} onReset={()=>change({[key]:preset.risingWords[key]})}/>;
   return <div className="text-inspector" aria-label="Rising Words settings">
-    <Section title="Layout and type">
+    <Section tab="layout" title="Layout and type">
       <label className="text-control">Lines per block<EditorSelect value={settings.lines}
         onChange={event=>change({lines:event.target.value==='1'?1:2})}><option value="1">1</option><option value="2">2</option></EditorSelect></label>
       <label className="text-control">Font family<EditorSelect value={style.font}
@@ -33,7 +33,7 @@ export function RisingWordsControls({style,settings,onChange}:{
       <Measurement label="Vertical position" unit="%" value={style.y*100} min={5} max={95}
         onChange={value=>onChange({y:value/100})} onReset={()=>onChange({y:preset.y})}/>
     </Section>
-    <Section title="Fill and spotlight">
+    <Section tab="colors" title="Fill and spotlight">
       <label className="text-control">Fill type<EditorSelect value={settings.fill}
         onChange={event=>change({fill:event.target.value==='solid'?'solid':'gradient'})}><option value="solid">Solid</option><option value="gradient">Gradient</option></EditorSelect></label>
       <label className="text-control">Colour 1<input type="color" value={style.color} onChange={event=>onChange({color:event.target.value})}/></label>
@@ -44,7 +44,7 @@ export function RisingWordsControls({style,settings,onChange}:{
       <label className="text-control">Shadow<input type="checkbox" checked={settings.shadow} onChange={event=>change({shadow:event.target.checked})}/></label>
       <label className="text-control">Spotlight<input type="checkbox" checked={settings.spotlight} onChange={event=>change({spotlight:event.target.checked})}/></label>
     </Section>
-    <Section title="Word motion">
+    <Section tab="motion" title="Word motion">
       {measure('rise','Rise distance',0,2,'em')}
       {measure('scale','Start scale',30,150,'%',100)}
       {measure('blur','Start blur',0,12,'px')}

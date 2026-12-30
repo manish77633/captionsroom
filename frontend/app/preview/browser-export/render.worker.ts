@@ -53,6 +53,7 @@ import { captionFontFaces, captionFontWeight, estimateWordTimings, fontFaces, ty
 import { mediaLayerGeometry, mediaOpacityAt } from '../../../../shared/media-layer';
 import { applyGain, cleanSpeechPcm, concatChannels, packPlanarF32, timeStretchPcm } from './audio-dsp';
 import { clipMask, hasVideoTransform, videoFilter } from '../../../../shared/video-clip';
+import { videoEffectFilter, videoEffectPose } from '../../../../shared/video-effects';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../../shared/caption-ink';
 import { exportPolicies, renderFrameRate } from '../../../../shared/export-policy';
 import {
@@ -554,7 +555,9 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   if(duration>maxSeconds+.001) throw new WorkerStageError('The source exceeds your plan’s clip length.','plan-limit','open');
   const speed=Math.max(.5,Math.min(2,settings.speed??1));
   const clip=editor.video;
-  const transformed=Boolean(clip && hasVideoTransform(clip));
+  const effects=clip?.effects;
+  const hasEffects=Boolean(effects?.length);
+  const transformed=Boolean(clip && (hasVideoTransform(clip) || hasEffects));
   const policy=exportPolicies[tier];
   const [frameWidth,frameHeight]=aspectDimensions(sourceWidth,sourceHeight,editor.aspectRatio);
   const [width,height]=outputDimensions(frameWidth,frameHeight,settings.resolution,policy.maxShortEdge);
@@ -575,7 +578,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   const canvas=new OffscreenCanvas(width,height);
   const context=canvas.getContext('2d',{alpha:false});
   if(!context) throw new WorkerStageError('The browser could not create the caption canvas.','missing-features','preflight');
-  if(filter!=='none' && !('filter' in context)) throw new WorkerStageError('This browser cannot export video filters.','missing-features','preflight');
+  if((filter!=='none' || hasEffects) && !('filter' in context)) throw new WorkerStageError('This browser cannot export video filters.','missing-features','preflight');
 
   const targetFps=Math.max(1,frameRate??(sourceFps||30));
   const glassScale=Math.min(width,height)>=1080?.25:.5;
@@ -1318,10 +1321,10 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
       context.fillStyle='#000';
       context.fillRect(0,0,width,height);
     }
-    if(transformed && clip && clipCanvas && clipCtx && clipMaskCanvas && clipMaskCtx){
+    if(transformed && clip && clipCanvas && clipCtx){
       clipCtx.clearRect(0,0,width,height);
       sample.draw(clipCtx,drawX,drawY,drawWidth,drawHeight);
-      if(hasClipMask && clipMaskCanvas){
+      if(clipMaskCanvas){
         clipCtx.save();
         clipCtx.globalCompositeOperation='destination-in';
         clipCtx.drawImage(clipMaskCanvas,0,0,width,height);
@@ -1329,10 +1332,15 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
       }
       context.save();
       context.globalAlpha=Math.max(0,Math.min(1,clip.opacity/100));
-      if(filter!=='none') context.filter=filter;
+      const pose=videoEffectPose(effects,time);
+      const effectFilter=videoEffectFilter(pose,Math.min(width,height));
+      context.filter=[filter==='none'?'':filter,effectFilter].filter(Boolean).join(' ')||'none';
       context.translate(width/2+clip.x*width/100,height/2+clip.y*height/100);
       context.rotate(clip.rotation*Math.PI/180);
       context.scale(clip.zoomX*(clip.flipX?-1:1)/100,clip.zoomY*(clip.flipY?-1:1)/100);
+      context.translate(pose.x*width/100,pose.y*height/100);
+      context.rotate(pose.angle*Math.PI/180);
+      context.scale(pose.scale,pose.scale);
       context.drawImage(clipCanvas,-width/2,-height/2,width,height);
       context.restore();
     } else {
@@ -1444,6 +1452,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     sample.visibleRect.top===0;
   const canReuseComposed=(previous:number,time:number)=>{
     if(hasMask || legacyBrolls.length || visualLayers.length) return false;
+    if(effects?.some(effect=>effect.strength>0 && effect.start<=time && effect.end>previous)) return false;
     if(!frontCues.length) return true;
     advanceCueCursor(frontCues,reuseCueCursor,previous);
     const crosses=(boundary:number)=>previous<boundary && boundary<=time;

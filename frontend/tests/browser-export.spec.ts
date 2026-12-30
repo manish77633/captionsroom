@@ -215,7 +215,7 @@ for(const seconds of [30,60,150] as const){
   });
 }
 
-test('Liquid Glass and video filters survive browser export',async({page},testInfo)=>{
+test('Liquid Glass, stable thumbnails and timed video effects survive browser export',async({page},testInfo)=>{
   await mkdir(testInfo.outputDir,{recursive:true});
   const input=testInfo.outputPath('red.mp4');
   await ff(['-f','lavfi','-i','color=c=red:s=640x360:r=30:d=2','-c:v','libx264',input]);
@@ -224,10 +224,34 @@ test('Liquid Glass and video filters survive browser export',async({page},testIn
   const saved=await openAccountPreview(page,captions,{style:templates['Liquid Glass'],builtInTemplate:'Liquid Glass',captions});
   await page.getByLabel('Choose local video').setInputFiles(input);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
-  await page.getByRole('button',{name:'Video',exact:true}).click();
-  await page.getByRole('group',{name:'Video filters'}).getByText('Black & white').click();
+  await page.getByRole('button',{name:'Filters',exact:true}).click();
+  await page.getByRole('group',{name:'Filter categories'}).getByRole('button',{name:'Mono',exact:true}).click();
+  const looks=page.getByRole('group',{name:'Filter looks'});
+  const monochrome=looks.getByRole('button',{name:'Black & white',exact:true});
+  await expect(monochrome.locator('img')).toHaveAttribute('src',/^data:image\/jpeg/);
+  const thumb=await monochrome.locator('img').getAttribute('src');
+  await expect(looks.getByRole('button',{name:'Noir',exact:true}).locator('img')).toHaveAttribute('src',thumb!);
+  await monochrome.click();
   await expect(page.locator('.video-picture')).toHaveCSS('filter',/saturate\(0\)/);
   await expect.poll(()=>saved().video?.grade?.look).toBe('Black & white');
+  const player=page.locator('.frame video');
+  await player.evaluate((video:HTMLVideoElement)=>{video.pause();video.currentTime=.2;});
+  await expect(looks.getByRole('button',{name:'Noir',exact:true}).locator('img')).toHaveAttribute('src',thumb!);
+  await page.getByRole('button',{name:'Effects',exact:true}).click();
+  await page.getByRole('group',{name:'Effect categories'}).getByRole('button',{name:'Light',exact:true}).click();
+  const dim=page.getByRole('button',{name:'Soft dim',exact:true});
+  await expect(dim.locator('img')).toHaveAttribute('src',thumb!);
+  const effectImages=page.getByRole('group',{name:'Effect presets'}).locator('img');
+  await expect.poll(()=>effectImages.evaluateAll(images=>images.length>0 && images.every(image=>
+    image.getAnimations().some(animation=>animation.playState==='running' &&
+      Number(animation.currentTime)>0 && animation.effect?.getTiming().iterations===Infinity)))).toBe(true);
+  await dim.click();
+  await expect(page.getByLabel('Effects track')).toContainText('Soft dim');
+  await expect.poll(()=>saved().video?.effects?.[0]?.kind).toBe('dim');
+  await player.evaluate((video:HTMLVideoElement)=>{video.currentTime=.8;});
+  await expect(page.locator('.video-picture')).toHaveCSS('filter',/brightness\(0\./);
+  await player.evaluate((video:HTMLVideoElement)=>{video.currentTime=1.75;});
+  await expect(page.locator('.video-picture')).toHaveCSS('filter','brightness(1.03) contrast(1.15) saturate(0) brightness(1)');
   const button=await exportControls(page);
   const pending=page.waitForEvent('download',{timeout:30000});
   await button.click();
@@ -235,9 +259,30 @@ test('Liquid Glass and video filters survive browser export',async({page},testIn
   await (await pending).saveAs(rendered);
   const frame=await ff(['-ss','1','-i',rendered,'-frames:v','1','-vf','scale=320:180','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
   expect(Math.abs(frame[0]-frame[1])).toBeLessThan(6);
+  const after=await ff(['-ss','1.75','-i',rendered,'-frames:v','1','-vf','scale=320:180','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  expect(after[0]-frame[0]).toBeGreaterThan(10);
   const lower=frame.subarray(320*140*3);
   expect(lower.some(value=>value>200)).toBeTruthy();
   expect(lower.filter(value=>value>frame[0]+15).length).toBeGreaterThan(2400);
+  const mobileTools=page.getByRole('group',{name:'Mobile editor tools'});
+  await page.setViewportSize({width:390,height:844});
+  for(const [tool,categories,gallery] of [
+    ['Filters','Filter categories','Filter looks'],['Effects','Effect categories','Effect presets'],
+  ]){
+    await mobileTools.getByRole('button',{name:tool,exact:true}).click();
+    const rail=page.getByRole('group',{name:categories});
+    const first=rail.getByRole('button').first();
+    const second=rail.getByRole('button').nth(1);
+    await expect(first.locator('svg')).toBeVisible();
+    const firstBox=(await first.boundingBox())!;
+    const secondBox=(await second.boundingBox())!;
+    const galleryBox=(await page.getByRole('group',{name:gallery}).boundingBox())!;
+    expect(secondBox.x).toBe(firstBox.x);
+    expect(secondBox.y).toBeGreaterThan(firstBox.y);
+    expect(galleryBox.x).toBeGreaterThan(firstBox.x+firstBox.width);
+    await second.click();
+    await expect(second).toHaveAttribute('aria-pressed','true');
+  }
 });
 
 test('advanced templates, ink loop, word pill, per-word styles and emojis export directly in browser',async({page},testInfo)=>{
@@ -763,6 +808,7 @@ test('Hero tier presets match their 60 fps browser exports',async({page},testInf
     await page.getByRole('button',{name:preset,exact:true}).click();
     if(preset==='Hero Clean'){
       await page.getByRole('button',{name:'Text',exact:true}).click();
+      await page.getByRole('group',{name:'Text categories'}).getByRole('button',{name:'Colors',exact:true}).click();
       await page.getByRole('group',{name:'Gradient palettes'}).getByRole('button',{name:'Lagoon'}).click();
       await expect(page.getByRole('button',{name:'Lagoon'})).toHaveAttribute('aria-pressed','true');
     }

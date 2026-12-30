@@ -12,7 +12,7 @@ export function LiquidGlassControls({style,glass,onChange}:{style:Style;glass:Gl
     <Measurement label={label} unit={unit} value={glass[key]*multiplier} min={min} max={max}
       onChange={value=>change({[key]:value/multiplier})} onReset={()=>change({[key]:preset.glass[key]})}/>;
   return <div className="text-inspector" aria-label="Liquid Glass settings">
-    <Section title="Glass box">
+    <Section tab="effects" title="Glass box">
       <label className="text-control">Box colour<input type="color" value={glass.color} onChange={event=>change({color:event.target.value})}/></label>
       {measure('opacity','Box opacity',0,100,'%',100)}
       {measure('blur','Backdrop blur',0,40,'px')}
@@ -23,7 +23,7 @@ export function LiquidGlassControls({style,glass,onChange}:{style:Style;glass:Gl
       <label className="text-control">Sheen<input type="checkbox" checked={glass.sheen} onChange={event=>change({sheen:event.target.checked})}/></label>
       <label className="text-control">Box shadow<input type="checkbox" checked={glass.shadow} onChange={event=>change({shadow:event.target.checked})}/></label>
     </Section>
-    <Section title="Text">
+    <Section tab="fonts" title="Text">
       <label className="text-control">Font family<EditorSelect value={style.font} onChange={event=>{
         const font=event.target.value as Style['font'];
         onChange({font,fontWeight:captionFontWeight(style,font)});
@@ -42,7 +42,7 @@ export function LiquidGlassControls({style,glass,onChange}:{style:Style;glass:Gl
       {measure('upcomingStrength','Upcoming strength',0,100,'%',100)}
       <label className="text-control">Spoken colour<input type="color" value={style.color} onChange={event=>onChange({color:event.target.value})}/></label>
     </Section>
-    <Section title="Timing and position">
+    <Section tab="layout" title="Timing and position">
       {measure('light','Word light-up time',40,1500,'ms',1000)}
       {measure('hold','Hold before switching',0,3000,'ms',1000)}
       {measure('fade','Box fade',0,600,'ms',1000)}

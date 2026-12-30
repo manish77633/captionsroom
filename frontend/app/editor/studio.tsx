@@ -6,7 +6,7 @@ import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
 import * as Slider from '@radix-ui/react-slider';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, WandSparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronUp, CircleAlert, Clapperboard, Copy, Download, Film, Gauge, Layers, LayoutTemplate, Maximize, Minimize, Pause, Pencil, Play, Plus, Sliders, Redo2, RefreshCw, Repeat2, Rows3, Save, Scissors, Search, SlidersHorizontal, Smile, WandSparkles, TextCursorInput, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import Link from 'next/link';
 import { ThemeToggle } from '../theme';
 import surfaces from '../landing-elevation.module.css';
@@ -44,7 +44,7 @@ import { WordMotionInspector } from './word-motion-inspector';
 import { Clock3, Crop, LayoutGrid, Magnet, Spline } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
-import { FontInspector, TextInspector } from './text-inspector';
+import { FontInspector, TextInspector, TextInspectorTabContext, TextInspectorWorkspace, type TextInspectorTab } from './text-inspector';
 import { RisingWordsControls } from './rising-words-controls';
 import { LiquidGlassControls } from './liquid-glass-controls';
 import { HeroStackControls } from './hero-stack-controls';
@@ -56,10 +56,13 @@ import '@fontsource-variable/outfit';
 import '@fontsource-variable/jetbrains-mono';
 import {defaultTemplateOrder,resolveGallerySections,templateOrderQueryKey,type TemplateOrder} from '../../../shared/template-order';
 import {getTemplate} from '../../../shared/templates';
-import {TemplateCard,TemplateGallery,TemplateSettingsHeader} from './template-gallery';
+import {TemplateCard,TemplateGallery} from './template-gallery';
 import { PreviewVolume, SafeViewControl, SafeViewGuide, type SafeProfile } from './preview-controls';
 import { defaultVideoClip, hasVideoTransform, type VideoClip } from '../../../shared/video-clip';
 import { VideoInspector, videoClipStyle } from './video-inspector';
+import { VideoFilters, useVideoThumbnail } from './video-filters';
+import { VideoEffectsPanel } from './video-effects-panel';
+import { videoEffectFilter, videoEffectLibrary, videoEffectPose, type VideoEffect, type VideoEffectId } from '../../../shared/video-effects';
 import { MediaTransformOverlay } from './media-transform-overlay';
 import { MediaInspector } from './media-inspector';
 import { MediaInOutDialog } from './media-inout-dialog';
@@ -284,6 +287,20 @@ function BrollPreviewMedia({broll,url,playing,timecode}:{broll:BrollOverlay;url:
   if(broll.kind==='video') return <video ref={ref} src={url} muted playsInline preload="metadata" className={cls} style={style} aria-hidden="true"/>;
   return <img src={url} alt="" className={cls} style={style} aria-hidden="true"/>;
 }
+function EditorErrorNotice({message,onDismiss,top=false}:{message:string;onDismiss?:()=>void;top?:boolean}){
+  const serviceError=message.trim().toLowerCase()==='service unavailable';
+  return <div role="alert" className={'editor-error-notice'+(top?' studio-alert':'')}>
+    <span className="editor-error-icon"><CircleAlert size={17} aria-hidden="true"/></span>
+    <div className="editor-error-content">
+      <strong>{serviceError?'Service unavailable':message}</strong>
+      {serviceError && <p>Try this action again in a moment.</p>}
+    </div>
+    {onDismiss && <button type="button" aria-label="Dismiss error" className="editor-error-dismiss" onClick={onDismiss}>
+      <X size={15} aria-hidden="true"/>
+    </button>}
+  </div>;
+}
+
 export function StudioPreview({media,mediaLimits,onExport,onBenchmark,onTranscribe,onRequestGeneration,onAlign,onGenerateMask,onCleanAudio,onImportAudio,onChooseVideo,onFinishProject,onRemoveVideo,onLoadDemo,mediaBusy,mediaProblem,empty,loadWaveform,initialEditor,onSave,saveRef,browserOnly,browserBeta,proxyVideo,embedded,onReturnToClipper,onApplyClipperTemplate}:{
   media?:PreviewMedia;onExport?:PreviewExporter;onBenchmark?:PreviewBenchmarker;onTranscribe?:PreviewTranscriber;
   onRequestGeneration?:()=>void;
@@ -560,7 +577,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
+  const [textTab,setTextTab]=useState<TextInspectorTab>('fonts');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'filters'|'effects'|'jobs'|'caption-tools'>('templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -595,13 +613,52 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     return map;
   },[editor.captions,editor.style]);
   const clip=editor.video??defaultVideoClip;
-  const transformed=hasVideoTransform(clip) || Boolean(clip.grade);
+  const [effectId,setEffectId]=useState<string>();
+  const selectedEffect=clip.effects?.find(effect=>effect.id===effectId);
+  const videoThumbnail=useVideoThumbnail(video,project.video??undefined,panel==='filters'||panel==='effects');
+  const transformed=hasVideoTransform(clip) || Boolean(clip.grade || clip.effects?.length);
   const pictureStyle=useMemo(()=>transformed?videoClipStyle(clip,stageSize.width,stageSize.height):undefined,
     [clip,stageSize.height,stageSize.width,transformed]);
   const changeVideo=(patch:Partial<VideoClip>)=>{
     const current=store.getState().editor;
     edit({...current,video:{...defaultVideoClip,...current.video,...patch}});
   };
+  const addVideoEffect=(kind:VideoEffectId)=>{
+    const effects=store.getState().editor.video?.effects??[];
+    if(!previewExporter || effects.length>=16 || duration<.05) return;
+    const start=Math.max(0,Math.min(timecodeRef.current,duration-.05));
+    const id=crypto.randomUUID();
+    changeVideo({effects:[...effects,{id,kind,start,end:Math.min(duration,start+videoEffectLibrary[kind].duration),strength:.85}]});
+    setEffectId(id);
+  };
+  const editVideoEffect=(id:string,patch?:Partial<VideoEffect>)=>{
+    const effects=store.getState().editor.video?.effects??[];
+    changeVideo({effects:patch?effects.map(effect=>effect.id===id?{...effect,...patch}:effect):effects.filter(effect=>effect.id!==id)});
+  };
+  useEffect(()=>{
+    const player=video.current;
+    const picture=player?.parentElement;
+    if(!player || !picture || !clip.effects?.length) return;
+    let frame=0;
+    const update=()=>{
+      cancelAnimationFrame(frame);
+      const pose=videoEffectPose(clip.effects,player.currentTime);
+      picture.style.setProperty('--video-effect-transform',
+        `translate(${pose.x}%, ${pose.y}%) rotate(${pose.angle}deg) scale(${pose.scale})`);
+      picture.style.setProperty('--video-effect-filter',
+        videoEffectFilter(pose,Math.min(stageSize.width,stageSize.height))||'brightness(1)');
+      if(!player.paused && !player.ended) frame=requestAnimationFrame(update);
+    };
+    const events=['play','pause','seeking','seeked','loadeddata','ended'];
+    events.forEach(event=>player.addEventListener(event,update));
+    update();
+    return ()=>{
+      cancelAnimationFrame(frame);
+      events.forEach(event=>player.removeEventListener(event,update));
+      picture.style.removeProperty('--video-effect-transform');
+      picture.style.removeProperty('--video-effect-filter');
+    };
+  },[clip.effects,project.video,stageSize.height,stageSize.width]);
   const playbackVolume=clip.volume*monitorVolume/10000;
   useEffect(()=>{if(video.current) video.current.volume=playbackVolume;},[playbackVolume]);
   const mediaProcessing=cleaning || importingAudio;
@@ -1580,14 +1637,16 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       }
     }
   }
-  function openWordEffects(cue:Caption,index:number){
+  function openWordEffects(cue:Caption,index:number,inText=false){
     const word=(cue.words??estimateWordTimings(cue))[index];
     if(!word) return;
     video.current?.pause();
     setFrameSelected(false);
     setSelected(cue.id);
     setSelectedWord({captionId:cue.id,index});
-    setPanel('transitions');
+    const useText=inText || window.matchMedia('(max-width: 760px)').matches;
+    if(useText) setTextTab('words');
+    setPanel(useText?'style':'transitions');
     setCompactPane('inspector');
     jump((word.start+word.end)/2);
   }
@@ -1788,6 +1847,22 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(!mediaSelection) return;
     changeClipperMedia(mediaSelection.id,null);
     setSelectedMedia(undefined);
+  }
+  function renderEffectLanes(){
+    const lanes:VideoEffect[][]=[];
+    for(const effect of [...clip.effects??[]].sort((a,b)=>a.start-b.start)){
+      const lane=lanes.find(items=>items.at(-1)!.end<=effect.start);
+      if(lane) lane.push(effect);
+      else lanes.push([effect]);
+    }
+    return lanes.map((effects,index)=>({
+      label:lanes.length===1?'Effects':`Effects ${index+1}`,
+      clips:effects.map(effect=><TimelineCaptionClip key={effect.id} text={videoEffectLibrary[effect.kind].name}
+        range={effect} duration={duration} selected={effectId===effect.id} playheadRef={timecodeRef}
+        onSelect={()=>{setEffectId(effect.id);setPanel('effects');setCompactPane('inspector');jump(effect.start);}}
+        onAdjust={(mode,delta)=>adjustInterval(effect,mode,delta,0,duration,Math.min(.05,effect.end-effect.start))}
+        onCommit={range=>editVideoEffect(effect.id,range)}/>),
+    }));
   }
   function renderClipperLanes(audio:boolean){
     const subset=mediaItems.filter(item=>(item.kind==='audio')===audio);
@@ -2054,7 +2129,6 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const mobilePreviewHeight=clamp(Math.round(mobilePaneSpace*mobilePreviewShares[mobileLayout]),minMobilePreview,maxMobilePreview);
 
   const StudioRoot=embedded ? 'div' : 'main';
-  const StyleScopePanel=panel==='templates'?'details':'div';
   return <StudioRoot className={`studio ${surfaces.elevation}`} data-editor-workspace
     data-editor-standalone={!embedded || undefined} data-clipper-editor={clipperEditor || undefined}>
     <header className="nav appnav"><div className="row editor-nav-brand"><Brand/><Link href={preview?'/':'/studio'} className="quiet editor-nav-home">{preview?'Home':'Projects'}</Link>{!embedded && onReturnToClipper && <button type="button" className="editor-back-clipper" aria-label="Back to Clipper" title="Back to Clipper" onClick={()=>void onReturnToClipper()}><ArrowLeft size={15}/><span>Back to Clipper</span></button>}<span className="project-name">{project.name}</span></div>
@@ -2068,8 +2142,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
 
       </div>
     </header>
-    {mediaProblem && <p className="error studio-alert" role="alert">{mediaProblem}</p>}
-    {!exportOpen && problem && <p role="alert" className="error studio-alert">{problem}<button aria-label="Dismiss error" onClick={()=>setProblem('')}><X size={16}/></button></p>}
+    {mediaProblem && <EditorErrorNotice message={mediaProblem} top/>}
+    {!exportOpen && problem && <EditorErrorNotice message={problem} onDismiss={()=>setProblem('')} top/>}
     <div className="editgrid" ref={editorGrid} data-timeline-expanded={timelineExpanded || undefined} data-compact-pane={compactPane} data-caption-resized={captionHeight!==undefined || undefined} style={{'--captions-width':effectiveCaptionsWidth+'px',
       '--landing-preview-adjustment':embedded && captionsWidth!==undefined?(effectiveCaptionsWidth-Math.round(editorWidth*.72))+'px':'0px',
       '--inspector-width':effectiveInspectorWidth+'px','--caption-height-user':captionHeight===undefined?undefined:captionHeight+'px',
@@ -2280,7 +2354,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 {onImportAudio && project.video && <button type="button" onClick={()=>audioInput.current?.click()}>Replace audio</button>}
               </>}
             </div></details>}
-            topTracks={clipperEditor?renderClipperLanes(false):undefined} extraTracks={clipperEditor?renderClipperLanes(true):undefined}
+            topTracks={[...renderEffectLanes(),...(clipperEditor?renderClipperLanes(false):[])]} extraTracks={clipperEditor?renderClipperLanes(true):undefined}
             audio={!omitAudio && hasAudio} audioSource={modifiedAudioSource}
             mediaKey={project.id} onSeek={jump} suspendMedia={suspendPreview} loadWaveform={loadWaveform?loadActiveWaveform:undefined}
             onRemoveAudio={previewExporter && !busy && !mediaProcessing?()=>changeAudio({omitAudio:true}):undefined}
@@ -2341,7 +2415,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
         {project.video ? <div className="frame" ref={stage} data-reframed={Boolean(selectedRatio) || undefined} style={{aspectRatio:videoWidth+'/'+videoHeight,
           width:'min(100%, calc(var(--frame-height-limit, 450px) * '+(videoWidth/videoHeight)+'))'}}>
           <div className="video-picture" style={pictureStyle}>
-          <video ref={video} src={suspendPreview?undefined:useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} poster={embedded?'/videos/finance-0.webp':undefined} preload="metadata" playsInline autoPlay={!embedded && repeatPlayback && !keepPreviewPaused.current} loop={repeatPlayback}
+          <video ref={video} src={suspendPreview?undefined:useCleanAudio?cleanedVideo:audioReplacement?.url??previewProxy??project.video} poster={embedded?'/videos/finance-0.webp':undefined} preload={panel==='filters'||panel==='effects'?'auto':'metadata'} playsInline autoPlay={!embedded && repeatPlayback && !keepPreviewPaused.current} loop={repeatPlayback}
             onClick={togglePlayback} style={{cursor:'pointer'}}
             onPlay={()=>{keepPreviewPaused.current=false;setPlaying(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)}
             onLoadedMetadata={event=>{
@@ -2494,7 +2568,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       <div className="studio-pane-picker mobile-editor-tools" ref={mobilePanePicker} role="group" aria-label="Mobile editor tools">
         {([
           ['captions','Captions',Captions], ['style','Text',Type], ['templates','Templates',LayoutTemplate],
-          ['edit','Video',Film], ['audio','Audio',AudioLines], ['transitions','Animation',Clapperboard],
+          ['edit','Video',Film], ['audio','Audio',AudioLines], ['filters','Filters',Sliders], ['effects','Effects',WandSparkles],
         ] as const).map(([id,label,Icon])=>{
           const pressed=!exportOpen && (id==='captions'?compactPane==='captions':compactPane==='inspector' && panel===id);
           return <button key={id} type="button" aria-pressed={pressed} disabled={Boolean(localExportProgress)} onClick={()=>{
@@ -2514,12 +2588,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {!preview && <button type="button" aria-pressed={panel==='jobs'} onClick={()=>setPanel('jobs')}>Jobs</button>}
           </div>
           <div className="inspector-tabs" data-context-hidden={panel==='jobs'||undefined} role="group" aria-label="Caption controls">
-            {([['templates','Templates',LayoutTemplate],['style','Text',Type],['edit','Video',Film],['audio','Audio',AudioLines],['transitions','Animation',Clapperboard]] as const).map(([value,label,Icon])=>
-              <button type="button" key={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
+            {([['templates','Templates',LayoutTemplate],['style','Text',Type],['edit','Video',Film],['audio','Audio',AudioLines],['filters','Filters',Sliders],['effects','Effects',WandSparkles],['transitions','Animation',Clapperboard]] as const).map(([value,label,Icon])=>
+              <button type="button" key={value} data-editor-tool={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
           </div>
         </div>
-        <div className="stack pane-body inspector-body" data-template-browser={panel==='templates'||undefined}
+        <TextInspectorTabContext.Provider value={panel==='style'?textTab:null}>
+        <div className="stack pane-body inspector-body" data-template-browser={panel==='templates'||undefined} data-text-inspector={panel==='style'||undefined}
           style={panel==='templates'?{'--template-card-min':templateCardSize+'px'} as CSSProperties:undefined}>
+          <TextInspectorWorkspace active={panel==='style'} tab={textTab} onChange={setTextTab}>
           {panel==='templates' && <div className="template-category-strip" role="group" aria-label="Template library">
             {([['','All'],['advanced','Advanced'],['box','Glass'],['word','Word focus'],['light','Glow'],['curve','Curved'],['saved','My presets']] as const).map(([key,label])=>
               <button key={key} type="button" aria-pressed={templateSource==='saved'?key==='saved':advancedOnly?key==='advanced':key===templateEffect}
@@ -2531,8 +2607,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             <input type="range" aria-label="Template card size" title="Template card size" min={84} max={150}
               value={templateCardSize} onChange={event=>setTemplateCardSize(event.currentTarget.valueAsNumber)}/>
           </div>}
-          {(panel==='style' || panel==='templates' || (panel==='transitions' && !inspectorWord)) && <StyleScopePanel className="caption-style-scope">
-            {panel==='templates'&&<summary>Apply styles to</summary>}
+          {(panel==='style' || (panel==='transitions' && !inspectorWord)) && <div className="caption-style-scope">
+            <div className="text-scope-toolbar">
             <label>Apply styles to<EditorSelect value={scopedCaption?'selected':'all'} onChange={e=>{
               const scope=e.target.value as typeof styleScope;
               setStyleScope(scope);
@@ -2540,15 +2616,39 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             }}>
               <option value="all">Whole project</option><option value="selected" disabled={!picked}>Selected caption</option>
             </EditorSelect></label>
+            {panel==='style' && <details className="text-preset-menu">
+              <summary aria-label="Preset actions" title="Preset actions">⋯</summary>
+              <div className="text-preset-menu-items">
+              <button disabled={busy || (!preview && !account.data)} onClick={()=>{
+                showEditorDialog({title:'Save preset',description:'Save the current caption style to My presets.',submit:'Save preset',name:'',
+                  confirm:(name:string)=>void action(()=>savePreset(name,style),false)});
+              }}><Save size={14}/> Save preset</button>
+              <button disabled={busy || (!preview && !account.data)} onClick={()=>presetImport.current?.click()}><Upload size={14}/> Import</button>
+              <button onClick={()=>showEditorDialog({title:'Share preset',description:'Download the current caption style as a preset file.',submit:'Download preset',
+                name:activePreset?.name??'',confirm:downloadPreset})}><Download size={14}/> Share file</button>
+              <input ref={presetImport} type="file" accept=".json,application/json" hidden onChange={event=>{
+                const file=event.target.files?.[0];event.currentTarget.value='';
+                if(file) void action(()=>importPreset(file),false);
+              }}/>
+                {appliedPreset && <>
+                  <button type="button" onClick={()=>applyPreset(appliedPreset.name,appliedPreset.style,undefined,activePersonalPreset?'saved':'built-in')}>Reset template settings</button>
+                  <button type="button" onClick={()=>{clearStyle();setActivePreset(undefined);}}>Remove style</button>
+                </>}
+                {appliedMotion && !appliedPreset && <button type="button" onClick={()=>applyMotionPreset(appliedMotion.id)}>Reset template settings</button>}
+                {!scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
+                  onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
+              </div>
+            </details>}
+            </div>
             {scopedCaption && <p className="hint">{scopedCaption.style?'Caption style override':'Using project style'} · {time(scopedCaption.start)}</p>}
-            {panel==='style' && <label>Playback layout<EditorSelect value={style.displayLayout??'template'}
+            {panel==='style' && textTab==='layout' && <label>Playback layout<EditorSelect value={style.displayLayout??'template'}
               onChange={event=>writeStyle({displayLayout:event.target.value as Style['displayLayout']})}>
               <option value="template">Use template layout</option><option value="full">Full phrase</option>
               <option value="single">Word by word</option>
               <option value="stack1">1 row</option><option value="stack2">2-row stack</option>
               <option value="stack3">3-row stack</option><option value="stack4">4-row stack</option>
             </EditorSelect></label>}
-            {panel==='style' && <label>Words per row
+            {panel==='style' && textTab==='layout' && <label>Words per row
               <EditorSelect value={style.displayLayout?.startsWith('stack')?style.wordsPerRow??3:''}
                 onChange={event=>writeStyle(event.target.value?{
                   displayLayout:style.displayLayout?.startsWith('stack')?style.displayLayout:'stack1',
@@ -2558,30 +2658,32 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 {Array.from({length:8},(_,i)=><option key={i} value={i+1}>{i+1} {i?'words':'word'}</option>)}
               </EditorSelect>
             </label>}
-            {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
-              onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
-          </StyleScopePanel>}
+          </div>}
           {panel==='style' && inspectorStyle.appearance!=='heroStack' && <FontInspector style={inspectorStyle}
             fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
             onChange={writeStyle} customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}/>}
-          {panel==='style' && <section className="inspector-caption-copy">
+          {panel==='style' && textTab==='words' && <section className="inspector-caption-copy">
             {inspectorCue ? <label>Caption wording<textarea key={inspectorCue.id} rows={2} maxLength={500} value={inspectorCue.text}
               onFocus={()=>{video.current?.pause();setSelected(inspectorCue.id);if(active?.id!==inspectorCue.id)jump(inspectorCue.start);}}
               onChange={event=>updateCaption(inspectorCue.id,{text:event.currentTarget.value})}/></label>
               : <><p className="hint">Add a caption to edit its text. Text already inside the video stays in the source footage.</p>
                 <button type="button" disabled={!duration} onClick={add}><Plus size={14}/> Add caption</button></>}
           </section>}
-          {panel==='style' && inspectorCue && <div className="row wrap-row" role="group" aria-label="Caption actions">
-            <button disabled={!duration} onClick={add}><Plus size={14}/> Add caption</button>
-            <button disabled={!picked} onClick={split}><Scissors size={14}/> Split caption</button>
-            <button disabled={!picked} onClick={merge}>Merge captions</button>
+          {panel==='style' && textTab==='words' && inspectorCue && inspectorStyle.appearance!=='heroStack' &&
+            <label className="text-control">Edit a word
+              <EditorSelect value={wordCue?.id===inspectorCue.id?String(selectedWord?.index??''):''}
+                onChange={event=>event.target.value!==''&&openWordEffects(inspectorCue,Number(event.target.value),true)}>
+                <option value="">Choose a word</option>
+                {tokenizeCaption(inspectorCue.text).map((word,index)=><option key={index} value={index}>{index+1}. {word}</option>)}
+              </EditorSelect>
+            </label>}
+          {panel==='style' && textTab==='words' && inspectorCue && <div className="text-caption-actions" role="group" aria-label="Caption actions">
+            <button disabled={!duration} onClick={add} aria-label="Add caption"><Plus size={14} aria-hidden="true"/> Add</button>
+            <button disabled={!picked} onClick={split} aria-label="Split caption"><Scissors size={14} aria-hidden="true"/> Split</button>
+            <button disabled={!picked} onClick={merge} aria-label="Merge captions">Merge</button>
           </div>}
-          {panel==='style' && (appliedPreset || appliedMotion) && <section className="preset-adjustments" aria-label={inspectorStyle.appearance==='heroStack'?'Preset actions':(appliedPreset?.name??appliedMotion?.name)+' settings'}>
-            {appliedPreset
-              ? <TemplateSettingsHeader name={appliedPreset.name} onReset={()=>{
-                  applyPreset(appliedPreset.name,appliedPreset.style,undefined,activePersonalPreset?'saved':'built-in');
-                }} onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
-              : appliedMotion && <TemplateSettingsHeader name={appliedMotion.name} onReset={()=>applyMotionPreset(appliedMotion.id)}/>}
+          {panel==='style' && textTab==='colors' && (appliedPreset?.style.decoration==='inkLoop' || appliedPreset?.style.appearance==='softReveal') &&
+            <section className="preset-adjustments" aria-label="Preset appearance">
             {appliedPreset?.style.decoration==='inkLoop' && <>
               <label className="row spaced">Ink color<input aria-label="Ink color" type="color" value={style.highlightColor??style.color}
                 onChange={event=>writeStyle({color:event.target.value,highlightColor:event.target.value})}/></label>
@@ -2673,8 +2775,8 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {captionTool==='line' && <><CaptionPresentationControls key={c.id} caption={c} onChange={patch=>updateCaption(c.id,patch)}/>
               <button type="button" className="caption-inspector-delete" onClick={()=>{writeCaptions(editor.captions.filter(item=>item.id!==c.id));setPanel('style');}}><Trash2 size={14}/> Delete caption</button></>}
           </section>;})()}
-          {panel==='style' && onGenerateMask && <AccentCommand onApply={applyAccentCommand}/>}
-          {panel==='transitions' && wordCue && selectedWord && (()=>{
+          {panel==='style' && textTab==='effects' && onGenerateMask && <AccentCommand onApply={applyAccentCommand}/>}
+          {(panel==='transitions' || (panel==='style' && textTab==='words')) && wordCue && selectedWord && (()=>{
             const cue=wordCue;
             if(!cue) return null;
             const tokens=tokenizeCaption(cue.text);
@@ -2711,7 +2813,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 onPreview={()=>{jump(inspectorWord.start);void video.current?.play().catch(()=>{});}}/>}
             </WordPopover>;
           })()}
-          {panel==='transitions' && !inspectorWord && (inspectorStyle.appearance==='heroStack'
+          {((panel==='transitions' && !inspectorWord) || (panel==='style' && textTab==='motion' && inspectorStyle.appearance!=='heroStack')) && (inspectorStyle.appearance==='heroStack'
             ? <HeroStackControls animationOnly style={inspectorStyle} settings={inspectorStyle.heroStack} onChange={writeStyle}/>
             : <TransitionInspector style={inspectorStyle} onChange={writeStyle}
             canPreview={Boolean(project.video && (picked || active || editor.captions.length))}
@@ -2732,6 +2834,17 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               {cleanedVideo && <p role="status" className="hint">{useCleanAudio?'Cleaned audio is active in preview and MP4 export.':'Original audio is active.'}</p>}
             </> : <p className="hint">Open the local preview editor to process audio.</p>}
           </section>}
+          {panel==='filters' && (project.video
+            ? <VideoFilters thumbnail={videoThumbnail}
+                grade={clip.grade} onChange={grade=>changeVideo({grade})}/>
+            : <p className="hint">Open a video to preview filters.</p>)}
+          {panel==='effects' && (project.video && previewExporter
+            ? <VideoEffectsPanel thumbnail={videoThumbnail} effects={clip.effects??[]} selected={selectedEffect}
+                duration={duration} canAdd={duration>=.05 && (clip.effects?.length??0)<16}
+                onAdd={addVideoEffect} onSelect={setEffectId}
+                onChange={patch=>selectedEffect && editVideoEffect(selectedEffect.id,patch)}
+                onRemove={()=>selectedEffect && editVideoEffect(selectedEffect.id)}/>
+            : <p className="hint">Open a video in the browser export editor to add effects.</p>)}
           {panel==='edit' && <div className="stack">
             {project.video && <div className="row wrap-row">
               {onReturnToClipper
@@ -2760,21 +2873,6 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 setClipperTemplateBatch(undefined);
               },false)}>Undo batch apply</button>}
             </div>}
-            <details className="template-library-actions"><summary>Preset actions</summary>
-            <div className="inspector-preset-actions">
-              <button type="button" onClick={()=>setPanel('style')}><Type size={14}/> Edit font &amp; style</button>
-              <button disabled={busy || (!preview && !account.data)} onClick={()=>{
-                showEditorDialog({title:'Save preset',description:'Save the current caption style to My presets.',submit:'Save preset',name:'',
-                  confirm:(name:string)=>void action(()=>savePreset(name,style),false)});
-              }}><Save size={14}/> Save preset</button>
-              <button disabled={busy || (!preview && !account.data)} onClick={()=>presetImport.current?.click()}><Upload size={14}/> Import</button>
-              <button onClick={()=>showEditorDialog({title:'Share preset',description:'Download the current caption style as a preset file.',submit:'Download preset',
-                name:activePreset?.name??'',confirm:downloadPreset})}><Download size={14}/> Share file</button>
-              <input ref={presetImport} type="file" accept=".json,application/json" hidden onChange={event=>{
-                const file=event.target.files?.[0];event.currentTarget.value='';
-                if(file) void action(()=>importPreset(file),false);
-              }}/>
-            </div></details>
             {(()=>{
               const filtering=Boolean(advancedOnly || templateEffect || templateSearch.trim());
               const renderPresetGrid=(items:PersonalPreset[])=>items.length ? <div className="live-template-grid" aria-label="Caption presets">
@@ -2837,7 +2935,9 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               },false)}>Download MP4</button>}
             </article>)}
           </>}
+          </TextInspectorWorkspace>
         </div>
+        </TextInspectorTabContext.Provider>
         </> : <section className="export-side-panel" aria-labelledby="export-heading">
           <header><h2 id="export-heading">Export video</h2><button type="button" aria-label="Close export" disabled={Boolean(exportProgress)} onClick={()=>{setExportOpen(false);setProblem('');setExportNotice('');setExportErrorDetails('');setCopiedErrorDetails(false);}}><X size={17}/></button></header>
           <div className="pane-body export-side-body">
@@ -2897,7 +2997,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               onClick={()=>void renderPreview()}>Download captioned MP4</button>
             </>}
             <div className="row wrap-row">{(['srt','vtt','ass','json'] as const).map(format=><button key={format} disabled={busy} onClick={()=>void action(()=>downloadSubtitles(format),false)}>{format.toUpperCase()}</button>)}</div>
-            {problem && <p className="error" role="alert">{problem}</p>}
+            {problem && <EditorErrorNotice message={problem}/>}
             {problem && exportErrorDetails && <div className="export-error-actions">
               <button type="button" className="export-copy-details" onClick={()=>{
                 const fallbackCopy=()=>{
