@@ -224,7 +224,7 @@ test('Liquid Glass and video filters survive browser export',async({page},testIn
   const saved=await openAccountPreview(page,captions,{style:templates['Liquid Glass'],builtInTemplate:'Liquid Glass',captions});
   await page.getByLabel('Choose local video').setInputFiles(input);
   await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/);
-  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('button',{name:'Video',exact:true}).click();
   await page.getByRole('group',{name:'Video filters'}).getByText('Black & white').click();
   await expect(page.locator('.video-picture')).toHaveCSS('filter',/saturate\(0\)/);
   await expect.poll(()=>saved().video?.grade?.look).toBe('Black & white');
@@ -643,4 +643,231 @@ test('browser editor previews word color and shows generation and export progres
     if(changedFrame[i]<125 && changedFrame[i+1]>185 && changedFrame[i+2]<90) greenPixels++;
   }
   expect(greenPixels).toBeGreaterThan(10);
+});
+
+test('Hero Type preview matches browser MP4 during Latin and Hindi reveals',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('hero-source.mp4');
+  await ff(['-f','lavfi','-i','color=black:s=360x640:r=30:d=3','-c:v','libx264','-pix_fmt','yuv420p',input]);
+  const captions=editorSchema.shape.captions.parse([
+    {id:'latin',text:'Try AVATAR today',start:0,end:1.4,timingSource:'manual',heroWord:1,words:[
+      {text:'Try',start:0,end:.2},{text:'AVATAR',start:.2,end:.88},{text:'today',start:.88,end:1.4},
+    ]},
+    {id:'hindi',text:'try \u092A\u094D\u0930\u0924\u093F\u0937\u094D\u0920\u093E today',start:1.5,end:2.8,timingSource:'manual',heroWord:1,words:[
+      {text:'try',start:1.5,end:1.7},{text:'\u092A\u094D\u0930\u0924\u093F\u0937\u094D\u0920\u093E',start:1.7,end:2.2},{text:'today',start:2.2,end:2.8},
+    ]},
+  ]);
+  const times=[10,16,28,52,60,86].map(frame=>frame/30);
+  const width=180;
+  const height=320;
+  const previews: number[][]=[];
+  const elapsed: Record<string,number>={};
+  await openAccountPreview(page,captions,{style:templates['Hero Stack'],builtInTemplate:'Hero Stack',captions});
+  await page.getByLabel('Choose local video').setInputFiles(input);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/,{timeout:15_000});
+  await page.getByRole('button',{name:'Repeat playback',pressed:true}).click();
+  for(const preset of ['Hero Stack','Hero Type'] as const){
+    await page.getByRole('button',{name:'Templates',exact:true}).click();
+    await page.getByRole('button',{name:preset,exact:true}).click();
+    if(preset==='Hero Type'){
+      await page.evaluate(()=>Promise.all([document.fonts.load('900 48px Inter'),document.fonts.load('700 48px "Noto Sans Devanagari"')]));
+      for(const time of times){
+        const mask=await page.locator('.frame video').evaluate(async(video:HTMLVideoElement,{time,width,height})=>{
+          video.pause();
+          if(Math.abs(video.currentTime-time)>.001) await new Promise<void>((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(new Error(`Video did not seek to ${time}`)),5000);
+            video.addEventListener('seeked',()=>{clearTimeout(timer);resolve();},{once:true});
+            video.currentTime=time;
+          });
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          const target=document.createElement('canvas');
+          target.width=width;
+          target.height=height;
+          const ctx=target.getContext('2d')!;
+          ctx.fillStyle='black';
+          ctx.fillRect(0,0,width,height);
+          const overlay=document.querySelector<HTMLCanvasElement>('.frame .hero-stack-canvas');
+          if(overlay) ctx.drawImage(overlay,0,0,width,height);
+          const rgba=ctx.getImageData(0,0,width,height).data;
+          const red=[];
+          for(let i=0;i<rgba.length;i+=4) if(rgba[i]>110 && rgba[i]-rgba[i+1]>55) red.push(i/4);
+          return red;
+        },{time,width,height});
+        previews.push(mask);
+      }
+    }
+    const button=await exportControls(page,'720');
+    const pending=page.waitForEvent('download',{timeout:45_000});
+    const start=performance.now();
+    await button.click();
+    const download=await pending;
+    elapsed[preset]=Math.round(performance.now()-start);
+    expect(await download.failure()).toBeNull();
+    const output=testInfo.outputPath(preset.replace(' ','-')+'.mp4');
+    await download.saveAs(output);
+    if(preset==='Hero Stack'){
+      await page.getByRole('button',{name:'Close export'}).click();
+      continue;
+    }
+    for(const [index,time] of times.entries()){
+      const rgb=await ff(['-ss',String(time-.0001),'-i',output,'-frames:v','1','-vf',`scale=${width}:${height}`,'-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+      expect(rgb.length).toBe(width*height*3);
+      const exported=new Set<number>();
+      for(let i=0;i<rgb.length;i+=3) if(rgb[i]>110 && rgb[i]-rgb[i+1]>55) exported.add(i/3);
+      const preview=previews[index];
+      if(index===times.length-1){
+        expect(preview.length).toBe(0);
+        expect(exported.size).toBe(0);
+        continue;
+      }
+      expect(preview.length,`preview hero pixels at ${time}s`).toBeGreaterThan(10);
+      const near=preview.filter(pixel=>[-1,0,1].some(y=>[-1,0,1].some(x=>exported.has(pixel+y*width+x))));
+      expect(near.length/preview.length,`preview pixels near export hero at ${time}s`).toBeGreaterThan(.83);
+      expect(exported.size/preview.length,`export to preview hero area at ${time}s`).toBeGreaterThan(.78);
+      expect(exported.size/preview.length,`export to preview hero area at ${time}s`).toBeLessThan(1.25);
+    }
+  }
+  expect(previews[0].length).toBeLessThan(previews[1].length);
+  expect(previews[3].length).toBeLessThan(previews[4].length);
+  console.info(JSON.stringify({heroExportWallMs:elapsed}));
+});
+
+test('Hero tier presets match their 60 fps browser exports',async({page},testInfo)=>{
+  test.setTimeout(120_000);
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('hero-tiers-source.mp4');
+  await ff(['-f','lavfi','-i','color=black:s=360x640:r=60:d=2.5','-c:v','libx264','-pix_fmt','yuv420p',input]);
+  const makeCue=(id:string,start:number,tokens:string[])=>({
+    id,start,end:start+1,text:tokens.join(' '),timingSource:'manual',heroWord:1,
+    words:tokens.map((text,index)=>({text,start:start+index*.14,end:start+(index+1)*.14})),
+  });
+  const d='\u092A\u094D\u0930\u0924\u093F\u0937\u094D\u0920\u093E';
+  const captions=editorSchema.shape.captions.parse([
+    makeCue('latin-hero',0,['We','BUILD','great','videos,','together','now']),
+    makeCue('hindi-hero',1.25,['Hi',d,'today']),
+  ]);
+  const width=180,height=320,times=[21/60,43/60,55/60,91/60,115/60,145/60];
+  await openAccountPreview(page,captions);
+  await page.getByLabel('Choose local video').setInputFiles(input);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/,{timeout:15_000});
+  await page.getByRole('button',{name:'Repeat playback',pressed:true}).click();
+  const results:Record<string,number>={};
+
+  for(const preset of ['Hero Clean','Neon Two-Tier','Purple Shimmer','Fire Burn','Bounce Wave'] as const){
+    await page.getByRole('button',{name:'Templates',exact:true}).click();
+    await page.getByRole('button',{name:preset,exact:true}).click();
+    if(preset==='Hero Clean'){
+      await page.getByRole('button',{name:'Text',exact:true}).click();
+      await page.getByRole('group',{name:'Gradient palettes'}).getByRole('button',{name:'Lagoon'}).click();
+      await expect(page.getByRole('button',{name:'Lagoon'})).toHaveAttribute('aria-pressed','true');
+    }
+    await page.evaluate(()=>Promise.all([
+      document.fonts.load('900 48px Archivo'),document.fonts.load('500 24px Inter'),
+      document.fonts.load('400 48px Anton'),document.fonts.load('italic 900 24px Poppins'),
+      document.fonts.load('700 48px "Noto Sans Devanagari"'),
+    ]));
+    const previewMasks=[];
+    for(const time of times){
+      const mask=await page.locator('.frame video').evaluate(async(video:HTMLVideoElement,{time,width,height})=>{
+        video.pause();
+        if(Math.abs(video.currentTime-time)>.001) await new Promise<void>((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(new Error('Preview seek timed out')),5000);
+          video.addEventListener('seeked',()=>{clearTimeout(timer);resolve();},{once:true});
+          video.currentTime=time;
+        });
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const target=document.createElement('canvas');
+        target.width=width;target.height=height;
+        const ctx=target.getContext('2d')!;
+        ctx.fillStyle='black';
+        ctx.fillRect(0,0,width,height);
+        const overlay=document.querySelector<HTMLCanvasElement>('.frame .hero-stack-canvas');
+        if(overlay) ctx.drawImage(overlay,0,0,width,height);
+        const pixels=ctx.getImageData(0,0,width,height).data;
+        const mask=[];
+        for(let i=0;i<pixels.length;i+=4) if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>135) mask.push(i/4);
+        return mask;
+      },{time,width,height});
+      previewMasks.push(mask);
+    }
+    const button=await exportControls(page,'720','60');
+    const pending=page.waitForEvent('download',{timeout:45_000});
+    const start=performance.now();
+    await button.click();
+    const download=await pending;
+    results[preset]=Math.round(performance.now()-start);
+    const output=testInfo.outputPath(preset.replaceAll(' ','-')+'.mp4');
+    expect(await download.failure()).toBeNull();
+    await download.saveAs(output);
+    const info=JSON.parse((await media(ffprobe!,['-v','error','-select_streams','v:0','-show_entries','stream=width,height,r_frame_rate','-of','json',output])).toString());
+    expect(info.streams[0]).toEqual({width:720,height:1280,r_frame_rate:'60/1'});
+    for(const [index,time] of times.entries()){
+      const rgb=await ff(['-ss',String(time-.0001),'-i',output,'-frames:v','1','-vf',`scale=${width}:${height}`,'-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+      expect(rgb.length).toBe(width*height*3);
+      const decoded=new Set<number>();
+      for(let i=0;i<rgb.length;i+=3) if(Math.max(rgb[i],rgb[i+1],rgb[i+2])>135) decoded.add(i/3);
+      const preview=previewMasks[index];
+      if(index===times.length-1){
+        expect(preview.length).toBe(0);
+        expect(decoded.size).toBe(0);
+        continue;
+      }
+      const label=`${preset} at ${time.toFixed(3)}s`;
+      expect(preview.length,label).toBeGreaterThan(4);
+      const near=preview.filter(pixel=>[-2,-1,0,1,2].some(y=>[-2,-1,0,1,2].some(x=>decoded.has(pixel+y*width+x))));
+      expect(near.length/preview.length,label).toBeGreaterThan(.8);
+      expect(decoded.size/preview.length,label).toBeGreaterThan(.65);
+      expect(decoded.size/preview.length,label).toBeLessThan(1.4);
+    }
+    await page.getByRole('button',{name:'Close export'}).click();
+  }
+  console.info(JSON.stringify({hero60FpsExportMs:results}));
+});
+
+test('Fire Burn exports a native 4K portrait cue',async({page},testInfo)=>{
+  test.setTimeout(90_000);
+  await page.route('**/api/account',route=>route.fulfill({json:account}));
+  await mkdir(testInfo.outputDir,{recursive:true});
+  const input=testInfo.outputPath('4k-source.mp4');
+  await ff(['-f','lavfi','-i','color=black:s=2160x3840:r=30:d=0.7','-pix_fmt','yuv420p',
+    '-c:v','libx264','-threads','2','-preset','ultrafast',input]);
+  const hindi='\u092A\u094D\u0930\u0924\u093F\u0937\u094D\u0920\u093E';
+  const captions=editorSchema.shape.captions.parse([{
+    id:'fire-4k',text:'Now '+hindi,start:0,end:.65,timingSource:'manual',heroSplit:1,
+    words:[{text:'Now',start:0,end:.14},{text:hindi,start:.14,end:.65}],
+  }]);
+  await openAccountPreview(page,captions);
+  await page.getByLabel('Choose local video').setInputFiles(input);
+  await expect(page.locator('.frame video')).toHaveAttribute('src',/^blob:/,{timeout:15_000});
+  await page.getByRole('button',{name:'Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Fire Burn',exact:true}).click();
+  const button=await exportControls(page,'original','30');
+  const pending=page.waitForEvent('download',{timeout:60_000});
+  const start=performance.now();
+  await button.click();
+  const download=await pending;
+  const exportMs=Math.round(performance.now()-start);
+  expect(await download.failure()).toBeNull();
+  const output=testInfo.outputPath('fire-4k.mp4');
+  await download.saveAs(output);
+  const info=JSON.parse((await media(ffprobe!,['-v','error','-select_streams','v:0','-show_entries',
+    'stream=width,height,r_frame_rate','-of','json',output])).toString());
+  expect(info.streams[0]).toEqual({width:2160,height:3840,r_frame_rate:'30/1'});
+  const firePixels=async(time:number)=>{
+    const bytes=await ff(['-ss',String(time),'-i',output,'-frames:v','1','-vf','scale=180:320',
+      '-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+    let count=0;
+    for(let i=0;i<bytes.length;i+=3) if(bytes[i]>135 && bytes[i+1]>65) count++;
+    return count;
+  };
+  const [settled,burning]=await Promise.all([firePixels(.3),firePixels(.55)]);
+  expect(settled).toBeGreaterThan(10);
+  expect(burning).toBeGreaterThan(0);
+  expect(burning).toBeLessThan(settled);
+  console.info(JSON.stringify({fire4kExportMs:exportMs}));
 });

@@ -1,6 +1,6 @@
 'use client';
 import { EditorSelect } from './editor-select';
-import { Fragment, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useQuery,useQueryClient } from '@tanstack/react-query';
 import { createStore, useStore } from 'zustand';
@@ -44,9 +44,11 @@ import { WordMotionInspector } from './word-motion-inspector';
 import { Clock3, LayoutGrid, Spline } from 'lucide-react';
 import { GenerationUsage, useGenerationUsage } from './generation-usage';
 import { PaneDivider } from './pane-divider';
-import { TextBoxControls, TextInspector } from './text-inspector';
+import { TextInspector } from './text-inspector';
 import { RisingWordsControls } from './rising-words-controls';
 import { LiquidGlassControls } from './liquid-glass-controls';
+import { HeroStackControls } from './hero-stack-controls';
+import { heroStackPresetName, isHeroStackWord, resolveHeroStackSettings, resolveHeroWordMap } from '../../../shared/hero-stack';
 import { TransitionInspector } from './transition-inspector';
 import './inspector.css';
 import './studio-viewport.css';
@@ -397,7 +399,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const maskController=useRef<AbortController|undefined>(undefined);
   const [emojiNotice,setEmojiNotice]=useState('');
   const curveDrag=useRef<{changed:boolean}|null>(null);
-  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number}}|undefined>(undefined);
+  const frameGesture=useRef<{initialX:number;initialY:number;caption:string;style:Style;resize:boolean;changed:boolean;width:number;height:number;wordTarget?:{captionId:string;wordIndex:number;tierSplit?:number}}|undefined>(undefined);
   const [alignmentGuides,setAlignmentGuides]=useState<{x?:number;y?:number}>({});
   const [playbackRate,setPlaybackRate]=useState(1);
   const [exportAtPreviewSpeed,setExportAtPreviewSpeed]=useState(false);
@@ -553,7 +555,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'speed'|'jobs'|'caption-tools'>('templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -576,6 +578,17 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
   const mediaSelection=mediaItems.find(item=>item.id===selectedMedia);
   const clipError=project.mediaLimits?clipDurationError(duration,project.mediaLimits.clipSeconds):undefined;
   const captionBlocks=useMemo(()=>captionRenderBlocks(editor.style,editor.captions,duration),[editor.style,editor.captions,duration]);
+  const heroWordMap=useMemo(()=>{
+    const mode=resolveHeroStackSettings(editor.style.heroStack).heroMode;
+    const map=resolveHeroWordMap(editor.captions,mode);
+    for(const cue of editor.captions){
+      const cueStyle=resolveCaptionStyle(editor.style,cue);
+      if(cue.heroWord===undefined && cueStyle.heroStack?.heroMode && cueStyle.heroStack.heroMode!==mode){
+        map.set(cue.id,cueStyle.heroStack.heroMode==='none'?null:(resolveHeroWordMap([cue],cueStyle.heroStack.heroMode).get(cue.id)??null));
+      }
+    }
+    return map;
+  },[editor.captions,editor.style]);
   const clip=editor.video??defaultVideoClip;
   const transformed=hasVideoTransform(clip) || Boolean(clip.grade);
   const pictureStyle=useMemo(()=>transformed?videoClipStyle(clip,stageSize.width,stageSize.height):undefined,
@@ -654,16 +667,18 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     .filter(({style:s})=>{
       switch(templateEffect){
         case 'box':return Boolean(s.glass || s.backgroundOpacity || s.appearance==='wordPill');
-        case 'word':return Boolean(s.highlightColor || s.appearance?.startsWith('word'));
-        case 'light':return Boolean(s.depth || s.glow);
+        case 'word':return Boolean(s.highlightColor || s.appearance?.startsWith('word') || s.appearance==='heroStack');
+        case 'light':return Boolean(s.depth || s.glow || s.heroStack?.glowEnabled);
         case 'curve':return Boolean(s.arc);
         default:return true;
       }
     })
     .filter(t=>`${t.name} ${captionAppearances[t.style.appearance??'phrase']}`.toLowerCase().includes(templateSearch.trim().toLowerCase()));
-  const selectedPreset=visiblePresets.find(preset=>templateSource==='built-in'
-    ? (scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate)===preset.name
-    : activePreset?.name===preset.name && activePreset.source==='saved' && activePreset.cue===scopedCaption?.id);
+  const activeBuiltIn=scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate;
+  const activePersonalPreset=activePreset?.source==='saved' && activePreset.cue===scopedCaption?.id
+    ?personalPresets.find(preset=>preset.name===activePreset.name):undefined;
+  const appliedPreset=activePersonalPreset??(activeBuiltIn?{name:activeBuiltIn,style:templates[activeBuiltIn]}:undefined);
+  const appliedMotion=getTemplate(style.templateId);
   const visibleCaptions=useMemo(()=>{
     const entries=editor.captions.map((caption,index)=>({caption,index}));
     if(!searchOpen || !search) return entries;
@@ -931,13 +946,13 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       writeStyle({templateId:null},true,undefined,{name:null,overrides:'clear-motion'});
       return;
     }
-    writeStyle({...defaultStyle,templateId,arc:0,glass:null,risingWords:null,
+    writeStyle({...defaultStyle,templateId,arc:0,glass:null,risingWords:null,heroStack:null,
       appearance:'phrase',glow:0,depth:0,decoration:null,layer:'front'},true,undefined,{name:null,overrides:'reset'});
   }
-  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'}){
-    const source=target?.source??templateSource;
+  function applyPreset(name:string,presetStyle:Style,target?:{caption:Caption;source:'built-in'|'saved'},presetSource=templateSource){
+    const source=target?.source??presetSource;
     setActivePreset({name,source,cue:target?.caption.id??scopedCaption?.id});
-    const nextStyle:Style={templateId:null,risingWords:null,glass:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
+    const nextStyle:Style={templateId:null,risingWords:null,glass:null,heroStack:null,layer:'front',appearance:'phrase',highlightColor:null,textCase:'original',underline:false,emphasisFont:null,
       emphasisWeight:null,letterSpacing:0,lineSpacing:1.08,fontWeight:null,transitionIn:'none',transitionOut:'none',
       emphasisScale:1,emphasisCase:'inherit',emphasisUnderline:null,shadowColor:'#000000',shadowOpacity:.5,shadowAngle:45,
       glow:0,glowColor:'#dcfa7b',depth:0,depthColor:'#000000',depthOpacity:.5,depthAngle:210,
@@ -1478,6 +1493,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(event.button!==0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    keepPreviewPaused.current=true;
     video.current?.pause();
     setFrameSelected(true);
     setSelected(caption.id);
@@ -1485,7 +1501,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     const rawIndex=wordEl?.dataset.wordIndex;
     const wordIndex=rawIndex!==undefined?Number(rawIndex):-1;
     const wordTarget=wordEl && Number.isInteger(wordIndex) && wordIndex>=0
-      ? {captionId:caption.id,wordIndex}
+      ? {captionId:caption.id,wordIndex,tierSplit:Number(wordEl.dataset.tierSplit)||undefined}
       : undefined;
     const bounds=event.currentTarget.getBoundingClientRect();
     frameGesture.current={initialX:event.clientX,initialY:event.clientY,caption:caption.id,
@@ -1498,8 +1514,15 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(!drag.changed && Math.hypot(dx,dy)<3) return;
     if(!frame.clientWidth || !frame.clientHeight) return;
     let patch:Partial<Style>;
-    if(drag.resize) patch={size:clamp(drag.style.size+dx/frame.clientWidth*30,2,14)};
-    else {
+    if(drag.resize){
+      if(drag.style.appearance==='heroStack'){
+        const hs=resolveHeroStackSettings(drag.style.heroStack);
+        const factor=clamp(1+dx/frame.clientWidth*2.2,.4,2.2);
+        patch={heroStack:{...hs,heroSize:clamp(hs.heroSize*factor,4,30),smallSize:clamp(hs.smallSize*factor,2,12)}};
+      } else {
+        patch={size:clamp(drag.style.size+dx/frame.clientWidth*30,2,14)};
+      }
+    } else {
       const x=clamp(drag.style.x+dx/frame.clientWidth,.05,.95);
       const y=clamp(drag.style.y+dy/frame.clientHeight,.05,.95);
       const width=drag.width/frame.clientWidth,height=drag.height/frame.clientHeight;
@@ -1524,6 +1547,18 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     if(drag && !drag.changed && drag.wordTarget){
       const cue=editor.captions.find(item=>item.id===drag.wordTarget?.captionId);
       if(cue){
+        const cueStyle=resolveCaptionStyle(editor.style,cue);
+        if(cueStyle.appearance==='heroStack'){
+          if(cueStyle.heroStack?.design?.tiers){
+            const split=Math.min(drag.wordTarget.tierSplit??drag.wordTarget.wordIndex+1,cueStyle.heroStack.design.tiers.topWords);
+            updateCaption(cue.id,{heroSplit:cue.heroSplit===split?undefined:split});
+            return;
+          }
+          const currentHero=heroWordMap.get(cue.id) ?? null;
+          const nextHero=isHeroStackWord(drag.wordTarget.wordIndex,currentHero,cueStyle.heroStack)?null:drag.wordTarget.wordIndex;
+          updateCaption(cue.id,{heroWord:nextHero});
+          return;
+        }
         setSelectedWord(undefined);
         if(panel==='transitions') setPanel('style');
         setFrameText({id:cue.id,text:cue.text});
@@ -1558,11 +1593,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     const words=(cue.words??estimateWordTimings(cue)).filter((_,i)=>i!==index);
     const accent=cue.subjectAccent;
     const subjectAccent=accent?.word==null?accent:accent.word===index?undefined:{...accent,word:accent.word>index?accent.word-1:accent.word};
+    const heroWord=typeof cue.heroWord==='number'
+      ? (cue.heroWord===index?undefined:cue.heroWord>index?cue.heroWord-1:cue.heroWord)
+      : cue.heroWord;
     if(words.length){
       const text=words.map(word=>word.text).join(' ');
       const patch=cue.words?{words}:{untimedWordStyles:untimedWordStyles(words),
         ...writeCaptionEmphasis({...cue,text},words.map(word=>word.emphasis??'none'))};
-      writeCaptions(editor.captions.map(item=>item.id===cue.id?{...cue,...patch,text,subjectAccent}:item));
+      writeCaptions(editor.captions.map(item=>item.id===cue.id?{...cue,...patch,text,subjectAccent,heroWord}:item));
     }else writeCaptions(editor.captions.filter(item=>item.id!==cue.id));
     setSelectedWord(undefined);
   }
@@ -2269,7 +2307,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             const grouped=(!stageStyle?.displayLayout || stageStyle.displayLayout==='template') && Boolean(stageStyle?.risingWords || stageStyle?.glass);
             return <>
               {!suspendPreview && brollCue?.broll && brollUrls[brollCue.broll.id] && <BrollPreviewMedia broll={brollCue.broll} url={brollUrls[brollCue.broll.id]} playing={playing} timecode={captionTime}/>}
-              {stageCaption && (block || !grouped || curvePreview || wordPreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped && !wordPreview?block:undefined} style={editor.style} timecode={wordPreviewTime}
+              {stageCaption && (block || !grouped || curvePreview || wordPreview || (frameSelected && !playing)) && <CaptionOverlay caption={stageCaption} displayCaption={grouped && !wordPreview?block:undefined} allCaptions={editor.captions} heroWordIndex={heroWordMap.get(stageCaption.id)} style={editor.style} timecode={wordPreviewTime}
               width={stageSize.width} height={stageSize.height} liveMotion={playing} paused={!playing}
               editing={Boolean(curvePreview || wordPreview) || (frameSelected && selected===stageCaption.id && video.current?.paused===true)}
               className={[behindSubject?'caption-layer-behind':'caption-layer-front',frameSelected && selected===stageCaption.id?'caption-frame-selected':''].filter(Boolean).join(' ')}
@@ -2368,7 +2406,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       <div className="studio-pane-picker mobile-editor-tools" ref={mobilePanePicker} role="group" aria-label="Mobile editor tools">
         {([
           ['captions','Captions',Captions], ['style','Text',Type], ['templates','Templates',LayoutTemplate],
-          ['audio','Audio Cleaning',AudioLines], ['mask','Masking',Layers], ['transitions','Transitions',Clapperboard],
+          ['edit','Video',Film], ['audio','Audio',AudioLines], ['speed','Speed',Gauge], ['mask','Masking',Layers], ['transitions','Animation',Clapperboard],
         ] as const).map(([id,label,Icon])=>{
           const pressed=!exportOpen && (id==='captions'?compactPane==='captions':
             compactPane==='inspector' && (id==='mask'?panel==='caption-tools' && captionTool==='mask':panel===id));
@@ -2389,12 +2427,11 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       <aside className="panel inspector">
         {!exportOpen ? <><div className="inspector-nav">
           <div className="inspector-modes" role="group" aria-label="Inspector mode">
-            <button type="button" aria-pressed={panel!=='edit' && panel!=='jobs'} onClick={()=>setPanel('style')}><TextCursorInput size={16}/> Captions</button>
-            <button type="button" aria-pressed={panel==='edit'} onClick={()=>setPanel('edit')}><Film size={16}/> Edit</button>
+            <button type="button" aria-pressed={panel!=='jobs'} onClick={()=>setPanel('style')}><TextCursorInput size={16}/> Captions</button>
             {!preview && <button type="button" aria-pressed={panel==='jobs'} onClick={()=>setPanel('jobs')}>Jobs</button>}
           </div>
-          <div className="inspector-tabs" data-context-hidden={panel==='edit'||panel==='jobs'||undefined} role="group" aria-label="Caption controls">
-            {([['style','Text',Type],['templates','Templates',LayoutTemplate],['transitions','Transitions',Clapperboard],['audio','AI Audio',AudioLines]] as const).map(([value,label,Icon])=>
+          <div className="inspector-tabs" data-context-hidden={panel==='jobs'||undefined} role="group" aria-label="Caption controls">
+            {([['templates','Templates',LayoutTemplate],['style','Text',Type],['edit','Video',Film],['audio','Audio',AudioLines],['speed','Speed',Gauge],['transitions','Animation',Clapperboard]] as const).map(([value,label,Icon])=>
               <button type="button" key={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
           </div>
         </div>
@@ -2408,14 +2445,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               <option value="all">Whole project</option><option value="selected" disabled={!picked}>Selected caption</option>
             </EditorSelect></label>
             {scopedCaption && <p className="hint">{scopedCaption.style?'Caption style override':'Using project style'} · {time(scopedCaption.start)}</p>}
-            {(panel==='style' || panel==='templates') && <label>Playback layout<EditorSelect value={style.displayLayout??'template'}
+            {panel==='style' && <label>Playback layout<EditorSelect value={style.displayLayout??'template'}
               onChange={event=>writeStyle({displayLayout:event.target.value as Style['displayLayout']})}>
               <option value="template">Use template layout</option><option value="full">Full phrase</option>
               <option value="single">Word by word</option>
               <option value="stack1">1 row</option><option value="stack2">2-row stack</option>
               <option value="stack3">3-row stack</option><option value="stack4">4-row stack</option>
             </EditorSelect></label>}
-            {(panel==='style' || panel==='templates') && <label>Words per row
+            {panel==='style' && <label>Words per row
               <EditorSelect value={style.displayLayout?.startsWith('stack')?style.wordsPerRow??3:''}
                 onChange={event=>writeStyle(event.target.value?{
                   displayLayout:style.displayLayout?.startsWith('stack')?style.displayLayout:'stack1',
@@ -2428,17 +2465,55 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {panel==='templates' && !scopedCaption && <label className="row"><input type="checkbox" checked={keepLineStyles}
               onChange={event=>setKeepLineStyles(event.target.checked)}/> Keep line overrides</label>}
           </div>}
-          {(panel==='style'||panel==='templates') && <section className="inspector-caption-copy">
+          {panel==='style' && <section className="inspector-caption-copy">
             {inspectorCue ? <label>Caption wording<textarea key={inspectorCue.id} rows={2} maxLength={500} value={inspectorCue.text}
               onFocus={()=>{video.current?.pause();setSelected(inspectorCue.id);if(active?.id!==inspectorCue.id)jump(inspectorCue.start);}}
               onChange={event=>updateCaption(inspectorCue.id,{text:event.currentTarget.value})}/></label>
               : <><p className="hint">Add a caption to edit its text. Text already inside the video stays in the source footage.</p>
                 <button type="button" disabled={!duration} onClick={add}><Plus size={14}/> Add caption</button></>}
           </section>}
-          {panel==='style' && <TextInspector style={inspectorStyle} fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
-            onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
-            customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
-            hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>}
+          {panel==='style' && inspectorCue && <div className="row wrap-row" role="group" aria-label="Caption actions">
+            <button disabled={!duration} onClick={add}><Plus size={14}/> Add caption</button>
+            <button disabled={!picked} onClick={split}><Scissors size={14}/> Split caption</button>
+            <button disabled={!picked} onClick={merge}>Merge captions</button>
+          </div>}
+          {panel==='style' && (appliedPreset || appliedMotion) && <section className="preset-adjustments" aria-label={inspectorStyle.appearance==='heroStack'?'Preset actions':(appliedPreset?.name??appliedMotion?.name)+' settings'}>
+            {appliedPreset
+              ? <TemplateSettingsHeader name={appliedPreset.name} onReset={()=>{
+                  applyPreset(appliedPreset.name,appliedPreset.style,undefined,activePersonalPreset?'saved':'built-in');
+                }} onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
+              : appliedMotion && <TemplateSettingsHeader name={appliedMotion.name} onReset={()=>applyMotionPreset(appliedMotion.id)}/>}
+            {appliedPreset?.style.decoration==='inkLoop' && <>
+              <label className="row spaced">Ink color<input aria-label="Ink color" type="color" value={style.highlightColor??style.color}
+                onChange={event=>writeStyle({color:event.target.value,highlightColor:event.target.value})}/></label>
+              <button type="button" onClick={()=>writeStyle({color:appliedPreset.style.color,highlightColor:appliedPreset.style.highlightColor})}>Reset ink color</button>
+            </>}
+            {appliedPreset?.style.appearance==='softReveal' && appliedPreset.style.decoration!=='inkLoop' &&
+              <div className="row" role="group" aria-label="Preset emphasis mode">
+                <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
+                <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
+              </div>}
+          </section>}
+          {panel==='style' && inspectorStyle.appearance==='editorialRise' && inspectorStyle.risingWords &&
+            <RisingWordsControls style={inspectorStyle} settings={inspectorStyle.risingWords} onChange={writeStyle}/>}
+          {panel==='style' && inspectorStyle.appearance==='liquidGlass' && inspectorStyle.glass &&
+            <LiquidGlassControls style={inspectorStyle} glass={inspectorStyle.glass} onChange={writeStyle}/>}
+          {panel==='style' && (inspectorStyle.appearance==='heroStack'
+            ? <HeroStackControls style={inspectorStyle} settings={inspectorStyle.heroStack} caption={inspectorCue}
+                resolvedHeroIndex={inspectorCue?heroWordMap.get(inspectorCue.id):undefined}
+                customFonts={customFonts} onChange={writeStyle}
+                onChangeHeroWord={(id,heroWord)=>updateCaption(id,{heroWord})}
+                onChangeSplit={(id,heroSplit)=>updateCaption(id,{heroSplit})}
+                onChangeWord={(id,index,wordStyle)=>updateWordStyleAt(id,index,wordStyle)}
+                onReset={()=>applyPreset(heroStackPresetName(inspectorStyle.heroStack),templates[heroStackPresetName(inspectorStyle.heroStack)],undefined,'built-in')}
+                onSavePreset={!busy && (preview || Boolean(account.data))?()=>showEditorDialog({
+                  title:'Save preset',description:`Save the current ${heroStackPresetName(inspectorStyle.heroStack)} style to My presets.`,submit:'Save preset',name:'',
+                  confirm:(name:string)=>void action(()=>savePreset(name,inspectorStyle),false),
+                }):undefined}/>
+            : <TextInspector style={inspectorStyle} fontSizeBasis={inspectorStyle.appearance==='editorialRise' || inspectorStyle.appearance==='liquidGlass'?videoWidth:videoHeight}
+                onChange={writeStyle} onReset={clearStyle} scoped={Boolean(scopedCaption)}
+                customFonts={customFonts} onUploadFont={file=>void uploadCustomFont(file)} onRemoveFont={id=>void removeCustomFontById(id)}
+                hasMask={Boolean(maskState.url)} maskBusy={maskState.busy} onGenerateMask={onGenerateMask?()=>void generateSubjectMask():undefined}/>)}
 
           {panel==='caption-tools' && captionTool==='mask' && !picked &&
             <section aria-label="Masking settings"><h3>Masking</h3><p className="hint">Add a caption to choose a word or line to place behind the subject.</p>
@@ -2509,8 +2584,13 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             if(!wordText) return null;
             const wordStyle=(cue.words?.[selectedWord.index]?.style)??cue.untimedWordStyles?.find(m=>m.index===selectedWord.index&&m.text===wordText)?.style;
             const emphasis=captionEmphasisAt(cue,selectedWord.index,wordText);
+            const cueStyle=resolveCaptionStyle(editor.style,cue);
+            const isHeroStackCue=cueStyle.appearance==='heroStack';
+            const isHeroWord=isHeroStackCue && isHeroStackWord(selectedWord.index,heroWordMap.get(cue.id),cueStyle.heroStack);
             return <WordPopover caption={cue} wordIndex={selectedWord.index} wordText={wordText}
               wordStyle={wordStyle} captionColor={cue.style?.color??style.color} emphasis={emphasis}
+              isHeroWord={isHeroStackCue?isHeroWord:undefined}
+              onToggleHeroWord={isHeroStackCue?()=>updateCaption(cue.id,{heroWord:isHeroWord?null:selectedWord.index}):undefined}
               scope={wordStyleScope} emphasizedCount={emphasizedWordCount}
               customFonts={customFonts} applyNotice={wordApplyNotice}
               onScopeChange={setWordStyleScope}
@@ -2533,12 +2613,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 onPreview={()=>{jump(inspectorWord.start);void video.current?.play().catch(()=>{});}}/>}
             </WordPopover>;
           })()}
-          {panel==='transitions' && !inspectorWord && <TransitionInspector style={inspectorStyle} onChange={writeStyle}
+          {panel==='transitions' && !inspectorWord && (inspectorStyle.appearance==='heroStack'
+            ? <HeroStackControls animationOnly style={inspectorStyle} settings={inspectorStyle.heroStack} onChange={writeStyle}/>
+            : <TransitionInspector style={inspectorStyle} onChange={writeStyle}
             canPreview={Boolean(project.video && (picked || active || editor.captions.length))}
             onPreview={()=>{
               const caption=scopedCaption ?? active ?? picked ?? editor.captions[0];
               if(caption){jump(caption.start);void video.current?.play().catch(()=>{});}
-            }}/>}
+            }}/>)}
             {panel==='audio' && <section className="audio-cleanup">
             <AudioLines size={24} aria-hidden="true"/>
             <h3>Clear audio</h3>
@@ -2552,21 +2634,26 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               {cleanedVideo && <p role="status" className="hint">{useCleanAudio?'Cleaned audio is active in preview and MP4 export.':'Original audio is active.'}</p>}
             </> : <p className="hint">Open the local preview editor to process audio.</p>}
           </section>}
+          {panel==='speed' && <section className="preset-adjustments" aria-label="Speed settings">
+            <label className="text-control">Preview speed
+              <EditorSelect value={playbackRate} onChange={event=>setPlaybackRate(Number(event.target.value))}>
+                {[.5,.75,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
+              </EditorSelect>
+            </label>
+            {project.video && <button type="button" onClick={()=>setExportOpen(true)}><Download size={14}/> Export speed options</button>}
+          </section>}
           {panel==='edit' && <div className="stack">
+            {project.video && <div className="row wrap-row">
+              {onReturnToClipper
+                ? <button type="button" onClick={()=>void onReturnToClipper()}><Scissors size={14}/> Trim in Clipper</button>
+                : <Link className="button" href="/clipper" target="_blank" rel="noopener"><Scissors size={14}/> Open Clipper to trim</Link>}
+            </div>}
             {clipperEditor && mediaSelection ? <MediaInspector item={mediaSelection} duration={duration}
               missing={mediaLibrary.loaded && !mediaLibrary.urls[mediaSelection.assetId]}
               onChange={patch=>changeClipperMedia(mediaSelection.id,patch)}
               onOpenInOut={()=>setInOutOpen(true)}
               onRemove={deleteSelectedMedia}
               onBack={()=>setSelectedMedia(undefined)}/> : project.video && <VideoInspector clip={clip} width={project.width||640} height={project.height||360} onChange={changeVideo}/>}
-            <div className="row wrap-row"><button disabled={!duration} onClick={add}><Plus size={16}/> Add caption</button><button disabled={!picked} onClick={split}><Scissors size={15}/> Split</button><button disabled={!picked} onClick={merge}>Merge</button></div>
-            {picked && <>
-              <label>Selected caption<textarea rows={3} maxLength={500} value={picked.text} onChange={event=>updateCaption(picked.id,{text:event.target.value})}/></label>
-              <div className="row wrap-row">
-                <button onClick={()=>jump(picked.start)}>Go to {time(picked.start)}</button>
-                <button onClick={()=>writeCaptions(editor.captions.filter(caption=>caption.id!==picked.id))}>Delete caption</button>
-              </div>
-            </>}
             {preview && previewExporter && <button disabled={busy} onClick={()=>changeAudio({omitAudio:!omitAudio})}>{omitAudio?'Restore audio':'Remove audio'}</button>}
           </div>}
           {panel==='templates' && <>
@@ -2583,7 +2670,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 setClipperTemplateBatch(undefined);
               },false)}>Undo batch apply</button>}
             </div>}
-            {!selectedPreset && <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Template builder</button>}
+            <button type="button" className="template-builder" onClick={()=>setPanel('style')}><Type size={15}/> Customize in Text</button>
             <div className="text-segment" role="group" aria-label="Template library">
               <button aria-pressed={templateSource==='built-in' && !advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(false);}}>Built-in</button>
               <button aria-pressed={templateSource==='built-in' && advancedOnly} onClick={()=>{setTemplateSource('built-in');setAdvancedOnly(true);}}>Advanced</button>
@@ -2610,52 +2697,19 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             </div>
             {(()=>{
               const filtering=Boolean(advancedOnly || templateEffect || templateSearch.trim());
-              const renderPresetAdjustments=(presetStyle:Style)=><>
-                {style.appearance==='editorialRise' && style.risingWords && <RisingWordsControls style={style} settings={style.risingWords} onChange={writeStyle}/>}
-                {style.appearance==='liquidGlass' && style.glass && <LiquidGlassControls style={style} glass={style.glass} onChange={writeStyle}/>}
-                {!style.risingWords && !style.glass && <>
-                  <label className="row spaced">Primary color<input aria-label="Preset primary color" type="color" value={style.color}
-                  onChange={event=>writeStyle({color:event.target.value,...(presetStyle.decoration==='inkLoop'?{highlightColor:event.target.value}:{})})}/></label>
-                {presetStyle.decoration==='inkLoop' && <button onClick={()=>writeStyle({color:presetStyle.color,highlightColor:presetStyle.highlightColor})}>Reset primary color</button>}
-                {presetStyle.decoration!=='inkLoop' && <label className="row spaced">Emphasis color<input aria-label="Preset emphasis color" type="color" value={style.emphasisColor??style.highlightColor??style.color}
-                  onChange={event=>writeStyle({highlightColor:event.target.value,emphasisColor:event.target.value})}/></label>}
-                {presetStyle.appearance==='softReveal' && presetStyle.decoration!=='inkLoop' && <>
-                  <div className="row" role="group" aria-label="Preset emphasis mode">
-                    <button aria-pressed={(style.inactiveWordOpacity??1)===1} onClick={()=>writeStyle({inactiveWordOpacity:1})}>Emphasize</button>
-                    <button aria-pressed={(style.inactiveWordOpacity??1)<1} onClick={()=>writeStyle({inactiveWordOpacity:.45})}>Spotlight</button>
-                  </div>
-                  <label className="row spaced">Glow<input type="checkbox" role="switch" checked={Boolean(style.glow)}
-                    onChange={event=>writeStyle({glow:event.target.checked?(presetStyle.glow??2):0})}/></label>
-                  {Boolean(style.glow) && <label className="row spaced">Glow color<input type="color" value={style.glowColor??presetStyle.glowColor??style.color}
-                    onChange={event=>writeStyle({glowColor:event.target.value})}/></label>}
-                </>}
-                <TextBoxControls style={style} onChange={writeStyle} compact/>
-                </>}
-              </>;
               const renderPresetGrid=(items:PersonalPreset[])=>items.length ? <div className="live-template-grid" aria-label="Caption presets">
-              {items.map((preset,index)=>{
-                const selected=preset===selectedPreset;
-                const rowEnd=index%2===1 || index===items.length-1;
-                const showSettings=rowEnd && selectedPreset && (selected || items[index-1]===selectedPreset && index%2===1);
-                return <Fragment key={preset.name}>
-                  <TemplateCard name={preset.name} selected={selected} style={selected?style:preset.style}
-                    onSelect={()=>applyPreset(preset.name,preset.style)}/>
-                  {showSettings && <section className="preset-adjustments template-card-settings" aria-label={selectedPreset.name+' settings'}>
-                    <TemplateSettingsHeader name={selectedPreset.name} onEdit={()=>setPanel('style')}
-                      onReset={()=>applyPreset(selectedPreset.name,selectedPreset.style)}
-                      onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
-                    {renderPresetAdjustments(selectedPreset.style)}
-                  </section>}
-                </Fragment>;
-              })}
-            </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>;
+                {items.map(preset=>{
+                  const selected=templateSource==='built-in'?activeBuiltIn===preset.name:activePersonalPreset?.name===preset.name;
+                  return <TemplateCard key={preset.name} name={preset.name} selected={selected} style={selected?style:preset.style}
+                    onSelect={()=>applyPreset(preset.name,preset.style)}/>;
+                })}
+              </div> : <p className="hint" role="status">{templateSearch || templateEffect?'No matching templates.':'No saved presets yet.'}</p>;
 
               if(templateSource==='saved' || filtering){
                 return <>
                   {renderPresetGrid(visiblePresets)}
                   {templateSource==='built-in'&&!advancedOnly&&!templateEffect&&<TemplateGallery style={style}
-                    order={visibleMotion} active={style.templateId} onChange={writeStyle} onEdit={()=>setPanel('style')}
-                    onReset={applyMotionPreset} onSelect={applyMotionPreset}/>}
+                    order={visibleMotion} active={style.templateId} onSelect={applyMotionPreset}/>}
                 </>;
               }
 
@@ -2663,8 +2717,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               if(!hasCustomLayout){
                 return <>
                   {renderPresetGrid(visiblePresets)}
-                  <TemplateGallery style={style} order={visibleMotion} active={style.templateId} onChange={writeStyle}
-                    onEdit={()=>setPanel('style')} onReset={applyMotionPreset} onSelect={applyMotionPreset}/>
+                  <TemplateGallery style={style} order={visibleMotion} active={style.templateId} onSelect={applyMotionPreset}/>
                 </>;
               }
 
@@ -2672,7 +2725,6 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                 const entries=gallerySections[sectionId];
                 if(!entries.length) return null;
                 const isMotionSection=sectionId==='motion';
-                const activeBuiltIn=scopedCaption?.builtInTemplate===undefined?editor.builtInTemplate:scopedCaption.builtInTemplate;
                 return (
                   <section key={sectionId} className="live-template-gallery" aria-label={isMotionSection?'Motion templates':'Built-in presets'}>
                     <div className="row spaced">
@@ -2682,29 +2734,11 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
                     <div className="live-template-grid">
                       {entries.map((entry,index)=>{
                         const isSelected=entry.kind==='preset'?activeBuiltIn===entry.id:style.templateId===entry.id;
-                        const rowEnd=index%2===1 || index===entries.length-1;
-                        const prev=index%2===1?entries[index-1]:undefined;
-                        const prevSelected=prev?(prev.kind==='preset'?activeBuiltIn===prev.id:style.templateId===prev.id):false;
-                        const selectedEntry=rowEnd?(isSelected?entry:prevSelected?prev:undefined):undefined;
                         const motionSpec=entry.kind==='motion'?getTemplate(entry.id):undefined;
                         const cardName=entry.kind==='preset'?entry.id:motionSpec?.name??entry.id;
                         const cardStyle=isSelected?style:entry.kind==='preset'?templates[entry.id]:{...defaultStyle,templateId:entry.id};
-                        const selectedPresetStyle=selectedEntry?.kind==='preset'?templates[selectedEntry.id]:undefined;
-                        const selectedMotionName=selectedEntry?.kind==='motion'?getTemplate(selectedEntry.id)?.name??selectedEntry.id:undefined;
-                        return <Fragment key={entry.key}>
-                          <TemplateCard name={cardName} selected={isSelected} style={cardStyle}
-                            onSelect={()=>entry.kind==='preset'?applyPreset(entry.id,templates[entry.id]):applyMotionPreset(entry.id)}/>
-                          {selectedEntry && <section className="preset-adjustments template-card-settings"
-                            aria-label={(selectedEntry.kind==='preset'?selectedEntry.id:selectedMotionName)+' settings'}>
-                            {selectedEntry.kind==='preset' && selectedPresetStyle ? <>
-                              <TemplateSettingsHeader name={selectedEntry.id} onEdit={()=>setPanel('style')}
-                                onReset={()=>applyPreset(selectedEntry.id,selectedPresetStyle)}
-                                onRemove={()=>{clearStyle();setActivePreset(undefined);}}/>
-                              {renderPresetAdjustments(selectedPresetStyle)}
-                            </> : selectedEntry.kind==='motion' ? <><TemplateSettingsHeader name={selectedMotionName??selectedEntry.id} onEdit={()=>setPanel('style')}
-                              onReset={()=>applyMotionPreset(selectedEntry.id)}/><TextBoxControls style={style} onChange={writeStyle} compact/></> : null}
-                          </section>}
-                        </Fragment>;
+                        return <TemplateCard key={entry.key} name={cardName} selected={isSelected} style={cardStyle}
+                          onSelect={()=>entry.kind==='preset'?applyPreset(entry.id,templates[entry.id]):applyMotionPreset(entry.id)}/>;
                       })}
                     </div>
                   </section>

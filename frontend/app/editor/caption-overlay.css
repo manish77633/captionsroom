@@ -1,4 +1,23 @@
 .caption-overlay-layout.video-caption { width: max-content; max-width: none; white-space: pre; }
+.caption-overlay-layout.hero-stack-overlay { width: auto; padding: 0; overflow: visible; }
+.hero-stack-canvas { position: absolute; pointer-events: none; display: block; }
+.hero-stack-word-hit {
+  position: absolute;
+  display: block;
+  border-radius: 4px;
+  cursor: pointer;
+  background: transparent;
+  transition: background-color .12s ease, outline-color .12s ease;
+}
+.hero-stack-word-hit:hover {
+  background: rgba(255, 149, 0, .14);
+  outline: 1px dashed rgba(255, 149, 0, .75);
+  outline-offset: 2px;
+}
+.hero-stack-word-hit[data-hero="1"]:hover {
+  background: rgba(255, 149, 0, .18);
+  outline: 1.5px solid rgba(255, 149, 0, .9);
+}
 .caption-copy-line { display: block; }
 .caption-preview-word { color: inherit; }
 .caption-preview-word.is-interactive { cursor: pointer; }

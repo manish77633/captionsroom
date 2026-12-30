@@ -190,14 +190,14 @@ test('the local upload exports a real MP4 with an audio stream',async({page})=>{
   await expect(page.locator('.timeline-audio-lane')).toHaveCount(0);
   await page.getByRole('button',{name:'Restore audio',exact:true}).click();
   await expect(page.locator('.timeline-audio-lane')).toHaveCount(1);
-  await page.getByRole('button',{name:'AI Audio',exact:true}).click();
+  await page.getByRole('button',{name:'Audio',exact:true}).click();
   await page.getByRole('button',{name:'Clean audio',exact:true}).click();
   await expect(page.getByText('Cleaned audio is active in preview and MP4 export.')).toBeVisible();
   await expect(page.locator('.frame video')).not.toHaveAttribute('src',originalSource!);
   await page.getByRole('button',{name:'Use original audio',exact:true}).click();
   await expect(page.locator('.frame video')).toHaveAttribute('src',originalSource!);
   await page.getByRole('button',{name:'Use cleaned audio',exact:true}).click();
-  await page.locator('.inspector').getByRole('button',{name:'Edit',exact:true}).click();
+  await page.locator('.inspector').getByRole('button',{name:'Video',exact:true}).click();
   await page.getByRole('button',{name:'Rotate right 90 degrees'}).click();
   await page.getByRole('button',{name:'Horizontal',exact:true}).click();
   for(const [field,value] of [['Crop left (%)','15'],['Softness (px)','2'],['Rounded (px)','6'],['Opacity (%)','80'],['Volume (%)','55']]){

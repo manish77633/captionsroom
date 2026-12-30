@@ -1,5 +1,75 @@
 # Progress
 
+## Gold Stack caption template (2026-12-30)
+
+- Added **Gold Stack** on the shared Hero Stack engine ([hero-stack.ts](file:///d:/kalakar/shared/hero-stack.ts), [editor.ts](file:///d:/kalakar/shared/editor.ts), [hero-stack-controls.tsx](file:///d:/kalakar/frontend/app/editor/hero-stack-controls.tsx)) without duplicating code or changing other templates.
+- Defaults: staggered two-tier uppercase layout (up to 4 words/line; short cues use only the centered white top line; two-line cues shift top right `+1.8%` and bottom left `-1.8%` width, computed once per cue with zero word shift) — top line in `Inter 700` white (`3.4%` width, `-0.01em` tracking), bottom line in `Inter 800` (`4.5%` width, `-0.01em` tracking, continuous whole-line horizontal gradient `#D89A1E → #F5F06A`), very tight line gap (`-0.04em`), soft dark shadow, no glow, `200 ms` ease-out word-by-word rise (`0.25×` font size), hard-cut exit.
+- Extended the shared Hero Stack schema and inspector with `lineStagger` (`-15%..15%`), `tiers.shortLine` (`'hero' | 'top'`), and per-line `gradientAngle` (`0–360°`) + `gradientScope` (`'word' | 'line'`), baking each word's slice of a whole-line gradient into `HeroStackSpriteCache` so animating and settled frames reuse cached sprites with zero re-rasterization.
+- Verified: `npm run check`, scoped `eslint`, 46 unit tests (`36` in [hero-stack.test.ts](file:///d:/kalakar/shared/hero-stack.test.ts) + `10` in [template-rendering.test.ts](file:///d:/kalakar/shared/template-rendering.test.ts), covering 9:16 & 16:9 fit, short top-only cue, line stagger, whole-line gradient span, Hindi Devanagari shaping, and settled-frame sprite cache hits), and live Chrome verification ([gold-stack.spec.ts](file:///d:/kalakar/frontend/tests/gold-stack.spec.ts)) on a 4 s `1280×720` 30 fps High clip: preview/export matched within `0.06%–0.30%` centroid delta across 2-line staggered English (`WILL NOT BE ABLE / TO GO FAR`), top-only short cue (`AND THAT WALL`), hard cut, and Hindi Devanagari (`जब तक तुम्हारे पास / अंदरूनी ज्ञान नहीं`), with confirmed whole-line left-to-right gold gradient (`leftAvgG 168 → rightAvgG 239–241`); export completed in **6.78 s** (`6,776 ms`).
+
+- Main handoff recheck: TypeScript and 245 Vitest tests passed (4 skipped). The Gold Stack browser parity check passed again, with a 2.71 s export on the same 4-second fixture. See [machine setup](../README-SETUP.md) for the handoff.
+
+## Compact editor typography (2026-12-30)
+
+- Reduced the weight of editor controls and caption-list words, and tightened dropdown typography and desktop option rows. Edge verified caption row weight, dropdown sizing, and playback speed selection. Caption rendering and export settings are outside the CSS scope.
+
+## Compact caption editor tools (2026-12-30)
+
+- Compact inspector styling and direct Text, Templates, Video, Audio, Speed, and Animation navigation. The Video tool opens the existing Clipper trim workspace. Speed uses the existing preview and export controls.
+- Hero templates have six one-click three-color gradients with a still mode and three animation speeds. The shared Canvas renderer clips the gradient to cached glyph masks and uses the render timestamp in preview and MP4 export.
+- TypeScript passed. Edge verified the inspector tools, palette application, 60 fps Hero preview/export parity with the Lagoon palette, video grading export, and the generation-to-export flow with a transcription fixture. Live speech provider calls were outside this UI check.
+
+## Responsive template gallery (2026-12-30)
+
+- Template cards use the available panel width to set their column count and render previews at a wider 5:6 ratio. Edge verified one, two, three, and five columns at 250, 360, 610, and 830 px, plus row-aware keyboard navigation. Reduced the card minimum width to 120 px. Edge verified four columns at 610 px and six at 830 px.
+
+## Template selection and Text controls (2026-12-30)
+
+- The Templates gallery applies presets and keeps the gallery visible. The Text tab contains preset-specific controls, reset and removal actions, caption wording, and playback layout. This applies to built-in, saved, and motion-template galleries.
+- TypeScript passed. Edge verified that Purple Shimmer stays selected when switching between Templates and Text, with its controls visible only in Text. Rising Words desktop and mobile settings and Ribbon Trace ink controls also passed.
+
+## Red Neon caption template (2026-12-30)
+
+- Added **Red Neon** on the shared Hero Stack engine ([hero-stack.ts](file:///d:/kalakar/shared/hero-stack.ts), [editor.ts](file:///d:/kalakar/shared/editor.ts), [hero-stack-controls.tsx](file:///d:/kalakar/frontend/app/editor/hero-stack-controls.tsx)) without duplicating code or changing other templates.
+- Defaults: centered two-tier uppercase layout (top line only on short cues, pause/punctuation split on longer cues, invariant precomputed word positions) — top line in `Bebas Neue` (`6.5%` width, `75%` max, `#FF5A5A` core, `#E10600` neon edge, 2-layer wide `#C40000` glow); second line in `Montserrat` 800 (`3%` width, `#FFFFFF` with soft white glow); tight line gap (`0.04em`); `300 ms` ease-out word-by-word rise from `0.5×` height below; hard-cut exit.
+- Extended the shared Hero Stack schema and inspector with `glowLayers` (`1–3`) per line, entry `direction` (`up`/`down`/`left`/`right`), and deterministic timestamp-driven `flicker` (`enabled` off by default, `strength`, `speed`, never `Math.random`), reusing cached per-word glow sprites so animations only move and fade sprites; fixed multi-word hero spacing width in `measureHero`.
+- Verified: `npm run check`, scoped `eslint`, 42 unit tests (`32` in [hero-stack.test.ts](file:///d:/kalakar/shared/hero-stack.test.ts) + `10` in [template-rendering.test.ts](file:///d:/kalakar/shared/template-rendering.test.ts), covering 9:16 & 16:9 fit, pause/punctuation splits, Hindi Devanagari fallback, deterministic flicker), and live Chrome verification ([red-neon.spec.ts](file:///d:/kalakar/frontend/tests/red-neon.spec.ts)) on a 4 s `1280×720` 30 fps High clip: preview/export matched within `0.02%`–`0.13%` centroid delta across 2-line English, top-only short cue, hard cut, and Hindi Devanagari (`हमारा / कोई प्रतिद्वंद्वी नहीं है`); crisp `#FF5A5A`/`#E10600` red edges remained clearly legible after H.264 export; export completed in **8.57 s** (`8,572 ms`, including cold first-run worker bundle in dev server).
+
+## Serif Glow caption template (2026-12-30)
+
+- Added **Serif Glow** on the shared Hero Stack engine ([hero-stack.ts](file:///d:/kalakar/shared/hero-stack.ts), [editor.ts](file:///d:/kalakar/shared/editor.ts), [hero-stack-controls.tsx](file:///d:/kalakar/frontend/app/editor/hero-stack-controls.tsx)) without duplicating code or changing other templates.
+- Bundled `Playfair Display` variable TTFs (`400–900`, regular + italic, OFL) in `frontend/public/caption-fonts/`, loaded in [caption-fonts.css](file:///d:/kalakar/frontend/app/caption-fonts.css) and [render.worker.ts](file:///d:/kalakar/frontend/app/preview/browser-export/render.worker.ts). Defaults: Playfair Display 800 italic `#5DE6A0` hero (`6.5%` width, `75%` max, soft green glow), Inter 700 white small text (`4%` width, `-0.02em` tracking), tight negative line gap (`-0.18em` slight overlap), 330 ms 6 px→0 cross-faded blur-rise hero reveal, 180 ms 0.5× rise small words, hard-cut exit, and cached dithered radial-gradient halo (white near small words, green around hero, growing smoothly word-by-word with zero per-frame blur).
+- Verified: `npm run check`, scoped `eslint`, 28 tests in [hero-stack.test.ts](file:///d:/kalakar/shared/hero-stack.test.ts) (incl. 9:16 & 16:9 fit, Hindi fallback, layouts), and live Chrome verification ([serif-glow.spec.ts](file:///d:/kalakar/frontend/tests/serif-glow.spec.ts)) on a 4 s `1280×720` 30 fps High clip: preview/export matched within `0.02%`–`0.19%` centroid delta across English, Hindi Devanagari (`प्रतिद्वंद्वी`), and hard cut; smooth H.264 radial halo (`maxHaloStep = 2`, zero banding); export completed in **2.34 s** (`2,337 ms`).
+
+## Hero Clean and Neon Two-Tier caption templates (2026-12-30)
+
+- Added two separate presets on Hero Stack. Hero Clean has six layout modes plus Auto, with inline fitting and an automatic stack fallback. Neon Two-Tier uses a centered two-tier layout with width, pause, punctuation and per-cue split controls.
+- The Hero inspector shares typography, effects, composition and motion controls across presets. Existing presets retain their default render paths. Preview and export load the bundled font faces, shape Hindi using Noto Sans Devanagari, and reuse layout, timing and cached sprites.
+- TypeScript and 28 targeted tests passed. Geometry checks fit both presets at 1080 × 1920 and 1920 × 1080. One browser test compared preview against decoded 720 × 1280 MP4 frames at 60 fps, including Latin, Hindi and the cue cut.
+- Export click to download start for the 2.5-second portrait fixture was 2.01 s for Hero Clean and 1.61 s for Neon Two-Tier. Landscape verification covered layout geometry.
+
+## Purple Shimmer, Fire Burn, and Bounce Wave caption templates (2026-12-30)
+
+- Added three separate Hero Stack presets with shared per-line and per-word controls. Long tiers form timed display groups at their configured word limits. Per-cue split choices retain stored words and timings.
+- Motion references were inspected as frames. Hero Type at 1.47–2.03 s reveals letters into fixed slots. Hero Clean at 10.75–11.00 s softens and settles the whole hero. Neon at 3.00–3.58 s reveals later words while earlier words stay anchored. Purple at 9.07–9.30 s lifts the incoming word toward settled words, moves light inside the glyphs, then fades the cue. Fire at 3.03–3.28 s opens holes and leaves bright fragments before clearing. Bounce Wave shares Fire's attached recording, so its alternating entrances and sine hold follow the written brief.
+- Purple uses a cached glyph mask for the moving bands. Fire reuses a seeded texture and its cached threshold masks for the moving tint and the burn. Bounce changes the positions of cached sprites and reserves space for maximum float in both directions. Export duplicate-frame reuse is disabled during moving effects.
+- Layout checks covered 1080 × 1920, 1920 × 1080 and 2160 × 3840, including Bounce Wave's full float clearance. Frame checks compared preview with decoded MP4s at 60 fps for Latin and Hindi cues, and a native 2160 × 3840 Fire Burn export checked the burn at 30 fps.
+- Final 2.5-second portrait comparison at 720p/60 fps, click to download start: Neon Two-Tier 1.96 s, Purple Shimmer 1.78 s, Fire Burn 1.85 s, Bounce Wave 1.75 s. The separate 0.7-second native 4K Fire Burn export took 1.52 s. TypeScript, 56 targeted unit checks, and both browser checks passed.
+
+## Hero Type caption template (2026-12-30)
+
+- Added Hero Type as a separate preset on the shared Hero Stack engine. It defaults to one hero word and supports two consecutive words. Automatic lower alignment centers the lower line when the hero is narrower than 45% of the frame and right-aligns it otherwise.
+- Preview and browser MP4 export load Inter from the same assets. Latin reveals slice fully shaped word sprites, and Devanagari reveals clip whole words. The shared sprite cache stores four nonzero blur levels.
+- TypeScript checks passed, and Vitest reported 234 passed and 4 skipped. Two Edge browser export tests passed. The Hero Type test compared red caption pixels at six matching preview and decoded MP4 timestamps, covering the Latin reveal, a Hindi cue and the hard cut.
+- A single 3-second portrait fixture at 720p and 30 fps took 2.03 s for Hero Type and 1.86 s for Hero Stack, measured from the export click to the download starting. Longer and higher-resolution exports were outside this benchmark.
+
+## Hero Stack caption template (2026-12-30)
+
+- Added the built-in **Hero Stack** kinetic caption template without modifying other templates, sharing a single deterministic Canvas2D layout and draw pipeline ([hero-stack.ts](file:///d:/kalakar/shared/hero-stack.ts)) between live preview ([caption-tools.tsx](file:///d:/kalakar/frontend/app/editor/caption-tools.tsx)) and browser MP4 export ([render.worker.ts](file:///d:/kalakar/frontend/app/preview/browser-export/render.worker.ts)).
+- Bundled static `Montserrat` TTF faces (`400`–`900`, regular + italic, plus `Montserrat-OFL.txt`) in `frontend/public/caption-fonts/`, added `900: 'Black'` weight support in [editor.ts](file:///d:/kalakar/shared/editor.ts) and [caption-fonts.css](file:///d:/kalakar/frontend/app/caption-fonts.css), and pre-loaded `Montserrat` + `Noto Sans Devanagari` inside the export worker before computing cue layouts.
+- Added full customization UI in [hero-stack-controls.tsx](file:///d:/kalakar/frontend/app/editor/hero-stack-controls.tsx) wired into [studio.tsx](file:///d:/kalakar/frontend/app/editor/studio.tsx) and [word-popover.tsx](file:///d:/kalakar/frontend/app/editor/word-popover.tsx) (separate hero/small font, weight, size, case, solid/gradient colors, outline, shadow; glow on/off, color, size, strength; X/Y position, line gap, hero width limit, upper/lower alignment; animation type/duration/strength/exit style; auto/manual/none hero word picking with click-on-video selection where manual wins; live preview, project save, custom preset save, and reset to default).
+- Verified with `npm run check`, `npm run lint`, `npm test` (including 23 Hero Stack unit tests in [hero-stack.test.ts](file:///d:/kalakar/shared/hero-stack.test.ts)), and live Chrome Playwright verification ([hero-stack.spec.ts](file:///d:/kalakar/frontend/tests/hero-stack.spec.ts)) on an 8 s `720×1280` 30 fps clip: confirmed preview-vs-export parity across 5 frames (partial reveal, full cue zero-shift, no-hero cue, wrapped lower line, Hindi Devanagari; max hero centroid delta `0.24%`), `h264`+`aac` output, and export time **3.01 s** (warmed with outline **3.08 s**) vs **2.75 s** for **Kinetic Glow**.
+
 ## Production-ready browser MP4 export — Step 4 (No stalls or memory leaks)
 
 - Committed Step 3 at `76eb53d`.

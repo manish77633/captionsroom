@@ -4,14 +4,16 @@ import { deepgramLanguages } from './transcription-languages.ts';
 import { templateIds } from './templates/ids.ts';
 import {exportFrameRates,exportQualities,exportResolutions} from './export-policy.ts';
 import {advancedPresets} from './advanced-presets.ts';
+import {defaultHeroStackSettings,defaultHeroTypeSettings,defaultHeroCleanSettings,defaultNeonTierSettings,defaultSerifGlowSettings,defaultRedNeonSettings,defaultGoldStackSettings,defaultPurpleShimmerSettings,defaultFireBurnSettings,defaultBounceWaveSettings,heroStackSchema} from './hero-stack.ts';
 
+const blackFaceFonts=['Montserrat','Inter','Archivo','Playfair Display'] as const;
 const multiFaceFonts=['Poppins','Barlow','Barlow Condensed','Figtree'] as const;
 const displayFonts=['Bebas Neue','Archivo Black','Bangers','Instrument Serif','Anton','DM Serif Text','Space Mono'] as const;
-export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', ...multiFaceFonts, ...displayFonts] as const;
-export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold'} as const;
-const fontWeights=[400,500,600,700,800] as const;
+export const fonts = ['Noto Sans Devanagari', 'DejaVu Sans', 'DejaVu Serif', 'DejaVu Sans Mono', ...blackFaceFonts, ...multiFaceFonts, ...displayFonts] as const;
+export const fontFaces={400:'Regular',500:'Medium',600:'Semi Bold',700:'Bold',800:'Extra Bold',900:'Black'} as const;
+const fontWeights=[400,500,600,700,800,900] as const;
 export const captionAppearances = {
-  phrase: 'Full phrase', reveal: 'Word reveal', colorSweep: 'Color sweep', smoothRise: 'Smooth rise', springPop: 'Spring pop', heroEmphasis: 'Editorial hero',
+  phrase: 'Full phrase', reveal: 'Word reveal', colorSweep: 'Color sweep', smoothRise: 'Smooth rise', springPop: 'Spring pop', heroEmphasis: 'Editorial hero', heroStack: 'Hero stack',
   word: 'One word at a time', fade: 'Fade in', rise: 'Rise in', drop: 'Drop in', float: 'Fade and rise', wordPop:'Word pop', wordSpotlight:'Word spotlight',
   wordPill: 'Word pill', wordZoom: 'Word bounce', softReveal:'Soft word reveal', editorialRise:'Editorial word rise', liquidGlass:'Liquid Glass',
 } as const;
@@ -82,6 +84,7 @@ const risingWordsSchema=z.object({
 const styleFields = z.object({
   glass:glassSchema.nullable().optional(),
   risingWords:risingWordsSchema.nullable().optional(),
+  heroStack:heroStackSchema.nullable().optional(),
   templateId: z.enum(templateIds).nullable().optional(),
   layer: z.enum(['front','behind','subjectAccent']).optional(),
   font: fontNameSchema, size: z.number().min(2).max(14), color, outlineColor: color,
@@ -132,7 +135,8 @@ export const styleSchema = styleFields.extend({
 });
 export type Style = z.infer<typeof styleSchema>;
 export function captionFontFaces(font:Style['font']):readonly (keyof typeof fontFaces)[]{
-  if((multiFaceFonts as readonly string[]).includes(font)) return fontWeights;
+  if((blackFaceFonts as readonly string[]).includes(font)) return fontWeights;
+  if((multiFaceFonts as readonly string[]).includes(font)) return [400,500,600,700,800];
   if((displayFonts as readonly string[]).includes(font)) return [400];
   return [400,700];
 }
@@ -148,7 +152,22 @@ export const defaultStyle: Style = {
   x: .5, y: .83, outline: 2, shadow: 1, bold: true, italic: false, alignment: 'center',
 };
 export const advancedMotionTemplates=advancedPresets(defaultStyle);
+const heroStackPreset = { ...defaultStyle, font:'Montserrat', fontWeight:600, bold:false, appearance:'heroStack',
+  size:5.8, x:.5, y:.56, color:'#ffffff', highlightColor:null, outline:0, shadow:0,
+  transitionIn:'none', transitionOut:'none', transitionHold:'none',
+  heroStack:{...defaultHeroStackSettings} } satisfies Style;
+
 export const templates = {
+  'Hero Stack': heroStackPreset,
+  'Hero Type': { ...heroStackPreset, font:'Inter', heroStack:defaultHeroTypeSettings } satisfies Style,
+  'Hero Clean': { ...heroStackPreset, font:'Inter', size:4, fontWeight:500, heroStack:defaultHeroCleanSettings } satisfies Style,
+  'Neon Two-Tier': { ...heroStackPreset, font:'Poppins', size:3, fontWeight:900, italic:true, heroStack:defaultNeonTierSettings } satisfies Style,
+  'Serif Glow': { ...heroStackPreset, font:'Inter', size:4, fontWeight:700, heroStack:defaultSerifGlowSettings } satisfies Style,
+  'Red Neon': { ...heroStackPreset, font:'Montserrat', size:3, fontWeight:800, heroStack:defaultRedNeonSettings } satisfies Style,
+  'Gold Stack': { ...heroStackPreset, font:'Inter', size:3.4, fontWeight:700, heroStack:defaultGoldStackSettings } satisfies Style,
+  'Purple Shimmer': { ...heroStackPreset, font:'Montserrat', size:3, fontWeight:700, heroStack:defaultPurpleShimmerSettings } satisfies Style,
+  'Fire Burn': { ...heroStackPreset, font:'Bangers', size:3.5, fontWeight:400, heroStack:defaultFireBurnSettings } satisfies Style,
+  'Bounce Wave': { ...heroStackPreset, font:'Montserrat', size:4, fontWeight:800, heroStack:defaultBounceWaveSettings } satisfies Style,
   'Clean Box Sweep': { ...defaultStyle, font:'Poppins', fontWeight:600, bold:false, appearance:'colorSweep',
     displayLayout:'stack1', wordsPerRow:3, size:5.6, color:'#0e1014', highlightColor:'#0e1014',
     emphasisColor:'#059669', inactiveWordOpacity:.26, background:'#ffffff', backgroundOpacity:.96,
@@ -261,6 +280,8 @@ export const captionSchema = z.object({
   untimedWordStyles:z.array(untimedEmphasisSchema.omit({emphasis:true}).extend({style:wordStyleSchema})).max(250).optional(),
   tag:z.enum(cueTags).optional(),
   groupingMode:z.enum(cueGroupingModes).optional(),
+  heroSplit:z.number().int().min(0).max(250).optional(),
+  heroWord:z.number().int().min(0).max(249).nullable().optional(),
   subjectAccent:z.object({
     word:z.number().int().min(0).max(249).nullable(),
     manual:z.literal(true).optional(),
@@ -346,9 +367,11 @@ function splitParts(caption:Caption, words:CaptionWord[], breakAt:number[], crea
     const word=accent?.word;
     const subjectAccent=word===null?accent:accent && word!==undefined && word>=offset && word<index
       ? {...accent,word:word-offset}:undefined;
+    const heroWord=caption.heroWord===null?null:typeof caption.heroWord==='number' && caption.heroWord>=offset && caption.heroWord<index
+      ? caption.heroWord-offset:undefined;
     const start=offset===0?caption.start:words[offset].start;
     const end=index===words.length ? caption.end : Math.min(words[index].start,Math.max(next.at(-1)!.end,start+.05));
-    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,untimedWordStyles:undefined,subjectAccent,
+    parts.push({...caption,id:offset===0?caption.id:createId(),start,end,text:next.map(word=>word.text).join(' '), words:next,untimedEmphasis:undefined,untimedWordStyles:undefined,subjectAccent,heroWord,
       timingSource:caption.timingSource ?? 'estimated'});
     offset=index;
   }

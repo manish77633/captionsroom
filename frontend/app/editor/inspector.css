@@ -395,3 +395,84 @@
   font-size: .75rem;
   white-space: normal;
 }
+
+.hero-word-picker {
+  display: grid;
+  gap: .38rem;
+  padding: .45rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--layer);
+}
+.hero-word-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  font-size: .74rem;
+  color: var(--muted);
+}
+.hero-word-mode-badge {
+  font-size: .66rem;
+  padding: .1rem .4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #ff9500 18%, transparent);
+  color: #ffb24a;
+  font-weight: 600;
+}
+.hero-word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .28rem;
+}
+.hero-word-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: .22rem;
+  min-height: 1.75rem;
+  padding: .18rem .46rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: .73rem;
+}
+.hero-word-chips button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.hero-word-chips button.is-hero-chip {
+  border-color: #ff9500;
+  background: linear-gradient(90deg, rgba(255, 149, 0, .25), rgba(201, 74, 0, .25));
+  color: #ffbb66;
+  font-weight: 650;
+}
+.hero-stack-footer-actions {
+  display: grid;
+  gap: .4rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--border);
+}
+.hero-stack-footer-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .38rem;
+  width: 100%;
+}
+
+.caption-palette-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,5.25rem),1fr)); gap:.3rem; }
+.caption-palette-grid button { display:grid; gap:.2rem; justify-items:stretch; padding:.3rem; text-align:center; }
+.caption-palette-grid button span { display:block; height:.35rem; border-radius:.25rem; }
+.studio:not(.landing-studio) .inspector-tabs { display:flex; flex-wrap:wrap; gap:.25rem; }
+.studio:not(.landing-studio) .inspector-tabs[data-context-hidden=true] { display:none; }
+.studio:not(.landing-studio) .inspector-tabs button { flex:1 0 auto; min-height:1.85rem; padding:.22rem .36rem; }
+@media (min-width:761px) {
+  .studio:not(.landing-studio) .inspector-body { padding:.45rem; }
+  .studio:not(.landing-studio) .inspector-body > * + * { margin-top:.22rem; }
+  .studio:not(.landing-studio) .inspector-body :is(.text-section-fields,.caption-style-scope) { gap:.25rem; }
+  .studio:not(.landing-studio) .inspector-body :is(.text-control,.text-section-fields label,.caption-style-scope label) { font-size:.72rem; }
+  .studio:not(.landing-studio) .inspector-body :is(.text-control button,.text-control input,.editor-select) { min-height:1.65rem; }
+  .studio:not(.landing-studio) .compact-caption { padding-block:.25rem; }
+}

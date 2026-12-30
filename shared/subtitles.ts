@@ -76,6 +76,20 @@ export function captionRenderBlocks(style:Style,captions:Caption[],duration=Infi
 /** Derive display-only groups from persisted words. Each word retains its original interval. */
 export function templateDisplayCues(style:Style,caption:Caption):Caption[] {
   const resolved=resolveCaptionStyle(style,caption);
+  const tiers=resolved.appearance==='heroStack'?resolved.heroStack?.design?.tiers:undefined;
+  if(tiers?.bottomWords){
+    const words=caption.words??estimateWordTimings(caption);
+    const limit=tiers.topWords+tiers.bottomWords;
+    if(words.length<=limit) return [caption];
+    const groups:Caption[]=[];
+    for(let offset=0;offset<words.length;offset+=limit){
+      const group=words.slice(offset,offset+limit);
+      const start=offset===0?caption.start:group[0].start;
+      const end=words[offset+limit]?.start??caption.end;
+      if(end>start) groups.push({...caption,start,end,text:group.map(word=>word.text).join(' '),words:group});
+    }
+    return groups.length?groups:[caption];
+  }
   const layout=resolved.displayLayout;
   if(layout && layout!=='template'){
     if(layout==='full') return [caption];
@@ -100,6 +114,7 @@ export function templateDisplayCues(style:Style,caption:Caption):Caption[] {
     return groups.length?groups:[caption];
   }
   if(resolved.appearance==='editorialRise' && resolved.risingWords) return [caption];
+  if(resolved.appearance==='heroStack' && resolved.heroStack) return [caption];
   const spec=getTemplate(resolved.templateId);
   const editorial=resolved.appearance==='editorialRise';
   const words=caption.words ?? (editorial?estimateWordTimings(caption):undefined);
@@ -251,11 +266,12 @@ export function captionPresentation(editorStyle:Style, caption:Caption, width:nu
     Object.assign(style,Object.fromEntries((stored.motionOverrides??[]).map(key=>[key,stored[key]])));
   }
   const layoutOverride=stored.displayLayout;
-  const kineticAppearance=style.appearance==='colorSweep' || style.appearance==='smoothRise' || style.appearance==='springPop' || style.appearance==='heroEmphasis';
+  const kineticAppearance=style.appearance==='colorSweep' || style.appearance==='smoothRise' || style.appearance==='springPop' || style.appearance==='heroEmphasis' || style.appearance==='heroStack';
   if(layoutOverride && layoutOverride!=='template' && !(stored.glass && stored.appearance==='liquidGlass') && !kineticAppearance){
     style.appearance=layoutOverride==='full' || layoutOverride==='single'?'phrase':'reveal';
     style.glass=null;
     style.risingWords=null;
+    style.heroStack=null;
   }
   if(caption.translated && !style.risingWords && (!layoutOverride || layoutOverride==='template')){
     if(wordReveal(style) || singleWord(style) || wordPill(style)) style.appearance='phrase';
@@ -333,8 +349,8 @@ export function activeWordIndex(caption:Caption,time:number) {
   return wordIndexAt(caption.words ?? [],time);
 }
 const wordIndexAt=(words:CaptionWord[],time:number)=>words.findIndex(word=>word.start<=time && time<word.end);
-const wordReveal=(style:Style)=>style.appearance==='reveal' || style.appearance==='softReveal' || style.appearance==='editorialRise' || style.appearance==='smoothRise' || style.appearance==='heroEmphasis';
-const kineticWordAppearance=(style:Style)=>style.appearance==='colorSweep' || style.appearance==='smoothRise' || style.appearance==='springPop' || style.appearance==='heroEmphasis';
+const wordReveal=(style:Style)=>style.appearance==='reveal' || style.appearance==='softReveal' || style.appearance==='editorialRise' || style.appearance==='smoothRise' || style.appearance==='heroEmphasis' || style.appearance==='heroStack';
+const kineticWordAppearance=(style:Style)=>style.appearance==='colorSweep' || style.appearance==='smoothRise' || style.appearance==='springPop' || style.appearance==='heroEmphasis' || style.appearance==='heroStack';
 const wordPill=(style:Style)=>style.appearance==='wordPill';
 const wordMotion=(style:Style)=>style.appearance==='wordPop' || style.appearance==='wordSpotlight' || style.appearance==='wordZoom';
 const singleWord=(style:Style)=>style.appearance==='word' || wordMotion(style);
@@ -419,7 +435,7 @@ export function glassWordPaint(style:Style,glass:NonNullable<Style['glass']>,wor
 function glassAdvance(style:Style,font:Style['font'],text:string){
   const stem=font.replaceAll(' ','');
   const weight=captionFontWeight(style,font);
-  const face=({400:'',500:'Medium',600:'SemiBold',700:'Bold',800:'ExtraBold'} as const)[weight];
+  const face=({400:'',500:'Medium',600:'SemiBold',700:'Bold',800:'ExtraBold',900:'Black'} as const)[weight];
   const upright=face?stem+'-'+face:stem+'-Regular';
   const italicFace=stem+'-'+face+(font==='DejaVu Sans' || font==='DejaVu Sans Mono'?'Oblique':'Italic');
   const advances=(style.italic?captionFontAdvances[italicFace]:undefined) ??
@@ -725,14 +741,14 @@ function assColor(hex: string, opacity: number) {
 const assText=(value:string) => value.replaceAll('\\','＼').replaceAll('{','｛').replaceAll('}','｝');
 // libass sizes TrueType faces against Windows ascender + descender instead of CSS em units.
 const fontAssScale:Partial<Record<Style['font'],number>>={
-  'Noto Sans Devanagari':1.906,Poppins:1.762,Barlow:1.361,'Barlow Condensed':1.349,
+  'Noto Sans Devanagari':1.906,Montserrat:1.562,'Playfair Display':1.41,Poppins:1.762,Barlow:1.361,'Barlow Condensed':1.349,
   'Bebas Neue':1.3,'Archivo Black':1.347,Bangers:1.757,Anton:1.7334,'Instrument Serif':1.3,Figtree:1.2,
 };
 const assFontSize=(font:Style['font'],cssSize:number,customScales?:ReadonlyMap<string,number>)=>(cssSize*(customScales?.get(font)??fontAssScale[font]??2384/2048)).toFixed(2);
 function assFace(style:Style,font=style.font,emphasis=false){
   const weight=captionFontWeight(style,font,emphasis);
-  const suffix={500:'Medium',600:'SemiBold',800:'ExtraBold'} as const;
-  if(weight===500 || weight===600 || weight===800) return {name:`${font} ${suffix[weight]}`,bold:false};
+  const suffix={500:'Medium',600:'SemiBold',800:'ExtraBold',900:'Black'} as const;
+  if(weight===500 || weight===600 || weight===800 || weight===900) return {name:`${font} ${suffix[weight]}`,bold:false};
   return {name:font,bold:weight===700 || Boolean(style.risingWords && style.bold)};
 }
 function writeAssStyle(name:string,s:Style,width:number,height:number,customScales?:ReadonlyMap<string,number>) {

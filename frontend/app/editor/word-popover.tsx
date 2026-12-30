@@ -18,6 +18,8 @@ export function WordPopover({
   wordStyle,
   captionColor,
   emphasis,
+  isHeroWord,
+  onToggleHeroWord,
   scope = 'word',
   emphasizedCount = 0,
   customFonts = [],
@@ -45,6 +47,8 @@ export function WordPopover({
   wordStyle?: WordStyle;
   captionColor: string;
   emphasis: WordEmphasis;
+  isHeroWord?: boolean;
+  onToggleHeroWord?: () => void;
   scope?: 'word' | 'emphasized';
   emphasizedCount?: number;
   customFonts?: CustomFontMeta[];
@@ -169,6 +173,16 @@ export function WordPopover({
       </div>
 
       <div className="word-popover-row">
+        {onToggleHeroWord && (
+          <button
+            type="button"
+            aria-pressed={Boolean(isHeroWord)}
+            title={isHeroWord ? 'Clear Hero Stack hero word for this cue' : 'Set as Hero Stack hero word for this cue'}
+            onClick={onToggleHeroWord}
+          >
+            <Sparkles size={13} /> {isHeroWord ? 'Hero ✓' : 'Make Hero'}
+          </button>
+        )}
         <button
           type="button"
           aria-pressed={Boolean(wordStyle?.highlightColor)}

@@ -776,7 +776,8 @@ html[data-theme="light"] .studio:not(.landing-studio) .compact-caption.current-c
 }
 .studio:not(.landing-studio) .compact-caption .caption-word-buttons button {
   color: var(--ink);
-  font-weight: 550;
+  font-size: .76rem;
+  font-weight: 430;
 }
 .studio:not(.landing-studio) .compact-caption .caption-row-actions button:not(:hover, :focus-visible, [data-active="true"]) {
   color: color-mix(in srgb, var(--muted) 82%, var(--editor-surface));
@@ -921,4 +922,31 @@ body:has(.studio[data-editor-workspace]) .modal button {
   .studio[data-editor-workspace] .editor-nav-home { display: none; }
   .studio[data-editor-workspace] .editor-back-clipper { flex: none; }
   .studio[data-editor-workspace] .editor-back-clipper span { display: none; }
+}
+
+
+.studio:not(.landing-studio) :is(.inspector-body, .inspector-nav, .captions, .timeline-toolbar, .preview-toolbar, .preview-transport)
+  :is(button, label, input, textarea, select, small) {
+  font-weight: 430;
+}
+.studio:not(.landing-studio) :is(.pane-title, .inspector-body) :is(h2, h3, summary),
+.studio:not(.landing-studio) .project-name {
+  font-weight: 510;
+}
+.studio:not(.landing-studio) .inspector-body :is(.text-control button, .caption-palette-grid button, .text-section-title) {
+  font-size: .74rem;
+}
+body:has(.studio:not(.landing-studio)) .editor-select-options :is(button, small) {
+  font-size: .75rem;
+  line-height: 1.3;
+  font-weight: 430;
+}
+body:has(.studio:not(.landing-studio)) .editor-select-options button[aria-pressed=true] {
+  font-weight: 490;
+}
+@media (pointer: fine) {
+  body:has(.studio:not(.landing-studio)) .editor-select-options button {
+    min-height: 30px;
+    padding-block: .25rem;
+  }
 }

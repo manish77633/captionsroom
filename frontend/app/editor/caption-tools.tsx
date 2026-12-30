@@ -1,14 +1,33 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState, type CSSProperties, type HTMLAttributes } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes } from 'react';
 import { captionEmphasisAt, captionFontWeight, estimateWordTimings, tokenizeCaption, writeCaptionEmphasis, type Caption, type CaptionWord, type Style } from '../../../shared/editor';
-import { activeWordIndex, captionBoxMetrics, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordMotion, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
+import { activeWordIndex, captionBoxMetrics, captionEffectLayers, captionPlayback, captionPlaybackWords, captionPresentation, captionRunFont, captionShadow, captionWordMotion, captionWordRevealOpacity, editorialWordMotion, emphasizedText, glassOpacity, glassWordPaint, resolveCaptionStyle, risingGradientSlots, templateDisplayCues, templateDisplayCueAt, templateWordEffect } from '../../../shared/subtitles';
+import {
+  buildHeroStackCanvasFont,
+  computeHeroStackLayout,
+  createHeroStackMeasurer,
+  drawHeroStackCue,
+  HeroStackSpriteCache,
+  resolveHeroStackSettings,
+  resolveHeroStackWeight,
+  resolveHeroWordForCue,
+  type HeroStackLayout,
+} from '../../../shared/hero-stack';
 import {useReducedMotion} from 'motion/react';
 import {positionedCaptionLayers,wordPose,wordPresentation,wordTypography} from '../../../shared/subtitles';
 import {untimedWordStyles} from '../../../shared/editor';
 import { time } from '../api';
 import { inkColor, inkPolygon, inkProgress, inkSize } from '../../../shared/caption-ink';
 import './caption-overlay.css';
+
+let scratchMeasureCtx:CanvasRenderingContext2D|null=null;
+function getScratchMeasureCtx(){
+  if(scratchMeasureCtx) return scratchMeasureCtx;
+  if(typeof document==='undefined') return null;
+  scratchMeasureCtx=document.createElement('canvas').getContext('2d');
+  return scratchMeasureCtx;
+}
 
 export function withEstimatedWords(caption:Caption):Caption {
   const words=estimateWordTimings(caption);
@@ -24,6 +43,15 @@ export function changeCaption(caption:Caption,patch:Partial<Caption>):Caption {
       const editedWord=before[next.subjectAccent.word];
       const word=after.indexOf(editedWord);
       next.subjectAccent=word>=0 && word<250 && word===after.lastIndexOf(editedWord)?{...next.subjectAccent,word}:undefined;
+    }
+  }
+  if(patch.text!==undefined && typeof next.heroWord==='number'){
+    const before=tokenizeCaption(caption.text);
+    const after:readonly string[]=tokenizeCaption(next.text);
+    if(before.length!==after.length){
+      const editedWord=before[next.heroWord];
+      const word=editedWord?after.indexOf(editedWord):-1;
+      next.heroWord=word>=0 && word<250 && word===after.lastIndexOf(editedWord)?word:undefined;
     }
   }
   if(patch.text!==undefined && next.untimedWordStyles){
@@ -61,7 +89,13 @@ export function mergeCaptionPair(left:Caption,right:Caption):Caption {
   const moved=rightWord==null?rightWord:rightWord+tokenizeCaption(left.text).length;
   const subjectAccent=left.subjectAccent??(rightAccent && (moved===null || (moved!==undefined && moved<250))
     ? {...rightAccent,word:moved}:undefined);
-  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim(),untimedEmphasis:undefined,subjectAccent};
+  const leftLen=tokenizeCaption(left.text).length;
+  const heroWord=left.heroWord!==undefined
+    ? left.heroWord
+    : typeof right.heroWord==='number' && right.heroWord+leftLen<250
+      ? right.heroWord+leftLen
+      : right.heroWord;
+  const merged={...left,end:right.end,text:(left.text+' '+right.text).trim(),untimedEmphasis:undefined,subjectAccent,heroWord};
   const marks=[left,right].flatMap(caption=>tokenizeCaption(caption.text).map((text,index)=>captionEmphasisAt(caption,index,text)));
   const marksWithoutTiming=()=>writeCaptionEmphasis({...merged,words:undefined},marks);
   if(!left.words && !right.words) return {...merged,...marksWithoutTiming(),
@@ -142,20 +176,150 @@ export function WordTimingEditor({caption,timecode,onSeek,onChange}:{
 }
 
 type OverlayProps={
-  caption:Caption;displayCaption?:Caption;style:Style;timecode:number;width:number;height:number;editing?:boolean;paused?:boolean;liveMotion?:boolean;
+  caption:Caption;displayCaption?:Caption;allCaptions?:readonly Caption[];heroWordIndex?:number|null;style:Style;timecode:number;width:number;height:number;editing?:boolean;paused?:boolean;liveMotion?:boolean;
   onWordClick?:(payload:{captionId:string;wordIndex:number;text:string;rect:DOMRect})=>void;
   onRemoveEmoji?:(captionId:string,wordIndex:number)=>void;
 }&Omit<HTMLAttributes<HTMLDivElement>,'style'>;
 
 export function CaptionOverlay(props:OverlayProps){
   const {caption,displayCaption,style,timecode,editing}=props;
+  const resolvedStyle=useMemo(()=>resolveCaptionStyle(style,displayCaption??caption),[style,displayCaption,caption]);
   const groups=useMemo(()=>templateDisplayCues(style,caption),[style,caption]);
   const shown=editing?caption:displayCaption??templateDisplayCueAt(groups,timecode);
   const layers=useMemo(()=>positionedCaptionLayers(shown),[shown]);
+  if(resolvedStyle.appearance==='heroStack'){
+    const capped=resolvedStyle.heroStack?.design?.tiers?.bottomWords;
+    return <HeroStackCanvasLayer {...props} displayCaption={capped?templateDisplayCueAt(groups,timecode):editing?caption:displayCaption??caption}
+      resolvedStyle={resolvedStyle}/>;
+  }
   return <>{layers.map((layer,index)=><CaptionLayer {...props} key={index} displayCaption={layer}>{index===0?props.children:null}</CaptionLayer>)}</>;
 }
 
-function CaptionLayer({caption,displayCaption:shown=caption,style,timecode,width,height,editing=false,paused=false,liveMotion=false,onWordClick,onRemoveEmoji,className,children,...attributes}:OverlayProps){
+function HeroStackCanvasLayer({
+  caption,displayCaption:shown=caption,allCaptions,heroWordIndex,resolvedStyle,timecode,width,height,editing=false,paused: _paused,liveMotion: _liveMotion,onWordClick,onRemoveEmoji: _onRemoveEmoji,className,children,...attributes
+}:OverlayProps & {resolvedStyle:Style}){
+  void _paused;
+  void _liveMotion;
+  void _onRemoveEmoji;
+  const reduced=useReducedMotion();
+  const canvasRef=useRef<HTMLCanvasElement>(null);
+  const spriteCacheRef=useRef<HeroStackSpriteCache|null>(null);
+  const [fontRevision,setFontRevision]=useState(0);
+  const settings=useMemo(()=>resolveHeroStackSettings(resolvedStyle.heroStack),[resolvedStyle.heroStack]);
+
+  useEffect(()=>{
+    spriteCacheRef.current=new HeroStackSpriteCache(80,16_000_000);
+    return ()=>{
+      spriteCacheRef.current?.clear();
+      spriteCacheRef.current=null;
+    };
+  },[]);
+
+  useEffect(()=>{
+    if(typeof document==='undefined' || !('fonts' in document)) return;
+    let active=true;
+    const heroW=resolveHeroStackWeight(settings.heroFont,settings.heroWeight,Boolean(settings.design));
+    const smallW=resolveHeroStackWeight(settings.smallFont,settings.smallWeight,Boolean(settings.design));
+    const loads=[
+      document.fonts.load(buildHeroStackCanvasFont(settings.heroFont,heroW,48,settings.design?.hero.italic)),
+      document.fonts.load(buildHeroStackCanvasFont(settings.smallFont,smallW,24,settings.design?.small.italic)),
+      document.fonts.load('700 48px "Noto Sans Devanagari"'),
+      document.fonts.load('400 24px "Noto Sans Devanagari"'),
+    ];
+    void Promise.allSettled(loads).then(()=>{
+      if(!active) return;
+      spriteCacheRef.current?.clear();
+      setFontRevision(v=>v+1);
+    });
+    const onDone=()=>{
+      if(!active) return;
+      spriteCacheRef.current?.clear();
+      setFontRevision(v=>v+1);
+    };
+    document.fonts.addEventListener?.('loadingdone',onDone);
+    return ()=>{
+      active=false;
+      document.fonts.removeEventListener?.('loadingdone',onDone);
+    };
+  },[settings.heroFont,settings.heroWeight,settings.smallFont,settings.smallWeight,settings.design?.hero.italic,settings.design?.small.italic]);
+
+  const resolvedHero=useMemo(()=>{
+    if(heroWordIndex!==undefined) return heroWordIndex;
+    return resolveHeroWordForCue(shown,settings,allCaptions);
+  },[heroWordIndex,shown,settings,allCaptions]);
+
+  const layout=useMemo<HeroStackLayout|null>(()=>{
+    if(!width || !height) return null;
+    // Measure with a shared scratch Canvas2D context using the exact same font stack as drawHeroStackCue & export worker.
+    void fontRevision;
+    const sctx=getScratchMeasureCtx();
+    const measurer=sctx?createHeroStackMeasurer(sctx):undefined;
+    const heroOrdinal=allCaptions?.findIndex(cue=>cue.id===caption.id);
+    return computeHeroStackLayout({...shown,heroOrdinal},resolvedStyle,width,height,resolvedHero,measurer);
+  },[shown,resolvedStyle,width,height,resolvedHero,fontRevision,allCaptions,caption.id]);
+
+  useEffect(()=>{
+    const canvas=canvasRef.current;
+    if(!canvas || !layout || !width || !height) return;
+    const dpr=Math.min(typeof window!=='undefined'?(window.devicePixelRatio || 1):1,2);
+    const backingW=Math.max(1,Math.round(width*dpr));
+    const backingH=Math.max(1,Math.round(height*dpr));
+    if(canvas.width!==backingW) canvas.width=backingW;
+    if(canvas.height!==backingH) canvas.height=backingH;
+    const ctx=canvas.getContext('2d');
+    if(!ctx) return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,width,height);
+    drawHeroStackCue(ctx,layout,shown,resolvedStyle,timecode,{
+      revealAll:editing,
+      reduced:Boolean(reduced),
+      spriteCache:spriteCacheRef.current ?? undefined,
+      pixelScale:dpr,
+    });
+  },[layout,shown,resolvedStyle,timecode,width,height,editing,reduced,fontRevision]);
+
+  if(!layout || !width || !height) return null;
+  const groupFirst=shown.words?.[0];
+  const offset=shown!==caption && groupFirst && settings.design?.tiers?.bottomWords
+    ? Math.max(0,(caption.words??estimateWordTimings(caption)).findIndex(word=>word.start===groupFirst.start && word.text===groupFirst.text))
+    : 0;
+  const {bounds}=layout;
+  const boxW=Math.max(24,bounds.width);
+  const boxH=Math.max(24,bounds.height);
+  const boxLeft=bounds.width>0?bounds.left:width*resolvedStyle.x-boxW/2;
+  const boxTop=bounds.height>0?bounds.top:height*resolvedStyle.y-boxH/2;
+
+  return <div title={settings.design?.tiers?"Drag to position. Click a word to split after it.":"Drag to position. Click a word to pick the hero."} {...attributes}
+    className={['video-caption','caption-overlay-layout','hero-stack-overlay',className].filter(Boolean).join(' ')}
+    data-hero-stack="1"
+    data-hero-index={layout.heroIndex===null?'none':String(layout.heroIndex)}
+    style={{left:boxLeft,top:boxTop,width:boxW,height:boxH,transform:'none'}}>
+    <canvas ref={canvasRef} className="hero-stack-canvas" data-hero-stack-canvas="1" aria-hidden="true"
+      style={{left:-boxLeft,top:-boxTop,width,height}}/>
+    {onWordClick && layout.words.map(word=>{
+      const shownWord=editing || timecode>=word.start;
+      if(!shownWord) return null;
+      return <span key={word.wordIndex}
+        className={'caption-preview-word hero-stack-word-hit'+(word.isHero?' is-current':'')+' is-interactive'}
+        data-word-index={offset+word.wordIndex}
+        data-word-text={word.rawText}
+        data-tier-split={settings.design?.tiers?word.wordIndex+1:undefined}
+        data-hero={word.isHero?'1':undefined}
+        title={settings.design?.tiers?`Split after "${word.rawText}"`:word.isHero?`Hero word "${word.rawText}" · click to clear hero`:`Click to set "${word.rawText}" as hero word`}
+        style={{
+          left:word.x-boxLeft,
+          top:word.y-word.height/2-boxTop,
+          width:Math.max(8,word.width),
+          height:Math.max(12,word.height),
+        }}/>;
+    })}
+    {children}
+  </div>;
+}
+
+function CaptionLayer({caption,displayCaption:shown=caption,allCaptions: _allCaptions,heroWordIndex: _heroWordIndex,style,timecode,width,height,editing=false,paused=false,liveMotion=false,onWordClick,onRemoveEmoji,className,children,...attributes}:OverlayProps){
+  void _allCaptions;
+  void _heroWordIndex;
   const reduced=useReducedMotion();
   const data=useMemo(()=>width&&height ? captionPresentation(style,shown,width,height) : undefined,[style,shown,width,height]);
   const words=useMemo(()=>data?captionPlaybackWords(shown,data.style):[],[shown,data]);

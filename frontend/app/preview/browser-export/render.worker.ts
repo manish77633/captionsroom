@@ -82,6 +82,16 @@ import {
   wordPresentation,
   wordTypography,
 } from '../../../../shared/subtitles';
+import {
+  computeHeroStackLayout,
+  createHeroStackMeasurer,
+  drawHeroStackCue,
+  HeroStackSpriteCache,
+  isHeroStackCueSettled,
+  resolveHeroStackSettings,
+  resolveHeroWordMap,
+  type HeroStackLayout,
+} from '../../../../shared/hero-stack';
 import { speechSampleRate, speechWav, maxBrowserMediaSeconds } from '../../../../shared/browser-speech';
 import type { BrowserExportRequest, BrowserExportResult } from './client';
 import { clipperCrop } from '../../../../shared/clipper-framing';
@@ -677,7 +687,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   let nextCueIndex=0;
   const buildLayer=(captions:Caption[])=>captionRenderBlocks(editor.style,captions,duration)
     .flatMap(cue=>templateDisplayCues(editor.style,cue))
-    .flatMap(positionedCaptionLayers)
+    .flatMap(cue=>resolveCaptionStyle(editor.style,cue).appearance==='heroStack' ? [cue] : positionedCaptionLayers(cue))
     .filter(cue=>cue.text.trim().length>0)
     .map(raw=>{
       const caption=!raw.words && (raw.untimedWordStyles?.length || raw.untimedEmphasis?.length)
@@ -694,6 +704,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
         gradient,
         effects:captionEffectLayers(layout.style,height),
         shadowStyle:captionShadow(layout.style,height),
+        heroLayout:undefined as HeroStackLayout|undefined,
       };
     })
     .sort((a,b)=>a.caption.start-b.caption.start);
@@ -723,8 +734,8 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   const facePrefixes=new Map<string,string>();
   const fontStrings=new Map<string,string>();
   const textWidths=new Map<string,number>();
-  const registerFace=(family:string,weight:number,italic:boolean)=>{
-    const rawKey=`${family}/${weight}/${italic}`;
+  const registerFace=(family:string,weight:number,italic:boolean,extended=false)=>{
+    const rawKey=`${family}/${weight}/${italic}/${extended}`;
     const cachedPrefix=facePrefixes.get(rawKey);
     if(cachedPrefix!==undefined) return cachedPrefix;
     if(customFontFamilies.has(family)){
@@ -732,17 +743,18 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
       facePrefixes.set(rawKey,prefix);
       return prefix;
     }
-    const actualWeight=closestWeight(family,weight);
+    const actualWeight=extended && family==='Poppins' && weight===900?900:closestWeight(family,weight);
     const hasItalic=italic && !NO_ITALIC_FAMILIES.has(family);
     const stem=family.replaceAll(' ','');
     const face=fontFaces[actualWeight].replaceAll(' ','');
     const suffix=family.startsWith('DejaVu')?(hasItalic?(family==='DejaVu Serif'?'Italic':'Oblique'):''):'Italic';
     const name=family.startsWith('DejaVu')?(actualWeight>=600?'Bold':'')+(hasItalic?suffix:'')
       :hasItalic?(actualWeight===400?'Italic':face+'Italic'):face;
-    const file=stem+(name?'-'+name:'')+'.ttf';
-    const key=`${family}/${actualWeight}/${hasItalic}`;
+    const variable=family==='Inter'||family==='Archivo'||family==='Playfair Display';
+    const file=variable?`${stem}-Variable${hasItalic?'Italic':''}.ttf`:stem+(name?'-'+name:'')+'.ttf';
+    const key=variable?`${family} variable/${hasItalic}`:`${family}/${actualWeight}/${hasItalic}`;
     if(!faces.has(key)){
-      const ff=new FontFace(family,`url(/caption-fonts/${file})`,{weight:String(actualWeight),style:hasItalic?'italic':'normal'});
+      const ff=new FontFace(family,`url(/caption-fonts/${file})`,{weight:family==='Playfair Display'?'400 900':variable?'100 900':String(actualWeight),style:hasItalic?'italic':'normal'});
       faces.set(key,ff);
     }
     const prefix=`${hasItalic?'italic ':''}${actualWeight} `;
@@ -773,10 +785,27 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   // Pre-register every font face used by project, per-line, and per-word overrides.
   for(const item of allCues){
     const s=item.style;
+    if(s.appearance==='heroStack'){
+      const hs=resolveHeroStackSettings(s.heroStack);
+      registerFace(hs.heroFont,hs.heroWeight,Boolean(hs.design?.hero.italic),Boolean(hs.design));
+      registerFace(hs.smallFont,hs.smallWeight,Boolean(hs.design?.small.italic),Boolean(hs.design));
+    }
     const rising=s.appearance==='editorialRise'?s.risingWords:undefined;
     const baseWeight=rising&&s.bold&&!s.fontWeight?700:captionFontWeight(s);
     registerFace(s.font,baseWeight,s.italic);
     registerFace(s.emphasisFont??s.font,captionFontWeight(s,s.emphasisFont??s.font,true),s.italic);
+    if(s.heroStack?.design){
+      for(const word of item.caption.words??[]){
+        const override=word.style;
+        if(!override) continue;
+        // Role-dependent font and weight are selected after layout. Preload both possible roles.
+        for(const tier of ['hero','small'] as const){
+          const family=override.font??s.heroStack[tier==='hero'?'heroFont':'smallFont'];
+          const weight=override.fontWeight??s.heroStack[tier==='hero'?'heroWeight':'smallWeight'];
+          registerFace(family,weight,override.italic??s.heroStack.design[tier].italic,true);
+        }
+      }
+    }
     for(const line of item.lines){
       for(const run of line){
         const typo=wordTypography(s,item.caption.words?.[run.index]);
@@ -801,6 +830,24 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   await Promise.all([...faces.values()].map(async face=>{
     try {worker.fonts.add(await face.load());} catch { /* fallback to system fonts */ }
   }));
+
+  // Compute full Hero Stack cue layouts ONCE after fonts are loaded into worker.fonts so metrics match preview identically.
+  const heroSpriteCache=new HeroStackSpriteCache(80,24_000_000);
+  if(allCues.some(item=>item.style.appearance==='heroStack')){
+    const heroMeasurer=createHeroStackMeasurer(context);
+    const defaultHeroMode=resolveHeroStackSettings(editor.style.heroStack).heroMode;
+    const heroMap=resolveHeroWordMap(editor.captions,defaultHeroMode);
+    const cueOrder=new Map(editor.captions.map((cue,index)=>[cue.id,index]));
+    for(const item of allCues){
+      if(item.style.appearance!=='heroStack') continue;
+      const hs=resolveHeroStackSettings(item.style.heroStack);
+      let heroIndex=heroMap.get(item.caption.id) ?? null;
+      if(item.caption.heroWord===undefined && hs.heroMode!==defaultHeroMode){
+        heroIndex=hs.heroMode==='none'?null:(resolveHeroWordMap([item.caption],hs.heroMode).get(item.caption.id) ?? null);
+      }
+      item.heroLayout=computeHeroStackLayout({...item.caption,heroOrdinal:cueOrder.get(item.caption.id)},item.style,width,height,heroIndex,heroMeasurer);
+    }
+  }
 
   type CueEntry=typeof allCues[number];
   type CueCursor={index:number;lastTime:number};
@@ -839,6 +886,13 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
   const MAX_SPRITES=4;
 
   const drawCue=(item:CueEntry,time:number)=>{
+    if(item.heroLayout){
+      drawHeroStackCue(context,item.heroLayout,item.caption,item.style,time,{
+        spriteCache:heroSpriteCache,
+        pixelScale:1,
+      });
+      return;
+    }
     const {caption,words,style,fontSize,lineHeight,letterSpacing,stroke,x,y,maxWidth,gradient}=item;
     const rising=style.appearance==='editorialRise'?style.risingWords:undefined;
     const glass=style.appearance==='liquidGlass'?style.glass:null;
@@ -1396,6 +1450,10 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     for(let i=reuseCueCursor.index;i<frontCues.length && frontCues[i].caption.start<=time;i++){
       const cue=frontCues[i];
       if(cue.caption.end<=previous) continue;
+      if(cue.heroLayout){
+        if(!isHeroStackCueSettled(cue.heroLayout,cue.caption,resolveHeroStackSettings(cue.style.heroStack),previous,time)) return false;
+        continue;
+      }
       if(crosses(cue.caption.start) || crosses(cue.caption.end)) return false;
       if(cue.words.some(word=>crosses(word.start) || crosses(word.end))) return false;
       if(staticCues.has(cue)) continue;
@@ -1975,6 +2033,7 @@ async function render(request:BrowserExportRequest,signal:AbortSignal,diag:Rende
     if(alphaCanvas){alphaCanvas.width=0;alphaCanvas.height=0;}
     for(const slot of spritePool){slot.canvas.width=0;slot.canvas.height=0;}
     spritePool.length=0;
+    heroSpriteCache.clear();
     for(const bmp of brollBitmaps.values()) bmp.close();
     for(const entry of brollVideos.values()){
       await entry.frames?.return(undefined).catch(()=>{});

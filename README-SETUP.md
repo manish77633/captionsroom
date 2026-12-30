@@ -1,5 +1,14 @@
 # Captionroom — New System Setup Guide
 
+## Continue on another machine
+
+After syncing `main`, install Node.js 24 and run `npm ci` from the repository root. Restore the private environment files to the locations below over a secure channel. Install FFmpeg and FFprobe on PATH or update the machine-specific paths in those files. Ensure the configured database and Redis are reachable.
+
+Run `npm run check` and `npm run dev`. Open `http://localhost:3000/preview`, then verify a template, generate a short caption, and download an MP4. For the frontend and local preview renderer alone, use `npm run dev:preview`.
+
+Git carries the source, built-in presets, and bundled fonts. Transfer source videos separately. For local custom presets, use **Templates > Share file** on the old browser and **Import** on the new browser. Local drafts depend on browser storage. Export subtitles from the old browser for a portable caption copy.
+
+
 Use this guide when setting up **Captionroom** on a fresh machine after cloning from Git.  
 If the user places all `.env*` files in a temporary folder (for example `./env-backup/` or the repo root), an AI agent or developer can follow this file to place each `.env` file in its exact target path, install required runtimes/tools, fix machine-specific paths, and verify the app.
 
