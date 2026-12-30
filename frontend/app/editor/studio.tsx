@@ -560,7 +560,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
     ) | null
   >(null);
   const dialogFocus=useRef<HTMLElement|null>(null);
-  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'speed'|'jobs'|'caption-tools'>('templates');
+  const [panel,setPanel]=useState<'style'|'templates'|'transitions'|'audio'|'edit'|'jobs'|'caption-tools'>('templates');
   const {usage,refresh:refreshUsage}=useGenerationUsage(Boolean(previewTranscriber) && !browserBeta);
   const jobs=useQuery({queryKey:['jobs',project.id],queryFn:()=>api<Job[]>(path+'/jobs'),enabled:!preview,
     refetchInterval:q=>q.state.data?.some(pending)?1300:5000,refetchOnWindowFocus:false});
@@ -2323,6 +2323,14 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
           </EditorSelect>
           <button type="button" aria-label="Show captions" title="Show captions" aria-pressed={showCaptions} onClick={()=>setShowCaptions(!showCaptions)}><Captions size={16}/></button>
           {active && <button type="button" aria-label="Edit on video" title="Edit on video" onClick={()=>{video.current?.pause();setFrameText({id:active.id,text:active.text});}}><Pencil size={15}/></button>}
+          <button type="button" aria-label="Masking" title="Subject masking" aria-pressed={!exportOpen && compactPane==='inspector' && panel==='caption-tools' && captionTool==='mask'} onClick={()=>{
+            setExportOpen(false);
+            setCompactPane('inspector');
+            setSelectedWord(undefined);
+            const cue=picked ?? active ?? editor.captions[0];
+            if(cue) openCaptionMask(cue);
+            else {setCaptionTool('mask');setPanel('caption-tools');}
+          }}><Layers size={15}/></button>
           <button type="button" className="accent preview-export" aria-label="Export" title="Export"
             disabled={!duration} aria-expanded={exportOpen} onClick={()=>{
               setCompactPane('inspector');setLocalExported(false);setExportOpen(true);
@@ -2486,20 +2494,15 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
       <div className="studio-pane-picker mobile-editor-tools" ref={mobilePanePicker} role="group" aria-label="Mobile editor tools">
         {([
           ['captions','Captions',Captions], ['style','Text',Type], ['templates','Templates',LayoutTemplate],
-          ['edit','Video',Film], ['audio','Audio',AudioLines], ['speed','Speed',Gauge], ['mask','Masking',Layers], ['transitions','Animation',Clapperboard],
+          ['edit','Video',Film], ['audio','Audio',AudioLines], ['transitions','Animation',Clapperboard],
         ] as const).map(([id,label,Icon])=>{
-          const pressed=!exportOpen && (id==='captions'?compactPane==='captions':
-            compactPane==='inspector' && (id==='mask'?panel==='caption-tools' && captionTool==='mask':panel===id));
+          const pressed=!exportOpen && (id==='captions'?compactPane==='captions':compactPane==='inspector' && panel===id);
           return <button key={id} type="button" aria-pressed={pressed} disabled={Boolean(localExportProgress)} onClick={()=>{
             setExportOpen(false);
             if(id==='captions'){setClipperRail('captions');setCompactPane('captions');return;}
             setCompactPane('inspector');
             setSelectedWord(undefined);
-            if(id==='mask'){
-              const cue=picked ?? active ?? editor.captions[0];
-              if(cue) openCaptionMask(cue);
-              else {setCaptionTool('mask');setPanel('caption-tools');}
-            }else setPanel(id);
+            setPanel(id);
           }}><Icon aria-hidden="true" size={15}/><span>{label}</span></button>;
         })}
       </div>
@@ -2511,7 +2514,7 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
             {!preview && <button type="button" aria-pressed={panel==='jobs'} onClick={()=>setPanel('jobs')}>Jobs</button>}
           </div>
           <div className="inspector-tabs" data-context-hidden={panel==='jobs'||undefined} role="group" aria-label="Caption controls">
-            {([['templates','Templates',LayoutTemplate],['style','Text',Type],['edit','Video',Film],['audio','Audio',AudioLines],['speed','Speed',Gauge],['transitions','Animation',Clapperboard]] as const).map(([value,label,Icon])=>
+            {([['templates','Templates',LayoutTemplate],['style','Text',Type],['edit','Video',Film],['audio','Audio',AudioLines],['transitions','Animation',Clapperboard]] as const).map(([value,label,Icon])=>
               <button type="button" key={value} aria-pressed={panel===value} onClick={()=>setPanel(value)}><Icon size={16}/><span>{label}</span></button>)}
           </div>
         </div>
@@ -2728,14 +2731,6 @@ function Workspace({project,reload,preview,previewExporter,previewBenchmark,prev
               {cleaning && <button type="button" onClick={()=>cleanController.current?.abort()}>Cancel cleanup</button>}
               {cleanedVideo && <p role="status" className="hint">{useCleanAudio?'Cleaned audio is active in preview and MP4 export.':'Original audio is active.'}</p>}
             </> : <p className="hint">Open the local preview editor to process audio.</p>}
-          </section>}
-          {panel==='speed' && <section className="preset-adjustments" aria-label="Speed settings">
-            <label className="text-control">Preview speed
-              <EditorSelect value={playbackRate} onChange={event=>setPlaybackRate(Number(event.target.value))}>
-                {[.5,.75,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
-              </EditorSelect>
-            </label>
-            {project.video && <button type="button" onClick={()=>setExportOpen(true)}><Download size={14}/> Export speed options</button>}
           </section>}
           {panel==='edit' && <div className="stack">
             {project.video && <div className="row wrap-row">
